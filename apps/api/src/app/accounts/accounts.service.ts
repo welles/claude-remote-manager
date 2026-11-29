@@ -638,10 +638,16 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
         (row) => row.id !== preferred.id && row.provider === provider,
       ),
     ].filter((row) => row.loggedIn !== false);
+    // When all are exhausted: the preferred one to wait for, unless it is a
+    // logged-out preset (then the default, as without a preset).
+    const fallback =
+      preferredId !== null && preferred.loggedIn === false
+        ? this.defaultRow(provider)
+        : preferred;
     return (
       candidates.find(
         (row) => this.limits.account(row.id).exhaustedUntil([], now) === null,
-      )?.id ?? preferred.id
+      )?.id ?? fallback.id
     );
   }
 
