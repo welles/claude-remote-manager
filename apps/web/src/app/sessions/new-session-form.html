@@ -249,6 +249,7 @@
       <mat-select
         name="accountId"
         [(ngModel)]="accountId"
+        (ngModelChange)="touched = true"
         data-testid="account"
       >
         @if (environmentAccountName(); as name) {

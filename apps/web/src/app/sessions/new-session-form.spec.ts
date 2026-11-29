@@ -329,6 +329,45 @@ describe('NewSessionForm', () => {
     expect(body.accountId).toBeUndefined();
   });
 
+  it('keeps an account picked before the default environment arrives', async () => {
+    const fixture = TestBed.createComponent(NewSessionForm);
+    fixture.detectChanges();
+    flushEngines(http, 'claude-code');
+    http.expectOne('/api/accounts').flush({
+      accounts: [
+        accountDto(),
+        accountDto({ id: 'a1', name: 'Work', isDefault: false, position: 1 }),
+      ],
+    });
+    http
+      .expectOne('/api/models')
+      .flush({ models: [], source: 'claude-code', updatedAt: null });
+    http
+      .expectOne('/api/repositories')
+      .flush({ repositories: [], strayDirectories: [] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    const form = fixture.componentInstance as unknown as FormInternals;
+    // As the select does on a pick.
+    const select = fixture.debugElement.query(
+      (node) => node.attributes['data-testid'] === 'account',
+    );
+    select.triggerEventHandler('ngModelChange', 'main');
+    expect(element.querySelector('[data-testid="account"]')).not.toBeNull();
+    http.expectOne('/api/environments').flush({
+      environments: [
+        environment({
+          isDefault: true,
+          presets: enginePresets({ accountId: 'a1' }),
+        }),
+      ],
+    });
+    await fixture.whenStable();
+    expect(form.environmentId()).toBe('');
+    expect(form.accountId).toBe('main');
+  });
+
   it("goes back to an environment's account when the environment is chosen", async () => {
     const { form, fixture, element } = await render(
       [],

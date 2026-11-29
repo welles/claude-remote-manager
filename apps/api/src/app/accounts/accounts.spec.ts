@@ -992,6 +992,27 @@ describe('accounts', () => {
       })
     ).json<SessionDto>();
     expect(session.accountId).toBe('main');
+    // Also when the default is exhausted: wait for it, not for the
+    // logged-out preset.
+    app.app
+      .get(LimitsService)
+      .account('main')
+      .updateFromRateLimit(
+        claudeRateLimit({
+          status: 'rejected',
+          rateLimitType: 'five_hour',
+          resetsAt: Math.floor((Date.now() + 3_600_000) / 1000),
+        }),
+      );
+    expect(
+      (
+        await call('POST', '/api/sessions', {
+          prompt: 'Hi',
+          scratch: true,
+          environmentId: environment.id,
+        })
+      ).json<SessionDto>().accountId,
+    ).toBe('main');
 
     // Removing it clears the preset.
     expect((await call('DELETE', `/api/accounts/${work.id}`)).status).toBe(204);
