@@ -569,12 +569,14 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
   empty text). A PNG, JPEG, GIF or WebP (checked by content) of at most 5 MB is an **image**: it
   goes to the engine as image content before the text (Claude Code: base64 image blocks;
   Codex: image inputs). Anything else is a **file** (`kind: 'file'`; also larger images): when
-  its message goes to the engine (also queued messages, a first message held back after a
-  failed setup script, and again for a later process), it is copied to
-  `WORKSPACE_DIR/attachments/<session-id>/<message-id>/<name>` (owned by the API, `0755`
-  directories and `0644` files: the session user reads but cannot change them; the same name
-  twice becomes `name (2).ext`), and the message's note from the app names each copy with its
-  type and size; Claude reads it with its own tools (e.g. a spreadsheet with Python). The
+  its message is sent or queued (also a first message held back after a failed setup script,
+  and a message sent again after it was withdrawn: then with exactly the attachments it names
+  now), it is copied afresh to `WORKSPACE_DIR/attachments/<session-id>/<message-id>/<name>`
+  (owned by the API, `0755` directories and `0444` files: with `separate-users` the session
+  user reads but cannot change them; with `single-user` it is the same user; the same name twice
+  becomes `name (2).ext`, a name longer than 240 bytes is shortened, keeping its extension), and
+  the message's note from the app names each copy (as a JSON string, the name marked as data)
+  with its type and size; Claude reads it with its own tools (e.g. a spreadsheet with Python). The
   session's directory there is one of Claude Code's additional directories, so reading needs no
   approval. A message of files only goes with the text `(Only the attached files.)` (engines
   take no empty message), which the history leaves out. Served at `GET /api/attachments/:id`

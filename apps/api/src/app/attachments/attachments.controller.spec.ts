@@ -96,6 +96,19 @@ describe('AttachmentsController', () => {
     });
   });
 
+  it('keeps no file type it cannot trust', async () => {
+    for (const type of ['text/html"><script>', 'x', '']) {
+      const created = await upload(app.port, Buffer.from('x'), {
+        'content-type': 'application/octet-stream',
+        ...(type ? { 'x-media-type': type } : {}),
+      });
+      expect(JSON.parse(created.body)).toMatchObject({
+        mediaType: 'application/octet-stream',
+        kind: 'file',
+      });
+    }
+  });
+
   it('refuses other body types and large bodies', async () => {
     // Types a cross-site form could send: refused by the request guard.
     expect(
@@ -211,7 +224,9 @@ describe('AttachmentsController', () => {
     expect(message?.note?.text).toContain(
       `- The user attached a file to the message that follows.`,
     );
-    expect(message?.note?.text).toContain(`  - ${path} (text/csv, 8 B)`);
+    expect(message?.note?.text).toContain(
+      `  - ${JSON.stringify(path)} (text/csv, 8 B)`,
+    );
     expect(readFileSync(path, 'utf8')).toBe('a;b\n1;2\n');
     expect(run?.options.additionalDirectories).toContain(copies);
   });

@@ -16,9 +16,17 @@ import {
 import { testAppConfig } from '../config/app-config';
 import { openDatabase, type AppDatabase } from '../db/database';
 import { SessionRepository } from '../sessions/session.repository';
-import { AttachmentStore, UNCLAIMED_TTL_MS } from './attachment.store';
+import {
+  AttachmentStore,
+  fileSystemName,
+  UNCLAIMED_TTL_MS,
+} from './attachment.store';
 import { sniffImageType } from './image-type';
 import { JPEG_HEAD, pngImage } from './testing/images';
+
+const M1 = '00000000-0000-4000-8000-000000000001';
+const M2 = '00000000-0000-4000-8000-000000000002';
+const M3 = '00000000-0000-4000-8000-000000000003';
 
 describe('AttachmentStore', () => {
   let dir: string;
@@ -149,42 +157,43 @@ describe('AttachmentStore', () => {
     const b = await store.create(Buffer.from('1;2'), 'text/csv', 'budget.XLSX');
     const c = await store.create(Buffer.from('?'), 'text/plain', '..');
     const image = await store.create(pngImage(), 'image/png', 'shot.png');
-    store.claim([a.id, image.id, b.id, c.id], 's1', 'm1');
+    store.claim([a.id, image.id, b.id, c.id], 's1', M1);
     const copies = join(dir, 'workspace', 'attachments', 's1');
     expect(store.sessionFiles('s1')).toBe(copies);
 
-    const agentFiles = await store.agentFiles('s1', 'm1');
+    const agentFiles = await store.agentFiles('s1', M1);
     expect(agentFiles).toEqual([
       {
-        path: join(copies, 'm1', 'Budget.xlsx'),
+        path: join(copies, M1, 'Budget.xlsx'),
         name: 'Budget.xlsx',
         mediaType: 'application/vnd.ms-excel',
         size: xlsx.length,
       },
       {
-        path: join(copies, 'm1', 'budget (2).XLSX'),
+        path: join(copies, M1, 'budget (2).XLSX'),
         name: 'budget (2).XLSX',
         mediaType: 'text/csv',
         size: 3,
       },
       {
-        path: join(copies, 'm1', 'file'),
+        path: join(copies, M1, 'file'),
         name: 'file',
         mediaType: 'text/plain',
         size: 1,
       },
     ]);
     expect(readFileSync(agentFiles[0].path)).toEqual(xlsx);
-    expect(statSync(agentFiles[0].path).mode & 0o777).toBe(0o644);
-    expect(statSync(join(copies, 'm1')).mode & 0o777).toBe(0o755);
+    expect(statSync(agentFiles[0].path).mode & 0o777).toBe(0o444);
+    expect(statSync(join(copies, M1)).mode & 0o777).toBe(0o755);
     expect(statSync(copies).mode & 0o777).toBe(0o755);
     // Images go as image content only.
-    expect(await store.agentImages('s1', 'm1')).toHaveLength(1);
+    expect(await store.agentImages('s1', M1)).toHaveLength(1);
     // Again (a later process): the same copies, a changed one replaced.
+    rmSync(agentFiles[0].path);
     writeFileSync(agentFiles[0].path, 'changed');
-    expect(await store.agentFiles('s1', 'm1')).toEqual(agentFiles);
+    expect(await store.agentFiles('s1', M1)).toEqual(agentFiles);
     expect(readFileSync(agentFiles[0].path)).toEqual(xlsx);
-    expect(await store.agentFiles('s1', 'm2')).toEqual([]);
+    expect(await store.agentFiles('s1', M2)).toEqual([]);
 
     // Copies of removed sessions go with the sweep, a session's with it.
     mkdirSync(join(dir, 'workspace', 'attachments', 'gone'));
@@ -202,17 +211,17 @@ describe('AttachmentStore', () => {
     const a = await store.create(pngImage(), 'image/png', 'a.png');
     const b = await store.create(pngImage(2, 2), 'image/png', null);
     expect(() => store.check([a.id, b.id])).not.toThrow();
-    expect(store.claim([b.id, a.id], 's1', 'm1')).toEqual([b, a]);
+    expect(store.claim([b.id, a.id], 's1', M1)).toEqual([b, a]);
     // A repeated send of the same message is fine, another message is not.
-    expect(store.claim([b.id, a.id], 's1', 'm1')).toEqual([b, a]);
-    expect(() => store.claim([a.id], 's1', 'm2')).toThrow('another message');
-    expect(() => store.claim([a.id], 's2', 'm1')).toThrow('another message');
+    expect(store.claim([b.id, a.id], 's1', M1)).toEqual([b, a]);
+    expect(() => store.claim([a.id], 's1', M2)).toThrow('another message');
+    expect(() => store.claim([a.id], 's2', M1)).toThrow('another message');
     expect(() => store.check([a.id])).toThrow('another message');
-    expect(() => store.claim(['not-an-id'], 's1', 'm3')).toThrow('distinct');
-    expect(() => store.claim([a.id, a.id], 's1', 'm3')).toThrow('distinct');
-    expect(store.forMessage('s1', 'm1')).toEqual([b, a]);
-    expect(store.forSession('s1')).toEqual(new Map([['m1', [b, a]]]));
-    expect(await store.agentImages('s1', 'm1')).toEqual([
+    expect(() => store.claim(['not-an-id'], 's1', M3)).toThrow('distinct');
+    expect(() => store.claim([a.id, a.id], 's1', M3)).toThrow('distinct');
+    expect(store.forMessage('s1', M1)).toEqual([b, a]);
+    expect(store.forSession('s1')).toEqual(new Map([[M1, [b, a]]]));
+    expect(await store.agentImages('s1', M1)).toEqual([
       { mediaType: 'image/png', data: pngImage(2, 2).toString('base64') },
       { mediaType: 'image/png', data: pngImage().toString('base64') },
     ]);
@@ -223,11 +232,49 @@ describe('AttachmentStore', () => {
     expect(() => store.content('../../etc/passwd')).toThrow('No such');
   });
 
+  it('gives a message sent again exactly the attachments it names', async () => {
+    const a = await store.create(Buffer.from('a'), 'text/plain', 'a.txt');
+    const b = await store.create(Buffer.from('b'), 'text/plain', 'b.txt');
+    store.claim([a.id, b.id], 's1', M1);
+    expect((await store.agentFiles('s1', M1)).map((file) => file.name)).toEqual(
+      ['a.txt', 'b.txt'],
+    );
+    // Withdrawn, b removed in the input, sent again under its ID.
+    expect(store.claim([a.id], 's1', M1)).toEqual([a]);
+    expect(store.forMessage('s1', M1)).toEqual([a]);
+    expect((await store.agentFiles('s1', M1)).map((file) => file.name)).toEqual(
+      ['a.txt'],
+    );
+    expect(
+      readdirSync(join(dir, 'workspace', 'attachments', 's1', M1)),
+    ).toEqual(['a.txt']);
+    store.claim([], 's1', M1);
+    expect(await store.agentFiles('s1', M1)).toEqual([]);
+    expect(existsSync(join(dir, 'workspace', 'attachments', 's1', M1))).toBe(
+      false,
+    );
+  });
+
+  it('shortens long names to what the file system takes', async () => {
+    const long = `${'ä'.repeat(300)}.xlsx`;
+    const a = await store.create(Buffer.from('a'), 'text/plain', long);
+    const b = await store.create(Buffer.from('b'), 'text/plain', long);
+    // Shown with 200 whole characters.
+    expect([...(a.name ?? '')]).toHaveLength(200);
+    expect(fileSystemName('😀'.repeat(100))).toBe('😀'.repeat(60));
+    store.claim([a.id, b.id], 's1', M1);
+    const [first, second] = await store.agentFiles('s1', M1);
+    expect(Buffer.byteLength(first.name)).toBeLessThanOrEqual(240);
+    expect(first.name).toMatch(/^ä+\.xlsx$/);
+    expect(second.name).toBe(first.name.replace('.xlsx', ' (2).xlsx'));
+    expect(readFileSync(second.path, 'utf8')).toBe('b');
+  });
+
   it('removes a session’s images, stale uploads and stray files', async () => {
     const kept = await store.create(pngImage(), 'image/png', null);
     const claimed = await store.create(pngImage(), 'image/png', null);
     const stale = await store.create(pngImage(), 'image/png', null);
-    store.claim([claimed.id], 's1', 'm1');
+    store.claim([claimed.id], 's1', M1);
     writeFileSync(join(dir, 'files', 'attachments', 'stray'), 'x');
     await store.sweep(Date.now() + UNCLAIMED_TTL_MS / 2);
     expect(files().sort()).toEqual([kept.id, claimed.id, stale.id].sort());

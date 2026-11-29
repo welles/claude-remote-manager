@@ -141,6 +141,29 @@ describe('MessageComposer', () => {
     ]);
   });
 
+  it('shows what the server made of an upload', async () => {
+    // No type from the browser, an image by its content.
+    await paste(new File(['png'], 'shot', { type: '' }));
+    const upload = http.expectOne('/api/attachments');
+    expect(upload.request.headers.get('Content-Type')).toBe(
+      'application/octet-stream',
+    );
+    upload.flush({
+      id: 'a1',
+      name: 'shot',
+      mediaType: 'image/png',
+      size: 3,
+      kind: 'image',
+    });
+    await fixture.whenStable();
+    expect(
+      element
+        .querySelector('[data-testid="draft-image"] img')
+        ?.getAttribute('src'),
+    ).toBe('/api/attachments/a1');
+    expect(element.querySelector('[data-testid="draft-file"]')).toBeNull();
+  });
+
   it('keeps the repository of a restored #12 when there are several', async () => {
     fixture.componentRef.setInput('githubRepositories', [
       'acme/app',

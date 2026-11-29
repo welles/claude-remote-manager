@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, constants, existsSync, mkdirSync } from 'node:fs';
 import {
   chmod,
   copyFile,
@@ -7,7 +7,6 @@ import {
   readdir,
   readFile,
   rm,
-  stat,
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -20,7 +19,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
-import { and, asc, eq, inArray, isNull, lt } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lt, notInArray } from 'drizzle-orm';
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_FILE_ATTACHMENT_BYTES,
@@ -180,14 +179,27 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Gives uploads to a message. IDs must be unclaimed uploads, or already
-   * this message's (a repeated send). Returns them in the given order.
+   * this message's (a repeated send, e.g. a withdrawn message sent again):
+   * the message then has exactly these, those left out are removed.
+   * Returns them in the given order.
    */
   claim(ids: string[], sessionId: string, messageId: string): AttachmentDto[] {
     this.validate(ids);
-    if (ids.length === 0) {
-      return [];
-    }
     return this.db.transaction((tx) => {
+      // Removed from the message before it was sent again: gone for good
+      // (the sweep removes the file, `agentFiles` the copy).
+      tx.delete(attachments)
+        .where(
+          and(
+            eq(attachments.sessionId, sessionId),
+            eq(attachments.messageId, messageId),
+            ...(ids.length > 0 ? [notInArray(attachments.id, ids)] : []),
+          ),
+        )
+        .run();
+      if (ids.length === 0) {
+        return [];
+      }
       const rows = tx
         .select()
         .from(attachments)
@@ -267,37 +279,48 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * The files of a message as the engine gets them: copied (once) to
+   * The files of a message as the engine gets them: copied (afresh) to
    * `<attachmentsDir>/<session>/<message>/<name>`, readable by the session
-   * user but not writable (owned by the API), each under its own name
-   * (`name (2).ext` when two have the same).
+   * user but not writable (owned by the API; in `single-user` mode the
+   * session is that user), each under its own name (`name (2).ext` when two
+   * have the same; shortened to what the file system takes). Copies of
+   * files no longer in the message are removed.
    */
   async agentFiles(sessionId: string, messageId: string): Promise<AgentFile[]> {
+    if (!UUID.test(messageId)) {
+      throw new Error(`Not a message ID: ${messageId}`);
+    }
     const files = this.forMessage(sessionId, messageId).filter(
       (attachment) => attachment.kind === 'file',
     );
+    const dir = join(this.sessionDir(sessionId), messageId);
     if (files.length === 0) {
+      // Copies of files removed from a message sent again. (Checked first
+      // without waiting: most messages never had files.)
+      if (existsSync(dir)) {
+        await rm(dir, { recursive: true, force: true });
+      }
       return [];
     }
-    const dir = join(this.sessionDir(sessionId), messageId);
     await this.readableDir(this.sessionsDir);
     await this.readableDir(this.sessionDir(sessionId));
     await this.readableDir(dir);
     const taken = new Set<string>();
     const result: AgentFile[] = [];
     for (const file of files) {
-      const name = uniqueName(file.name ?? 'file', taken);
+      const name = uniqueName(fileSystemName(file.name ?? 'file'), taken);
       const path = join(dir, name);
-      const copied = await stat(path).then(
-        (stats) => stats.isFile() && stats.size === file.size,
-        () => false,
-      );
-      if (!copied) {
-        await rm(path, { force: true, recursive: true });
-        await copyFile(this.path(file.id), path);
-      }
-      await chmod(path, 0o644);
+      // Afresh: whatever is there (a changed copy, a symlink) is replaced.
+      await rm(path, { force: true, recursive: true });
+      await copyFile(this.path(file.id), path, constants.COPYFILE_EXCL);
+      await chmod(path, 0o444);
       result.push({ path, name, mediaType: file.mediaType, size: file.size });
+    }
+    const names = new Set(result.map((file) => file.name));
+    for (const entry of await readdir(dir)) {
+      if (!names.has(entry)) {
+        await rm(join(dir, entry), { recursive: true, force: true });
+      }
     }
     return result;
   }
@@ -433,11 +456,37 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
   }
 }
 
+/** UTF-8 bytes a copy's name may have: 255 minus room for ` (99)`. */
+const NAME_BYTES = 240;
+
+const splitName = (name: string): [string, string] => {
+  const dot = name.lastIndexOf('.');
+  // An extension of reasonable length only (`.xlsx`, not half a name).
+  return dot > 0 && name.length - dot <= 16
+    ? [name.slice(0, dot), name.slice(dot)]
+    : [name, ''];
+};
+
+/**
+ * A name the file system takes: at most {@link NAME_BYTES} bytes of UTF-8,
+ * the stem shortened (whole characters), the extension kept.
+ */
+export function fileSystemName(name: string): string {
+  const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
+  if (bytes(name) <= NAME_BYTES) {
+    return name;
+  }
+  const [stem, extension] = splitName(name);
+  const chars = [...stem];
+  while (chars.length > 1 && bytes(chars.join('') + extension) > NAME_BYTES) {
+    chars.pop();
+  }
+  return chars.join('').trimEnd() + extension;
+}
+
 /** `name`, or `name (2).ext` and so on if taken (case-insensitively). */
 function uniqueName(name: string, taken: Set<string>): string {
-  const dot = name.lastIndexOf('.');
-  const [stem, extension] =
-    dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  const [stem, extension] = splitName(name);
   let candidate = name;
   for (let number = 2; taken.has(candidate.toLowerCase()); number++) {
     candidate = `${stem} (${number})${extension}`;
@@ -446,13 +495,24 @@ function uniqueName(name: string, taken: Set<string>): string {
   return candidate;
 }
 
-/** A file name to show: no paths or control characters, at most 200 chars. */
+/**
+ * A file name to show: no paths or control characters, at most 200
+ * characters (whole code points; a long stem is shortened, the extension
+ * kept).
+ */
 function cleanName(name: string | null): string | null {
   const base = name?.split(/[\\/]/).at(-1) ?? '';
-  const clean = [...base]
+  const full = [...base]
     .filter((char) => char >= ' ' && char !== '\u007f')
     .join('')
-    .trim()
-    .slice(0, 200);
+    .trim();
+  const [stem, extension] = splitName(full);
+  const clean =
+    [...full].length <= 200
+      ? full
+      : [...stem]
+          .slice(0, 200 - [...extension].length)
+          .join('')
+          .trimEnd() + extension;
   return clean && clean !== '.' && clean !== '..' ? clean : null;
 }

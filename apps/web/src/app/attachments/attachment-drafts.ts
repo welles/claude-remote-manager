@@ -188,7 +188,10 @@ export class AttachmentDrafts {
           state: 'ready',
           attachment,
           ...(isImageAttachment(attachment)
-            ? {}
+            ? image
+              ? {}
+              : // E.g. a PNG without a type from the browser.
+                { kind: 'image', preview: attachmentUrl(attachment.id) }
             : { kind: 'file', preview: null }),
         });
       },

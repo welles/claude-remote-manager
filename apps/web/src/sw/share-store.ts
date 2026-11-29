@@ -8,6 +8,8 @@
  * (JSON bodies only) stays as it is.
  */
 
+import { MAX_FILE_ATTACHMENT_BYTES } from '@claude-remote-manager/shared-types';
+
 /** Cache holding shared content until the app took it. */
 export const SHARE_CACHE = 'crm-share-v1';
 /** Path the manifest's `share_target` posts to. */
@@ -57,6 +59,8 @@ export function readShareForm(
   const files = form
     .getAll('images')
     .filter((value): value is File => typeof value !== 'string')
+    // Not kept when the form would refuse it anyway.
+    .filter((file) => file.size > 0 && file.size <= MAX_FILE_ATTACHMENT_BYTES)
     .slice(0, MAX_SHARED_FILES);
   return {
     title: field(form, 'title'),
