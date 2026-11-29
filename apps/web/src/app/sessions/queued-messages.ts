@@ -67,8 +67,9 @@ import type { ConversationItem } from './conversation';
           <span class="min-w-0 flex-1 truncate" [title]="item.text">{{
             item.attachments.length > 0
               ? (item.attachments.length === 1
-                  ? '[1 image] '
-                  : '[' + item.attachments.length + ' images] ') + item.text
+                  ? '[1 attachment] '
+                  : '[' + item.attachments.length + ' attachments] ') +
+                item.text
               : item.text
           }}</span>
           <button

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   BadRequestException,
@@ -1696,6 +1696,25 @@ describe('SessionsService', () => {
       expect(
         history.events.find((event) => event.type === 'user.message'),
       ).toMatchObject({ id: MSG_2, text: '', attachments: [sheet] });
+    });
+
+    it('removes the copies of a queued message’s files when it is taken out of the queue', async () => {
+      const session = await startSession();
+      const secret = await attachments.create(
+        Buffer.from('wrong file'),
+        'text/plain',
+        'secret.txt',
+      );
+      await service.send(session.id, {
+        id: MSG_2,
+        text: 'Oops',
+        attachmentIds: [secret.id],
+      });
+      const dir = join(config.attachmentsDir, session.id, MSG_2);
+      expect(existsSync(join(dir, 'secret.txt'))).toBe(true);
+      await service.unqueue(session.id, MSG_2);
+      await waitFor(() => !existsSync(dir));
+      expect(runner.last.sent.map((sent) => sent.id)).not.toContain(MSG_2);
     });
 
     it('sends a message once when it arrives twice at the same time', async () => {

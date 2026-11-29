@@ -325,6 +325,20 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
     return result;
   }
 
+  /** Removes the copies of a message's files (the uploads stay). */
+  async removeMessageFiles(
+    sessionId: string,
+    messageId: string,
+  ): Promise<void> {
+    if (!UUID.test(messageId)) {
+      return;
+    }
+    const dir = join(this.sessionDir(sessionId), messageId);
+    if (existsSync(dir)) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
   /**
    * The directory with the copies of a session's files, created (empty,
    * synchronously: it is part of starting the engine) so that the engine

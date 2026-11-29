@@ -1388,6 +1388,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
     live.queue.splice(index, 1);
     this.dropAutofixTurn(live, messageId);
+    this.dropMessageFiles(live.id, messageId);
     this.append(live, {
       type: 'message.dequeued',
       id: messageId,
@@ -3014,10 +3015,26 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     return messages.length;
   }
 
+  /**
+   * Removes the copies of a queued message's files that was not sent
+   * (withdrawn, removed): the engine reads that directory without asking.
+   * Sent again later, the message gets them anew.
+   */
+  private dropMessageFiles(sessionId: string, messageId: string): void {
+    void this.attachments
+      ?.removeMessageFiles(sessionId, messageId)
+      .catch((error: unknown) =>
+        this.logger.warn(
+          `Could not remove the files of message ${messageId} of ${sessionId}: ${String(error)}`,
+        ),
+      );
+  }
+
   /** Drops the queued messages; the user sees them as not sent. */
   private withdrawQueue(live: LiveSession, reason: string): void {
     for (const message of live.queue.splice(0)) {
       this.dropAutofixTurn(live, message.id);
+      this.dropMessageFiles(live.id, message.id);
       this.append(live, {
         type: 'message.dequeued',
         id: message.id,
@@ -3052,6 +3069,9 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         outcome: sent ? 'sent' : 'withdrawn',
         reason: sent ? null : QUEUE_WITHDRAWN.lost,
       };
+      if (!sent && own) {
+        this.dropMessageFiles(live.id, id);
+      }
       if (own) {
         this.append(live, event);
       } else {
@@ -3090,6 +3110,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       });
     }
     for (const id of openQueuedMessages(stored.map(({ event }) => event))) {
+      this.dropMessageFiles(sessionId, id);
       add({
         type: 'message.dequeued',
         id,

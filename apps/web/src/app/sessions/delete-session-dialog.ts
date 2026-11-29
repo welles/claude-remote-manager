@@ -27,7 +27,7 @@ import { Toasts } from '../ui/toasts';
 
 /**
  * Confirms deleting a session for good: lists what goes (its directories
- * with what they hold, the conversation, images, shown files) and what
+ * with what they hold, the conversation, attachments, shown files) and what
  * stays (its usage in the statistics, pull requests on GitHub), read when
  * it opens.
  */
@@ -64,7 +64,7 @@ import { Toasts } from '../ui/toasts';
                 and the session's history
               </li>
               @if (preview.attachments > 0) {
-                <li>{{ preview.attachments }} attached image(s)</li>
+                <li>{{ preview.attachments }} attachment(s)</li>
               }
               @if (preview.shownFiles > 0) {
                 <li>{{ preview.shownFiles }} file(s) {{ agent() }} showed</li>

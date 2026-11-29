@@ -443,7 +443,7 @@ describe('session management', () => {
     view.fixture.detectChanges();
     const text = view.all('delete-dialog')[0];
     expect(text).toContain("Claude Code's transcript");
-    expect(text).toContain('2 attached image(s)');
+    expect(text).toContain('2 attachment(s)');
     expect(text).toContain('the clone of acme/app');
     expect(text).toContain('$1.25 theoretical API cost');
     expect(text).toContain('1 pull request(s) on GitHub');

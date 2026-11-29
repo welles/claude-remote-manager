@@ -582,7 +582,8 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
   take no empty message), which the history leaves out. Served at `GET /api/attachments/:id`
   (nosniff, sandboxing CSP): images inline, files always as a download
   (`application/octet-stream`). The `attachments` table ties them to their message, so
-  reloaded histories show them; uploads no message took are removed after a day, the copies
+  reloaded histories show them; uploads no message took are removed after a day, the copies of a queued message that is
+  taken out of the queue (or withdrawn) at once, all copies
   with their session.
 - `@` references: `GET /api/sessions/:id/files?query=` lists the files of all the session's
   directories (in clones `git ls-files` of tracked and untracked, not ignored files; scratch
