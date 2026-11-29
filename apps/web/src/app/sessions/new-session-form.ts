@@ -179,9 +179,16 @@ export class NewSessionForm implements OnInit {
       (entry) => entry.id === this.environmentId(),
     );
     const id = environment?.presets?.[this.engine()]?.accountId;
-    return id
-      ? (this.accounts().find((account) => account.id === id)?.name ?? null)
-      : null;
+    const account = id
+      ? this.accounts().find((entry) => entry.id === id)
+      : undefined;
+    if (!account) {
+      return null;
+    }
+    // Passed over by the server while logged out.
+    return account.loggedIn === false
+      ? `${account.name}, logged out`
+      : account.name;
   });
   private readonly environmentsApi = inject(EnvironmentsApi);
 
@@ -480,6 +487,10 @@ export class NewSessionForm implements OnInit {
     }
     if (presets.model) {
       this.model = presets.model;
+    }
+    if (presets.accountId) {
+      // The environment's account (see environmentAccountName).
+      this.accountId = '';
     }
     if (
       presets.permissionMode &&

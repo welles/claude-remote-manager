@@ -52,6 +52,11 @@ export interface EnginePresetsDraft {
   permissionMode: SessionPermissionMode | '';
   /** An account of the engine's provider. */
   accountId: string;
+  /**
+   * The account preset as loaded: sent again only when changed, so that a
+   * preset whose account was removed meanwhile does not block saving.
+   */
+  storedAccountId: string;
 }
 
 export interface EnvironmentDraft {
@@ -96,6 +101,7 @@ function presetsDraft(
         model: presets?.[engine]?.model ?? '',
         permissionMode: presets?.[engine]?.permissionMode ?? '',
         accountId: presets?.[engine]?.accountId ?? '',
+        storedAccountId: presets?.[engine]?.accountId ?? '',
       },
     ]),
   ) as Record<AgentEngineId, EnginePresetsDraft>;
@@ -246,7 +252,10 @@ export function saveRequest(draft: EnvironmentDraft): SaveEnvironmentRequest {
         {
           model: draft.presets[engine].model || null,
           permissionMode: draft.presets[engine].permissionMode || null,
-          accountId: draft.presets[engine].accountId || null,
+          ...(draft.presets[engine].accountId ===
+          draft.presets[engine].storedAccountId
+            ? {}
+            : { accountId: draft.presets[engine].accountId || null }),
         },
       ]),
     ),
