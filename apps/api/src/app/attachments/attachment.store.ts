@@ -87,6 +87,8 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
   private readonly dir: string;
   /** Copies of files for the sessions. */
   private readonly sessionsDir: string;
+  /** Removals of a message's copies still running, by directory. */
+  private readonly removals = new Map<string, Promise<void>>();
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -294,6 +296,11 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
       (attachment) => attachment.kind === 'file',
     );
     const dir = join(this.sessionDir(sessionId), messageId);
+    // Not while the copies of this message are being removed.
+    const removal = this.removals.get(dir);
+    if (removal) {
+      await removal.catch(() => undefined);
+    }
     if (files.length === 0) {
       // Copies of files removed from a message sent again. (Checked first
       // without waiting: most messages never had files.)
@@ -325,7 +332,10 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
     return result;
   }
 
-  /** Removes the copies of a message's files (the uploads stay). */
+  /**
+   * Removes the copies of a message's files (the uploads stay). A copy of
+   * the same message made meanwhile ({@link agentFiles}) waits for it.
+   */
   async removeMessageFiles(
     sessionId: string,
     messageId: string,
@@ -334,9 +344,16 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const dir = join(this.sessionDir(sessionId), messageId);
-    if (existsSync(dir)) {
-      await rm(dir, { recursive: true, force: true });
+    if (!existsSync(dir)) {
+      return;
     }
+    const removal = rm(dir, { recursive: true, force: true }).finally(() => {
+      if (this.removals.get(dir) === removal) {
+        this.removals.delete(dir);
+      }
+    });
+    this.removals.set(dir, removal);
+    await removal;
   }
 
   /**
