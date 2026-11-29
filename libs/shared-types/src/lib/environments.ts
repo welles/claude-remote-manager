@@ -133,6 +133,13 @@ export interface EnginePresets {
   model: string | null;
   /** One of the engine's modes; `null`: no preset. */
   permissionMode: SessionPermissionMode | null;
+  /**
+   * An account of the engine's provider, preferred over the provider's
+   * default when a session of the environment chooses no account (and, like
+   * the default, passed over while its limit is exhausted); `null`: no
+   * preset. Absent from older servers.
+   */
+  accountId?: string | null;
 }
 
 /** Presets for every engine (also one this server does not have). */
@@ -205,7 +212,11 @@ export interface SaveEnvironmentRequest {
   instructions?: string | null;
   setupScript?: string | null;
   presetEngine?: AgentEngineId | null;
-  /** Per engine; an engine left out has no presets. */
+  /**
+   * Per engine; an engine left out has no model and mode presets. An
+   * `accountId` left out (also with its engine) keeps the stored one, as
+   * older clients do not know it.
+   */
   presets?: Partial<Record<AgentEngineId, Partial<EnginePresets>>>;
   /**
    * Claude Code's presets as older clients send them; used only when

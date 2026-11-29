@@ -813,7 +813,12 @@ session. It has:
   (`presetEngine`). The form preselects the environment's engine (if the server has it and the
   user did not pick one) and applies the presets of the engine chosen, also when the user
   switches engines. With one engine the editor shows only its presets, as before; the others are
-  kept.
+  kept. Per engine an environment can also name an **account** of the engine's provider
+  (`presets.<engine>.accountId`; columns `claude_account_id` and `codex_account_id`, cleared when
+  the account is removed; the editor offers it when the provider has more than one account). A
+  session of the environment that chooses no account gets it instead of the provider's default,
+  and like the default it is passed over while its limit is exhausted (the form shows it as
+  "Environment (name)"); a save that leaves `accountId` out keeps the stored one.
 
 Everything except the presets is read again at each process start, so a rotated key applies with
 the next process. An environment cannot be deleted while any session uses it, archived ones included: their
@@ -1247,8 +1252,8 @@ in `codex-protocol.ts` are written against it) and runs its native binary for th
   the page to open and the code to enter there (`AccountLoginDto.userCode`) and waits for
   `account/login/completed`; status and logout are `account/read` and `account/logout`.
 - **Not offered by Codex:** plan mode and slash commands (the UI leaves them out).
-- **Environments:** an environment has Codex presets of its own (model, approval policy) and
-  can preselect Codex (see [Environments](#environments)).
+- **Environments:** an environment has Codex presets of its own (model, approval policy,
+  ChatGPT account) and can preselect Codex (see [Environments](#environments)).
 - **Reviews:** `CodexRunner.review` runs the independent reviewer with Codex (see
   [Independent review](#independent-review)).
 

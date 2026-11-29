@@ -611,13 +611,16 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * The account of a new session: the requested one, else the default
-   * unless its limit is exhausted, then the first one in order whose limit
-   * is not; when all are, the default.
+   * The account of a new session: the requested one, else the preferred
+   * one (an environment's preset, if it is still an account of the
+   * provider) or the default, unless its limit is exhausted, then the first
+   * one in order whose limit is not; when all are, the preferred one or the
+   * default.
    */
   forNewSession(
     requested: string | undefined,
     provider: AccountProvider = 'claude',
+    preferredId: string | null = null,
     now = Date.now(),
   ): string {
     if (requested !== undefined) {
@@ -628,7 +631,7 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
       }
       return requested;
     }
-    const preferred = this.defaultRow(provider);
+    const preferred = this.pick(preferredId, provider);
     const candidates = [
       preferred,
       ...this.rows().filter(

@@ -472,6 +472,36 @@
           }
         </mat-select>
       </mat-form-field>
+      @let accountChoices = accountOptions(engine.id); @if
+      (accountChoices.length > 1 || d.presets[engine.id].accountId) {
+      <mat-form-field
+        appearance="outline"
+        class="min-w-0 flex-[1_1_240px]"
+        subscriptSizing="dynamic"
+      >
+        <mat-label>Account</mat-label>
+        <mat-select
+          [name]="'account-' + engine.id"
+          [ngModel]="d.presets[engine.id].accountId"
+          (ngModelChange)="changePreset(engine.id, { accountId: $event })"
+          [attr.data-testid]="'environment-account-' + engine.id"
+        >
+          <mat-option
+            value=""
+            title="The default account, or the next one in order while its limit is used up"
+            >No preset{{ defaultAccountName(engine.id) ? ' (default: ' +
+            defaultAccountName(engine.id) + ')' : '' }}</mat-option
+          >
+          @for (option of accountChoices; track option.value) {
+          <mat-option
+            [value]="option.value"
+            title="Preferred over the default; while its limit is used up, the next one in order"
+            >{{ option.label }}</mat-option
+          >
+          }
+        </mat-select>
+      </mat-form-field>
+      }
     </div>
     }
   </section>

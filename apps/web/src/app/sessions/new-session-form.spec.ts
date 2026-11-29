@@ -298,6 +298,37 @@ describe('NewSessionForm', () => {
     ).toMatchObject({ accountId: 'a1' });
   });
 
+  it("names the environment's account as the preselected choice and leaves it to the server", async () => {
+    const { form, fixture, element } = await render(
+      [],
+      [
+        environment({
+          isDefault: true,
+          presets: enginePresets({ accountId: 'a1' }),
+        }),
+      ],
+      {
+        accounts: [
+          accountDto(),
+          accountDto({ id: 'a1', name: 'Work', isDefault: false, position: 1 }),
+        ],
+      },
+    );
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const select = element.querySelector('[data-testid="account"]');
+    expect(select?.textContent).toContain('Environment (Work)');
+    form.prompt = 'Hi';
+    form.setMode('scratch');
+    form.create();
+    const body = http.expectOne({ method: 'POST', url: '/api/sessions' })
+      .request.body;
+    expect(body.environmentId).toBe('e1');
+    // The server prefers it, or passes it over while its limit is used up.
+    expect(body.accountId).toBeUndefined();
+  });
+
   it('starts a scratch session without repository', async () => {
     const { form } = await render([repository('r1', 'acme/app')]);
     form.prompt = 'Quick question';

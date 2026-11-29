@@ -251,13 +251,20 @@
         [(ngModel)]="accountId"
         data-testid="account"
       >
+        @if (environmentAccountName(); as name) {
+        <mat-option
+          value=""
+          title="The environment's account, or the next one in order while its limit is used up"
+          >Environment ({{ name }})</mat-option
+        >
+        } @else {
         <mat-option
           value=""
           title="The default account, or the next one in order while its limit is used up"
           >Default{{ defaultAccountName() ? ' (' + defaultAccountName() + ')' :
           '' }}</mat-option
         >
-        @for (account of accounts(); track account.id) {
+        } @for (account of accounts(); track account.id) {
         <mat-option [value]="account.id"
           >{{ account.name }}{{ account.loggedIn === false ? ' (logged out)' :
           '' }}</mat-option
