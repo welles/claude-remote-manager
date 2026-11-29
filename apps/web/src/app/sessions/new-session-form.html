@@ -21,7 +21,7 @@
         #promptField
       />
       <mat-hint
-        >Ctrl+Enter to start · paste or attach images@if
+        >Ctrl+Enter to start · paste or attach images and files@if
         (githubRepositories().length > 0) { · # for issues and pull requests
         }</mat-hint
       >
@@ -47,7 +47,7 @@
       (click)="picker.click()"
       data-testid="new-attach-image"
     >
-      <app-icon matButtonIcon name="attach" />Attach images
+      <app-icon matButtonIcon name="attach" />Attach files
     </button>
     <button
       matButton
@@ -60,14 +60,7 @@
       <app-icon matButtonIcon name="text-format" />{{ toolbar.shown() ? 'Hide
       formatting' : 'Formatting' }}
     </button>
-    <input
-      #picker
-      type="file"
-      [accept]="accept"
-      multiple
-      hidden
-      (change)="onPick($event)"
-    />
+    <input #picker type="file" multiple hidden (change)="onPick($event)" />
   </div>
 
   <div class="mt-2 flex flex-col gap-3">

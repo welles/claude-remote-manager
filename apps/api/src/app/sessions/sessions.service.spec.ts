@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   BadRequestException,
@@ -30,6 +31,7 @@ import { SlashCommandsService } from './slash-commands.service';
 import { SessionRepository } from './session.repository';
 import {
   BACKGROUND_TASKS_ENDED,
+  FILES_ONLY_TEXT,
   LIMIT_CONTINUE_TEXT,
   LIMIT_NOTICE,
   LIMIT_WAIT_CANCELLED,
@@ -229,7 +231,8 @@ describe('SessionsService', () => {
       expect(runner.runs).toHaveLength(1);
       expect(runner.last.options).toMatchObject({
         cwd: cloneOf(session),
-        additionalDirectories: [],
+        // The copies of attached files, readable without asking.
+        additionalDirectories: [join(config.attachmentsDir, session.id)],
         model: 'haiku',
         permissionMode: 'default',
         resume: null,
@@ -1628,6 +1631,71 @@ describe('SessionsService', () => {
       expect(
         history.events.find((event) => event.type === 'user.message'),
       ).toMatchObject({ id: MSG_2, text: '', attachments: [second] });
+    });
+
+    it('sends files as copies named in the note, also queued ones, and keeps them in the history', async () => {
+      const session = await startSession();
+      const sheet = await attachments.create(
+        Buffer.from('PK workbook'),
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Q3.xlsx',
+      );
+      // While Claude works: queued, the copy made when it is sent.
+      await service.send(session.id, {
+        id: MSG_2,
+        text: '',
+        attachmentIds: [sheet.id],
+      });
+      expect(lastEvent('message.queued')).toMatchObject({
+        id: MSG_2,
+        text: '',
+        attachments: [sheet],
+      });
+      runner.last.emit(resultMessage(1, 0));
+      await flush();
+      const path = join(config.attachmentsDir, session.id, MSG_2, 'Q3.xlsx');
+      const sent = runner.last.sent[1];
+      expect(sent).toMatchObject({
+        id: MSG_2,
+        // An engine takes no empty message.
+        text: FILES_ONLY_TEXT,
+        files: [{ path, name: 'Q3.xlsx', size: 11 }],
+      });
+      expect(sent.images).toBeUndefined();
+      expect(sent.note?.text).toContain(
+        `  - ${path} (application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, 11 B)`,
+      );
+      expect(readFileSync(path, 'utf8')).toBe('PK workbook');
+      // The history shows what the user sent: no text.
+      expect(lastEvent('user.message')).toMatchObject({
+        id: MSG_2,
+        text: '',
+        attachments: [sheet],
+      });
+
+      // Rebuilt from the transcript: without the placeholder text.
+      transcripts.transcripts.set('sdk-1', [
+        {
+          type: 'user',
+          uuid: MSG_2,
+          session_id: 'sdk-1',
+          parent_tool_use_id: null,
+          parent_agent_id: null,
+          message: { role: 'user', content: FILES_ONLY_TEXT },
+        },
+      ]);
+      runner.last.emit(resultMessage(2, 0), {
+        type: 'system',
+        subtype: 'init',
+        session_id: 'sdk-1',
+      });
+      await flush();
+      await service.onModuleDestroy();
+      service = await createService();
+      const history = await service.subscribe(session.id);
+      expect(
+        history.events.find((event) => event.type === 'user.message'),
+      ).toMatchObject({ id: MSG_2, text: '', attachments: [sheet] });
     });
 
     it('sends a message once when it arrives twice at the same time', async () => {

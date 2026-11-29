@@ -60,7 +60,7 @@
       "files": [
         {
           "name": "images",
-          "accept": ["image/png", "image/jpeg", "image/gif", "image/webp"]
+          "accept": ["*/*"]
         }
       ]
     }

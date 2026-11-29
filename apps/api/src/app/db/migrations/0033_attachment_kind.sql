@@ -1,0 +1,1 @@
+ALTER TABLE `attachments` ADD `kind` text DEFAULT 'image' NOT NULL;

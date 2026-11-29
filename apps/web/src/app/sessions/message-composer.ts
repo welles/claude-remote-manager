@@ -12,7 +12,6 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { catchError, debounceTime, of, Subject, switchMap } from 'rxjs';
 import {
-  ATTACHMENT_MEDIA_TYPES,
   type AttachmentDto,
   type FileMention,
   type MessageReference,
@@ -29,7 +28,10 @@ import {
   qualifyReference,
   type ReferenceOptions,
 } from '../github-references/references';
-import { AttachmentDrafts, imageFiles } from '../attachments/attachment-drafts';
+import {
+  AttachmentDrafts,
+  attachedFiles,
+} from '../attachments/attachment-drafts';
 import { AttachmentsApi } from '../attachments/attachments-api';
 import { DraftImages } from '../attachments/draft-images';
 import { MarkdownEditor } from '../markdown/markdown-editor';
@@ -84,8 +86,8 @@ export interface ComposedMessage {
 }
 
 /**
- * The input of the session view: text, images (paste, drop or pick; each
- * uploaded right away and removable), `@` references to files of the
+ * The input of the session view: text, images and files (paste, drop or
+ * pick; each uploaded right away and removable), `@` references to files of the
  * session (autocomplete over all its directories), `#` references to
  * GitHub issues and pull requests (autocomplete, chips with the choice to
  * give Claude comments and diffs), `/` for Claude Code's slash commands and
@@ -235,7 +237,6 @@ export class MessageComposer {
   }
 
   protected readonly images = new AttachmentDrafts(inject(AttachmentsApi));
-  protected readonly accept = ATTACHMENT_MEDIA_TYPES.join(',');
   protected readonly canSend = computed(
     () =>
       !this.disabled() &&
@@ -591,7 +592,7 @@ export class MessageComposer {
   }
 
   protected onPaste(event: ClipboardEvent): void {
-    const files = imageFiles(event.clipboardData?.items ?? null);
+    const files = attachedFiles(event.clipboardData?.items ?? null);
     if (files.length > 0) {
       event.preventDefault();
       this.images.add(files);
@@ -605,7 +606,7 @@ export class MessageComposer {
   }
 
   protected onDrop(event: DragEvent): void {
-    const files = imageFiles(event.dataTransfer?.files ?? null);
+    const files = attachedFiles(event.dataTransfer?.files ?? null);
     if (files.length > 0) {
       event.preventDefault();
       this.images.add(files);
@@ -614,7 +615,7 @@ export class MessageComposer {
 
   protected onPick(event: Event): void {
     const field = event.target as HTMLInputElement;
-    this.images.add(imageFiles(field.files));
+    this.images.add(attachedFiles(field.files));
     field.value = '';
   }
 }

@@ -7,7 +7,10 @@ import {
 } from '@nestjs/common';
 import type { RouteInfo } from '@nestjs/common/interfaces';
 import type { NextFunction, Request, Response } from 'express';
-import { ATTACHMENT_MEDIA_TYPES } from '@claude-remote-manager/shared-types';
+import {
+  FILE_UPLOAD_CONTENT_TYPE,
+  IMAGE_ATTACHMENT_TYPES,
+} from '@claude-remote-manager/shared-types';
 import { RequestPolicy } from './request-policy';
 
 /**
@@ -27,7 +30,8 @@ export const REQUEST_GUARD_EXEMPT_ROUTES: RouteInfo[] = [
  * requests: HTML forms cannot send these types, and a foreign page's
  * `fetch` with them needs a CORS preflight, which the API never answers
  * (and its `Origin` is refused).
- * - image uploads for messages (the controller limits the size).
+ * - uploads of images and files for messages (the controller limits the
+ *   size); a file goes as `application/octet-stream`, whatever its type.
  */
 export const RAW_BODY_ROUTES: readonly {
   method: string;
@@ -37,7 +41,7 @@ export const RAW_BODY_ROUTES: readonly {
   {
     method: 'POST',
     path: '/api/attachments',
-    types: ATTACHMENT_MEDIA_TYPES,
+    types: [...IMAGE_ATTACHMENT_TYPES, FILE_UPLOAD_CONTENT_TYPE],
   },
 ];
 
@@ -53,7 +57,7 @@ function hasBody(request: Request): boolean {
 
 /**
  * Applies the {@link RequestPolicy} and accepts only JSON request bodies,
- * except the image types of {@link RAW_BODY_ROUTES} on those routes.
+ * except the types of {@link RAW_BODY_ROUTES} on those routes.
  */
 @Injectable()
 export class RequestGuardMiddleware implements NestMiddleware {

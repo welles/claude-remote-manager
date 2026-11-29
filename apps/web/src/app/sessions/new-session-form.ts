@@ -17,7 +17,6 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { RouterLink } from '@angular/router';
 import {
-  ATTACHMENT_MEDIA_TYPES,
   PERMISSION_MODE_INFO,
   DANGEROUS_PERMISSION_MODES,
   DEFAULT_ENGINE,
@@ -49,7 +48,10 @@ import {
 import { ModelsStore } from './models-store';
 import { AccountsStore } from '../accounts/accounts-store';
 import { EnginesStore, agentName } from '../engines/engines-store';
-import { AttachmentDrafts, imageFiles } from '../attachments/attachment-drafts';
+import {
+  AttachmentDrafts,
+  attachedFiles,
+} from '../attachments/attachment-drafts';
 import { AttachmentsApi } from '../attachments/attachments-api';
 import { DraftImages } from '../attachments/draft-images';
 import { MarkdownEditor } from '../markdown/markdown-editor';
@@ -206,7 +208,6 @@ export class NewSessionForm implements OnInit {
   }
   /** Images for the first message. */
   protected readonly images = new AttachmentDrafts(inject(AttachmentsApi));
-  protected readonly accept = ATTACHMENT_MEDIA_TYPES.join(',');
   protected model = '';
   /**
    * Chosen account; `''`: the default one (or, while its limit is
@@ -633,7 +634,7 @@ export class NewSessionForm implements OnInit {
   }
 
   protected onPaste(event: ClipboardEvent): void {
-    const files = imageFiles(event.clipboardData?.items ?? null);
+    const files = attachedFiles(event.clipboardData?.items ?? null);
     if (files.length > 0) {
       event.preventDefault();
       this.images.add(files);
@@ -642,7 +643,7 @@ export class NewSessionForm implements OnInit {
 
   protected onPick(event: Event): void {
     const field = event.target as HTMLInputElement;
-    this.images.add(imageFiles(field.files));
+    this.images.add(attachedFiles(field.files));
     field.value = '';
   }
 

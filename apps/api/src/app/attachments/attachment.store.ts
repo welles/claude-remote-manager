@@ -1,5 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmodSync, mkdirSync } from 'node:fs';
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   BadRequestException,
@@ -12,49 +22,72 @@ import {
 } from '@nestjs/common';
 import { and, asc, eq, inArray, isNull, lt } from 'drizzle-orm';
 import {
-  ATTACHMENT_MEDIA_TYPES,
-  MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_FILE_ATTACHMENT_BYTES,
+  MAX_IMAGE_ATTACHMENT_BYTES,
   type AttachmentDto,
-  type AttachmentMediaType,
+  type AttachmentKind,
+  type ImageAttachmentType,
 } from '@claude-remote-manager/shared-types';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import { DATABASE, type AppDatabase } from '../db/database';
-import { attachments, type AttachmentRow } from '../db/schema';
+import { attachments, sessions, type AttachmentRow } from '../db/schema';
 import { sniffImageType } from './image-type';
 
 /** Uploads no message took are removed after this long. */
 export const UNCLAIMED_TTL_MS = 24 * 60 * 60_000;
 const SWEEP_INTERVAL_MS = 60 * 60_000;
+/** A session ID as a path segment. */
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** An image of a message as Claude Code gets it. */
+/** A media type as the browser gives it: `type/subtype`, nothing else. */
+const MEDIA_TYPE =
+  /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/;
+const FALLBACK_TYPE = 'application/octet-stream';
+
+/** An image of a message as the engine gets it. */
 export interface AgentImage {
-  mediaType: AttachmentMediaType;
+  mediaType: ImageAttachmentType;
   /** Base64. */
   data: string;
+}
+
+/** A file of a message as the engine gets it: a copy it can read. */
+export interface AgentFile {
+  /** Absolute path of the copy. */
+  path: string;
+  name: string;
+  mediaType: string;
+  size: number;
 }
 
 const toDto = (row: AttachmentRow): AttachmentDto => ({
   id: row.id,
   name: row.name,
-  mediaType: row.mediaType as AttachmentMediaType,
+  mediaType: row.mediaType,
   size: row.size,
+  kind: row.kind as AttachmentKind,
 });
 
 /**
- * Images attached to user messages, in the API's own files directory (not
- * readable or writable by sessions). An upload is checked (type by its
- * content, size) and kept unclaimed until a message takes it; it then
- * belongs to that message of that session for good, so the history shows
- * it after reloads. A session's images go when the session is removed
- * (`removeSession`, and the database's cascade); unclaimed uploads after a
- * day.
+ * Images and files attached to user messages, in the API's own files
+ * directory (not readable or writable by sessions). An upload is checked
+ * (size; an image's type by its content) and kept unclaimed until a
+ * message takes it; it then belongs to that message of that session for
+ * good, so the history shows it after reloads. Images go to the engine as
+ * image content; a file is copied, when its message goes to the engine,
+ * to `<attachmentsDir>/<session>/<message>/<name>`, which the session can
+ * read but not change. A session's attachments go when the session is
+ * removed (`removeSession`, and the database's cascade); unclaimed uploads
+ * after a day.
  */
 @Injectable()
 export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AttachmentStore.name);
   private readonly dir: string;
+  /** Copies of files for the sessions. */
+  private readonly sessionsDir: string;
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -62,6 +95,7 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
     @Inject(DATABASE) private readonly db: AppDatabase,
   ) {
     this.dir = join(config.filesDir, 'attachments');
+    this.sessionsDir = config.attachmentsDir;
   }
 
   async onModuleInit(): Promise<void> {
@@ -77,31 +111,32 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Stores an uploaded image (not yet part of a message). */
+  /**
+   * Stores an upload (not yet part of a message). An image of a type
+   * Claude accepts, by its content, and of at most
+   * {@link MAX_IMAGE_ATTACHMENT_BYTES} is an image; anything else a file.
+   * `declaredType`: the type the browser gave (a file's `X-Media-Type`).
+   */
   async create(
     data: Buffer,
     declaredType: string,
     name: string | null,
   ): Promise<AttachmentDto> {
-    if (!ATTACHMENT_MEDIA_TYPES.includes(declaredType as AttachmentMediaType)) {
-      throw new BadRequestException(
-        `Only ${ATTACHMENT_MEDIA_TYPES.join(', ')} images can be attached`,
-      );
-    }
     if (data.length === 0) {
-      throw new BadRequestException('The image is empty');
+      throw new BadRequestException('The file is empty');
     }
-    if (data.length > MAX_ATTACHMENT_BYTES) {
+    if (data.length > MAX_FILE_ATTACHMENT_BYTES) {
       throw new BadRequestException(
-        `The image is larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB`,
+        `The file is larger than ${MAX_FILE_ATTACHMENT_BYTES / 1024 / 1024} MB`,
       );
     }
-    const actual = sniffImageType(data);
-    if (actual !== declaredType) {
-      throw new BadRequestException(
-        `The file is not a ${declaredType.replace('image/', '').toUpperCase()} image`,
-      );
-    }
+    const image =
+      data.length <= MAX_IMAGE_ATTACHMENT_BYTES ? sniffImageType(data) : null;
+    const kind: AttachmentKind = image ? 'image' : 'file';
+    // A file's type is only shown (and named to the engine); it is served
+    // as a download whatever it says.
+    const mediaType =
+      image ?? (MEDIA_TYPE.test(declaredType) ? declaredType : FALLBACK_TYPE);
     const id = randomUUID();
     // The row first: the sweep removes files without a row.
     const row = this.db
@@ -109,8 +144,9 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
       .values({
         id,
         name: cleanName(name),
-        mediaType: actual,
+        mediaType,
         size: data.length,
+        kind,
       })
       .returning()
       .get();
@@ -213,19 +249,70 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
     return result;
   }
 
-  /** The images of a message as Claude Code gets them. */
+  /** The images of a message as the engine gets them. */
   async agentImages(
     sessionId: string,
     messageId: string,
   ): Promise<AgentImage[]> {
     const images: AgentImage[] = [];
     for (const attachment of this.forMessage(sessionId, messageId)) {
-      images.push({
-        mediaType: attachment.mediaType,
-        data: (await readFile(this.path(attachment.id))).toString('base64'),
-      });
+      if (attachment.kind === 'image') {
+        images.push({
+          mediaType: attachment.mediaType as ImageAttachmentType,
+          data: (await readFile(this.path(attachment.id))).toString('base64'),
+        });
+      }
     }
     return images;
+  }
+
+  /**
+   * The files of a message as the engine gets them: copied (once) to
+   * `<attachmentsDir>/<session>/<message>/<name>`, readable by the session
+   * user but not writable (owned by the API), each under its own name
+   * (`name (2).ext` when two have the same).
+   */
+  async agentFiles(sessionId: string, messageId: string): Promise<AgentFile[]> {
+    const files = this.forMessage(sessionId, messageId).filter(
+      (attachment) => attachment.kind === 'file',
+    );
+    if (files.length === 0) {
+      return [];
+    }
+    const dir = join(this.sessionDir(sessionId), messageId);
+    await this.readableDir(this.sessionsDir);
+    await this.readableDir(this.sessionDir(sessionId));
+    await this.readableDir(dir);
+    const taken = new Set<string>();
+    const result: AgentFile[] = [];
+    for (const file of files) {
+      const name = uniqueName(file.name ?? 'file', taken);
+      const path = join(dir, name);
+      const copied = await stat(path).then(
+        (stats) => stats.isFile() && stats.size === file.size,
+        () => false,
+      );
+      if (!copied) {
+        await rm(path, { force: true, recursive: true });
+        await copyFile(this.path(file.id), path);
+      }
+      await chmod(path, 0o644);
+      result.push({ path, name, mediaType: file.mediaType, size: file.size });
+    }
+    return result;
+  }
+
+  /**
+   * The directory with the copies of a session's files, created (empty,
+   * synchronously: it is part of starting the engine) so that the engine
+   * can be given it as one of its directories.
+   */
+  sessionFiles(sessionId: string): string {
+    for (const path of [this.sessionsDir, this.sessionDir(sessionId)]) {
+      mkdirSync(path, { recursive: true });
+      chmodSync(path, 0o755);
+    }
+    return this.sessionDir(sessionId);
   }
 
   /** An image to serve. */
@@ -239,7 +326,7 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
     return { path: this.path(id), attachment: toDto(row) };
   }
 
-  /** Removes the images of a session (files and rows). */
+  /** Removes the attachments of a session (files, copies and rows). */
   async removeSession(sessionId: string): Promise<void> {
     const rows = this.db
       .delete(attachments)
@@ -249,11 +336,15 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
     await Promise.all(
       rows.map((row) => rm(this.path(row.id), { force: true })),
     );
+    if (SESSION_ID.test(sessionId)) {
+      await rm(this.sessionDir(sessionId), { recursive: true, force: true });
+    }
   }
 
   /**
-   * Removes unclaimed uploads older than {@link UNCLAIMED_TTL_MS} and files
-   * without a row (their session was removed from the database).
+   * Removes unclaimed uploads older than {@link UNCLAIMED_TTL_MS}, files
+   * without a row (their session was removed from the database) and the
+   * copies of sessions that no longer exist.
    */
   async sweep(now = Date.now()): Promise<void> {
     try {
@@ -280,6 +371,31 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
           await rm(join(this.dir, name), { force: true });
         }
       }
+      const copies = await readdir(this.sessionsDir).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') {
+            return [] as string[];
+          }
+          throw error;
+        },
+      );
+      if (copies.length > 0) {
+        const existing = new Set(
+          this.db
+            .select({ id: sessions.id })
+            .from(sessions)
+            .all()
+            .map((row) => row.id),
+        );
+        for (const name of copies) {
+          if (!existing.has(name)) {
+            await rm(join(this.sessionsDir, name), {
+              recursive: true,
+              force: true,
+            });
+          }
+        }
+      }
     } catch (error) {
       this.logger.warn(`Cleaning up attachments failed: ${String(error)}`);
     }
@@ -288,7 +404,7 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
   private validate(ids: string[]): void {
     if (ids.length > MAX_ATTACHMENTS_PER_MESSAGE) {
       throw new BadRequestException(
-        `At most ${MAX_ATTACHMENTS_PER_MESSAGE} images per message`,
+        `At most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments per message`,
       );
     }
     if (new Set(ids).size !== ids.length || !ids.every((id) => UUID.test(id))) {
@@ -301,6 +417,33 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
   private path(id: string): string {
     return join(this.dir, id);
   }
+
+  private sessionDir(sessionId: string): string {
+    if (!SESSION_ID.test(sessionId)) {
+      throw new Error(`Not a session ID: ${sessionId}`);
+    }
+    return join(this.sessionsDir, sessionId);
+  }
+
+  /** Creates a directory the session user can list but not change. */
+  private async readableDir(path: string): Promise<void> {
+    await mkdir(path, { recursive: true });
+    // Explicitly: the API's umask may leave out the others' bits.
+    await chmod(path, 0o755);
+  }
+}
+
+/** `name`, or `name (2).ext` and so on if taken (case-insensitively). */
+function uniqueName(name: string, taken: Set<string>): string {
+  const dot = name.lastIndexOf('.');
+  const [stem, extension] =
+    dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  let candidate = name;
+  for (let number = 2; taken.has(candidate.toLowerCase()); number++) {
+    candidate = `${stem} (${number})${extension}`;
+  }
+  taken.add(candidate.toLowerCase());
+  return candidate;
 }
 
 /** A file name to show: no paths or control characters, at most 200 chars. */
@@ -311,5 +454,5 @@ function cleanName(name: string | null): string | null {
     .join('')
     .trim()
     .slice(0, 200);
-  return clean || null;
+  return clean && clean !== '.' && clean !== '..' ? clean : null;
 }

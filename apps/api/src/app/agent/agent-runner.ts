@@ -150,6 +150,14 @@ export interface AgentUserImage {
   data: string;
 }
 
+/** A file of a user message: a copy in a directory the session can read. */
+export interface AgentUserFile {
+  path: string;
+  name: string;
+  mediaType: string;
+  size: number;
+}
+
 /** A user message sent into a running Claude Code process. */
 export interface AgentUserMessage {
   /** Client-side UUID; Claude Code echoes it on the answer. */
@@ -158,6 +166,11 @@ export interface AgentUserMessage {
   text: string;
   /** Images, sent as image content before the text. */
   images?: AgentUserImage[];
+  /**
+   * Files the user attached: copies the session can read. Not sent as
+   * content: the session service names them in the message's `note`.
+   */
+  files?: AgentUserFile[];
   /**
    * Untrusted context for this message (GitHub content, see
    * `untrusted-context.ts`), sent to Claude Code as a message of its own

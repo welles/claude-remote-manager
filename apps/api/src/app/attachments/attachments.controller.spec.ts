@@ -1,11 +1,14 @@
+import { readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
-import { MAX_ATTACHMENT_BYTES } from '@claude-remote-manager/shared-types';
+import { join } from 'node:path';
+import { MAX_FILE_ATTACHMENT_BYTES } from '@claude-remote-manager/shared-types';
 import {
   postJson,
   rawRequest,
   startTestApp,
   type TestApp,
 } from '../testing/test-app';
+import { FILES_ONLY_TEXT } from '../sessions/sessions.service';
 import { JPEG_HEAD, pngImage } from './testing/images';
 
 /** POST with a binary body. */
@@ -67,8 +70,34 @@ describe('AttachmentsController', () => {
     ).toBe(404);
   });
 
-  it('refuses other types, wrong content and large bodies', async () => {
-    // Not an image type: refused by the request guard.
+  it('takes files of any type and serves them as downloads', async () => {
+    const created = await upload(app.port, Buffer.from('<html>hi</html>'), {
+      'content-type': 'application/octet-stream',
+      'x-media-type': 'text/html',
+      'x-file-name': encodeURIComponent('Übersicht.html'),
+    });
+    expect(created.status).toBe(201);
+    const attachment = JSON.parse(created.body) as { id: string };
+    expect(attachment).toMatchObject({
+      name: 'Übersicht.html',
+      mediaType: 'text/html',
+      kind: 'file',
+    });
+    const served = await rawRequest(
+      app.port,
+      'GET',
+      `/api/attachments/${attachment.id}`,
+    );
+    expect(served.headers).toMatchObject({
+      'content-type': 'application/octet-stream',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; sandbox",
+      'content-disposition': `attachment; filename="_bersicht.html"; filename*=UTF-8''${encodeURIComponent('Übersicht.html')}`,
+    });
+  });
+
+  it('refuses other body types and large bodies', async () => {
+    // Types a cross-site form could send: refused by the request guard.
     expect(
       (
         await upload(app.port, Buffer.from('hi'), {
@@ -83,15 +112,17 @@ describe('AttachmentsController', () => {
         })
       ).status,
     ).toBe(415);
-    // Declared PNG, actually JPEG.
+    // Declared PNG, actually JPEG: its content decides.
     expect(
-      (await upload(app.port, JPEG_HEAD, { 'content-type': 'image/png' }))
-        .status,
-    ).toBe(400);
+      JSON.parse(
+        (await upload(app.port, JPEG_HEAD, { 'content-type': 'image/png' }))
+          .body,
+      ),
+    ).toMatchObject({ mediaType: 'image/jpeg', kind: 'image' });
     expect(
       (
-        await upload(app.port, Buffer.alloc(MAX_ATTACHMENT_BYTES + 1), {
-          'content-type': 'image/png',
+        await upload(app.port, Buffer.alloc(MAX_FILE_ATTACHMENT_BYTES + 1), {
+          'content-type': 'application/octet-stream',
         })
       ).status,
     ).toBe(413);
@@ -128,7 +159,7 @@ describe('AttachmentsController', () => {
       newProject: { name: 'images' },
     });
     expect(response.status).toBe(201);
-    expect(response.json<{ title: string }>().title).toBe('Image');
+    expect(response.json<{ title: string }>().title).toBe('Attachment');
     await new Promise<void>((resolve) => {
       const check = () =>
         app.runner.runs.length > 0 ? resolve() : setTimeout(check, 20);
@@ -145,5 +176,43 @@ describe('AttachmentsController', () => {
       newProject: { name: 'images-2' },
     });
     expect(again.status).toBe(400);
+  });
+
+  it('gives a new session’s files to the engine as copies named in the note', async () => {
+    const created = await upload(app.port, Buffer.from('a;b\n1;2\n'), {
+      'content-type': 'application/octet-stream',
+      'x-media-type': 'text/csv',
+      'x-file-name': 'data.csv',
+    });
+    const { id } = JSON.parse(created.body) as { id: string };
+    const response = await postJson(app.port, '/api/sessions', {
+      prompt: '',
+      attachmentIds: [id],
+      newProject: { name: 'files' },
+    });
+    expect(response.status).toBe(201);
+    const session = response.json<{ id: string }>().id;
+    await new Promise<void>((resolve) => {
+      const check = () =>
+        app.runner.runs.some((run) => run.sent[0]?.files)
+          ? resolve()
+          : setTimeout(check, 20);
+      check();
+    });
+    const run = app.runner.runs.find((candidate) => candidate.sent[0]?.files);
+    const message = run?.sent[0];
+    const copies = join(app.config.attachmentsDir, session);
+    const path = join(copies, message?.id ?? '', 'data.csv');
+    expect(message).toMatchObject({
+      text: FILES_ONLY_TEXT,
+      files: [{ path, name: 'data.csv', mediaType: 'text/csv', size: 8 }],
+    });
+    expect(message?.images).toBeUndefined();
+    expect(message?.note?.text).toContain(
+      `- The user attached a file to the message that follows.`,
+    );
+    expect(message?.note?.text).toContain(`  - ${path} (text/csv, 8 B)`);
+    expect(readFileSync(path, 'utf8')).toBe('a;b\n1;2\n');
+    expect(run?.options.additionalDirectories).toContain(copies);
   });
 });

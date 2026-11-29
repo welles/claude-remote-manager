@@ -79,9 +79,10 @@ describe('MessageComposer', () => {
     expect(element.querySelector('[data-testid="draft-image"]')).toBeNull();
   });
 
-  it('lets images be removed and refuses other files', async () => {
+  it('lets images be removed and attaches other files as files', async () => {
     await paste(png('a.png'), png('b.png'));
     const [first, second] = http.match('/api/attachments');
+    expect(first.request.headers.get('Content-Type')).toBe('image/png');
     first.flush({ id: 'a1', name: 'a.png', mediaType: 'image/png', size: 4 });
     second.flush({ id: 'a2', name: 'b.png', mediaType: 'image/png', size: 4 });
     await fixture.whenStable();
@@ -94,23 +95,49 @@ describe('MessageComposer', () => {
     const picker = element.querySelector(
       '[data-testid="image-picker"]',
     ) as HTMLInputElement;
-    const svg = new File(['<svg/>'], 'x.svg', { type: 'image/svg+xml' });
+    expect(picker.accept).toBe('');
+    const sheet = new File(['a;b'], 'Q3.xlsx', {
+      type: 'application/vnd.ms-excel',
+    });
+    const huge = new File(['x'], 'huge.zip', { type: 'application/zip' });
+    Object.defineProperty(huge, 'size', { value: 26 * 1024 * 1024 });
     Object.defineProperty(picker, 'files', {
-      value: [svg],
+      value: [sheet, huge],
       configurable: true,
     });
     picker.dispatchEvent(new Event('change'));
     await fixture.whenStable();
     expect(
       element.querySelector('[data-testid="image-notice"]')?.textContent,
-    ).toContain('only PNG, JPEG, GIF and WebP');
-    http.expectNone('/api/attachments');
+    ).toContain('huge.zip is larger than 25 MB');
+    const upload = http.expectOne('/api/attachments');
+    // As a file: a body type no cross-site form can send, its own type aside.
+    expect(upload.request.headers.get('Content-Type')).toBe(
+      'application/octet-stream',
+    );
+    expect(upload.request.headers.get('X-Media-Type')).toBe(
+      'application/vnd.ms-excel',
+    );
+    upload.flush({
+      id: 'f1',
+      name: 'Q3.xlsx',
+      mediaType: 'application/vnd.ms-excel',
+      size: 3,
+      kind: 'file',
+    });
+    await fixture.whenStable();
+    expect(
+      element.querySelector('[data-testid="draft-file"]')?.textContent,
+    ).toContain('Q3.xlsx');
+    expect(
+      element.querySelector('[data-testid="draft-file"]')?.textContent,
+    ).toContain('3 B');
 
     const textarea = new EditorDriver(element);
     textarea.type('Look');
     textarea.press('Enter', { ctrlKey: true });
     expect(sent).toEqual([
-      { id: null, text: 'Look', attachmentIds: ['a2'], references: [] },
+      { id: null, text: 'Look', attachmentIds: ['a2', 'f1'], references: [] },
     ]);
   });
 

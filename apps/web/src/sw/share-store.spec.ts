@@ -34,7 +34,7 @@ const png = (name: string) =>
   new File([new Uint8Array([137, 80, 78, 71])], name, { type: 'image/png' });
 
 describe('share target', () => {
-  it('takes text, link and images from the form', () => {
+  it('takes text, link and files from the form', () => {
     const form = new FormData();
     form.set('title', 'Bug report');
     form.set('text', 'The login fails');
@@ -45,7 +45,10 @@ describe('share target', () => {
     expect(content.title).toBe('Bug report');
     expect(content.text).toBe('The login fails');
     expect(content.url).toBe('https://example.com/issue');
-    expect(content.files.map((file) => file.name)).toEqual(['a.png']);
+    expect(content.files.map((file) => file.name)).toEqual([
+      'a.png',
+      'notes.txt',
+    ]);
   });
 
   it('keeps the content until the app takes it, once', async () => {
