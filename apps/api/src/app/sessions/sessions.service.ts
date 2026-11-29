@@ -1054,7 +1054,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const title =
       chosenTitle ||
       titleFromPrompt(prompt) ||
-      (attachmentIds.length === 1 ? 'Image' : 'Images');
+      (attachmentIds.length === 1 ? 'Attachment' : 'Attachments');
     const model = optionalString(body, 'model')?.trim() || null;
     if (model && !MODEL_PATTERN.test(model)) {
       throw new BadRequestException('model is not a valid model name');
@@ -2441,6 +2441,9 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       // What the user allowed for the session applies to every process.
       const allowed = sessionAllows(this.storedEvents.list(record.id));
       const directories = additionalDirectories(record);
+      // The copies of attached files: readable without asking, also those
+      // of messages sent to this process later.
+      const attachedFiles = this.attachedFilesDirectory(live.id);
       // Further branches, like further repositories, can come up any time
       // (a repository added later); the tool refuses what it cannot do.
       const offersBranches = this.additions !== undefined;
@@ -2477,6 +2480,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           cwd: workingDirectory(record),
           additionalDirectories: [
             ...directories,
+            ...(attachedFiles ? [attachedFiles] : []),
             ...allowed.directories.filter(
               (directory) =>
                 !directories.includes(directory) &&
@@ -4049,9 +4053,13 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * The note Claude gets with the next message about repositories the user
-   * added (path, branch, base branch), once; `undefined` without.
+   * added (path, branch, base branch), once, and about the files attached
+   * to the message; `undefined` without.
    */
-  private takeNote(sessionId: string): AgentUserMessage['note'] {
+  private takeNote(
+    sessionId: string,
+    files: AgentUserMessage['files'] = [],
+  ): AgentUserMessage['note'] {
     const record = this.requireRecord(sessionId);
     const added = record.directories.filter(
       (directory) =>
@@ -4062,7 +4070,12 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     );
     const switched = this.directoryNotes.get(sessionId) ?? null;
     this.directoryNotes.delete(sessionId);
-    if (added.length === 0 && retired.length === 0 && !switched) {
+    if (
+      added.length === 0 &&
+      retired.length === 0 &&
+      !switched &&
+      files.length === 0
+    ) {
       return undefined;
     }
     for (const directory of [...added, ...retired]) {
@@ -4089,6 +4102,16 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
             '(stop a dev server you started there); for a further pull request, use add_branch.',
         ),
         ...(switched ? [`- ${switched}`] : []),
+        ...(files.length > 0
+          ? [
+              `- The user attached ${files.length === 1 ? 'a file' : `${files.length} files`} to the message that follows. ` +
+                'Read them from these copies (read-only: copy one to change it):',
+              ...files.map(
+                (file) =>
+                  `  - ${file.path} (${file.mediaType}, ${formatBytes(file.size)})`,
+              ),
+            ]
+          : []),
       ].join('\n'),
     };
   }
@@ -4098,7 +4121,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     live: LiveSession,
     message: AgentUserMessage,
   ): AgentUserMessage {
-    const note = this.takeNote(live.id);
+    const note = this.takeNote(live.id, message.files);
     return note ? { ...message, note } : message;
   }
 
@@ -6104,6 +6127,18 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     return { text: text ?? '', attachmentIds };
   }
 
+  /** The directory with the session's attached files, `null` if unavailable. */
+  private attachedFilesDirectory(sessionId: string): string | null {
+    try {
+      return this.attachments?.sessionFiles(sessionId) ?? null;
+    } catch (error) {
+      this.logger.warn(
+        `Could not create the directory of attached files of ${sessionId}: ${String(error)}`,
+      );
+      return null;
+    }
+  }
+
   /** The attachment store, required when a message names attachments. */
   private attachmentStore(
     ids: string[],
@@ -6118,8 +6153,11 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * A message as Claude Code gets it, with its images and its untrusted
-   * context (both stored under the message's ID).
+   * A message as Claude Code gets it, with its images, its files (copied
+   * for the session, named in the note by {@link withNote}) and its
+   * untrusted context (all stored under the message's ID). A message of
+   * files only gets {@link FILES_ONLY_TEXT} as its text: an engine takes
+   * no empty message.
    */
   private async agentMessage(
     sessionId: string,
@@ -6127,10 +6165,16 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   ): Promise<AgentUserMessage> {
     const images =
       (await this.attachments?.agentImages(sessionId, message.id)) ?? [];
+    const files =
+      (await this.attachments?.agentFiles(sessionId, message.id)) ?? [];
     const stored = this.contexts?.get(sessionId, message.id);
     return {
       ...message,
+      ...(files.length > 0 && images.length === 0 && !message.text.trim()
+        ? { text: FILES_ONLY_TEXT }
+        : {}),
       ...(images.length > 0 ? { images } : {}),
+      ...(files.length > 0 ? { files } : {}),
       ...(stored?.context && stored.contextId
         ? { context: { id: stored.contextId, text: stored.context } }
         : {}),
@@ -6420,6 +6464,12 @@ function sentAt(
 }
 
 /** A user message event with its images from the attachment store. */
+/**
+ * The text a message of files only goes to the engine with (see
+ * `agentMessage`); the history shows such a message without it.
+ */
+export const FILES_ONLY_TEXT = '(Only the attached files.)';
+
 function withAttachments(
   event: SessionEventInput,
   images: Map<string, AttachmentDto[]>,
@@ -6428,7 +6478,26 @@ function withAttachments(
     return event;
   }
   const attachments = images.get(event.id);
-  return attachments ? { ...event, attachments } : event;
+  if (!attachments) {
+    return event;
+  }
+  return {
+    ...event,
+    ...(event.text === FILES_ONLY_TEXT &&
+    attachments.some((attachment) => attachment.kind === 'file')
+      ? { text: '' }
+      : {}),
+    attachments,
+  };
+}
+
+/** A size for Claude to read: `812 B`, `14.2 KB`, `3.1 MB`. */
+function formatBytes(size: number): string {
+  if (size < 1024) {
+    return `${size} B`;
+  }
+  const kb = size / 1024;
+  return kb < 1024 ? `${kb.toFixed(1)} KB` : `${(kb / 1024).toFixed(1)} MB`;
 }
 
 /**

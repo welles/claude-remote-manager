@@ -1,8 +1,18 @@
-import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MAX_ATTACHMENT_BYTES } from '@claude-remote-manager/shared-types';
+import {
+  MAX_FILE_ATTACHMENT_BYTES,
+  MAX_IMAGE_ATTACHMENT_BYTES,
+} from '@claude-remote-manager/shared-types';
 import { testAppConfig } from '../config/app-config';
 import { openDatabase, type AppDatabase } from '../db/database';
 import { SessionRepository } from '../sessions/session.repository';
@@ -75,6 +85,7 @@ describe('AttachmentStore', () => {
       name: 'shot.png',
       mediaType: 'image/png',
       size: image.length,
+      kind: 'image',
     });
     const path = join(dir, 'files', 'attachments', attachment.id);
     expect(statSync(path).mode & 0o777).toBe(0o600);
@@ -83,18 +94,108 @@ describe('AttachmentStore', () => {
     );
 
     for (const [data, type, message] of [
-      [image, 'image/jpeg', 'not a JPEG image'],
-      [Buffer.from('<svg/>'), 'image/svg+xml', 'Only image/png'],
       [Buffer.alloc(0), 'image/png', 'empty'],
       [
-        Buffer.concat([image, Buffer.alloc(MAX_ATTACHMENT_BYTES)]),
-        'image/png',
-        'larger than 5 MB',
+        Buffer.alloc(MAX_FILE_ATTACHMENT_BYTES + 1),
+        'text/csv',
+        'larger than 25 MB',
       ],
     ] as const) {
       await expect(store.create(data, type, null)).rejects.toThrow(message);
     }
     expect(files()).toEqual([attachment.id]);
+  });
+
+  it('takes the type of an image from its content, anything else as a file', async () => {
+    const image = pngImage();
+    // Declared wrongly: its content decides.
+    expect(await store.create(image, 'image/jpeg', null)).toMatchObject({
+      mediaType: 'image/png',
+      kind: 'image',
+    });
+    const large = Buffer.concat([
+      image,
+      Buffer.alloc(MAX_IMAGE_ATTACHMENT_BYTES),
+    ]);
+    for (const [data, type, mediaType] of [
+      [Buffer.from('a;b\n1;2\n'), 'text/csv', 'text/csv'],
+      [Buffer.from('<svg/>'), 'image/svg+xml', 'image/svg+xml'],
+      // Too large for image content.
+      [large, 'image/png', 'image/png'],
+      // Claims to be an image but is none.
+      [Buffer.from('not a png'), 'image/png', 'image/png'],
+      [
+        Buffer.from('x'),
+        'text/html; charset=utf-8',
+        'application/octet-stream',
+      ],
+      [Buffer.from('x'), '', 'application/octet-stream'],
+    ] as const) {
+      expect(await store.create(data, type, 'f')).toMatchObject({
+        mediaType,
+        kind: 'file',
+        size: data.length,
+      });
+    }
+  });
+
+  it('copies a message’s files where the session can read them', async () => {
+    const xlsx = Buffer.from('PK\u0003\u0004 workbook');
+    const a = await store.create(
+      xlsx,
+      'application/vnd.ms-excel',
+      'Budget.xlsx',
+    );
+    const b = await store.create(Buffer.from('1;2'), 'text/csv', 'budget.XLSX');
+    const c = await store.create(Buffer.from('?'), 'text/plain', '..');
+    const image = await store.create(pngImage(), 'image/png', 'shot.png');
+    store.claim([a.id, image.id, b.id, c.id], 's1', 'm1');
+    const copies = join(dir, 'workspace', 'attachments', 's1');
+    expect(store.sessionFiles('s1')).toBe(copies);
+
+    const agentFiles = await store.agentFiles('s1', 'm1');
+    expect(agentFiles).toEqual([
+      {
+        path: join(copies, 'm1', 'Budget.xlsx'),
+        name: 'Budget.xlsx',
+        mediaType: 'application/vnd.ms-excel',
+        size: xlsx.length,
+      },
+      {
+        path: join(copies, 'm1', 'budget (2).XLSX'),
+        name: 'budget (2).XLSX',
+        mediaType: 'text/csv',
+        size: 3,
+      },
+      {
+        path: join(copies, 'm1', 'file'),
+        name: 'file',
+        mediaType: 'text/plain',
+        size: 1,
+      },
+    ]);
+    expect(readFileSync(agentFiles[0].path)).toEqual(xlsx);
+    expect(statSync(agentFiles[0].path).mode & 0o777).toBe(0o644);
+    expect(statSync(join(copies, 'm1')).mode & 0o777).toBe(0o755);
+    expect(statSync(copies).mode & 0o777).toBe(0o755);
+    // Images go as image content only.
+    expect(await store.agentImages('s1', 'm1')).toHaveLength(1);
+    // Again (a later process): the same copies, a changed one replaced.
+    writeFileSync(agentFiles[0].path, 'changed');
+    expect(await store.agentFiles('s1', 'm1')).toEqual(agentFiles);
+    expect(readFileSync(agentFiles[0].path)).toEqual(xlsx);
+    expect(await store.agentFiles('s1', 'm2')).toEqual([]);
+
+    // Copies of removed sessions go with the sweep, a session's with it.
+    mkdirSync(join(dir, 'workspace', 'attachments', 'gone'));
+    store.sessionFiles('s2');
+    await store.sweep();
+    expect(readdirSync(join(dir, 'workspace', 'attachments')).sort()).toEqual([
+      's1',
+      's2',
+    ]);
+    await store.removeSession('s1');
+    expect(existsSync(copies)).toBe(false);
   });
 
   it('gives uploads to one message for good', async () => {

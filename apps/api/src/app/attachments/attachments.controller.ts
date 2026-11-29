@@ -12,9 +12,11 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import {
-  MAX_ATTACHMENT_BYTES,
+  FILE_UPLOAD_CONTENT_TYPE,
+  MAX_FILE_ATTACHMENT_BYTES,
   type AttachmentDto,
 } from '@claude-remote-manager/shared-types';
+import { contentDisposition } from '../shown-files/shown-file-headers';
 import { AttachmentStore } from './attachment.store';
 
 /**
@@ -60,26 +62,34 @@ export function readBody(request: Request, limit: number): Promise<Buffer> {
 }
 
 /**
- * Images for user messages. Uploads are the API's only non-JSON request
- * bodies: the request guard lets image bodies through to this route only
- * (see `RAW_BODY_ROUTES`).
+ * Images and files for user messages. Uploads are the API's only non-JSON
+ * request bodies: the request guard lets image and
+ * `application/octet-stream` bodies through to this route only (see
+ * `RAW_BODY_ROUTES`).
  */
 @Controller('attachments')
 export class AttachmentsController {
   constructor(private readonly store: AttachmentStore) {}
 
   /**
-   * Uploads an image (body: the image, `Content-Type` its type; optional
-   * `X-File-Name`, URL-encoded). It is attached when a message names it.
+   * Uploads an image or a file (body: its content; `Content-Type` an
+   * image's type, or `application/octet-stream` with the file's own type
+   * in `X-Media-Type`; optional `X-File-Name`, URL-encoded). It is
+   * attached when a message names it.
    */
   @Post()
   @HttpCode(201)
   async upload(@Req() request: Request): Promise<AttachmentDto> {
-    const type = (request.headers['content-type'] ?? '')
-      .split(';')[0]
-      .trim()
-      .toLowerCase();
-    const body = await readBody(request, MAX_ATTACHMENT_BYTES);
+    const mediaType = (value: unknown) =>
+      (typeof value === 'string' ? value : '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+    let type = mediaType(request.headers['content-type']);
+    if (type === FILE_UPLOAD_CONTENT_TYPE) {
+      type = mediaType(request.headers['x-media-type']) || type;
+    }
+    const body = await readBody(request, MAX_FILE_ATTACHMENT_BYTES);
     let name: string | null = null;
     const header = request.headers['x-file-name'];
     if (typeof header === 'string' && header) {
@@ -95,11 +105,15 @@ export class AttachmentsController {
   @Get(':id')
   content(@Param('id') id: string, @Res() response: Response): void {
     const { path, attachment } = this.store.content(id);
+    const image = attachment.kind === 'image';
     response.set({
       ...CONTENT_SECURITY_HEADERS,
-      'Content-Type': attachment.mediaType,
+      // A file is always a download, whatever type it claims.
+      'Content-Type': image ? attachment.mediaType : FILE_UPLOAD_CONTENT_TYPE,
       'Content-Length': String(attachment.size),
-      'Content-Disposition': 'inline',
+      'Content-Disposition': image
+        ? 'inline'
+        : contentDisposition('attachment', attachment.name ?? 'file'),
     });
     createReadStream(path)
       .on('error', () => response.destroy())

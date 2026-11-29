@@ -3,7 +3,8 @@
  * worker takes the operating system's form post (`POST /share-target`,
  * multipart) itself, keeps the content in the Cache API and opens the app
  * with `/new?share=<id>`; the new-session form then takes it as its prompt and
- * images. The post never reaches the API, so the API's request guard
+ * attachments (images and other files; the form field keeps its old name
+ * `images`). The post never reaches the API, so the API's request guard
  * (JSON bodies only) stays as it is.
  */
 
@@ -13,7 +14,7 @@ export const SHARE_CACHE = 'crm-share-v1';
 export const SHARE_TARGET_PATH = '/share-target';
 /** Shares nobody took are dropped after a day. */
 export const SHARE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-/** Like the API: at most 10 images per message. */
+/** Like the API: at most 10 attachments per message. */
 export const MAX_SHARED_FILES = 10;
 
 export interface SharedContent {
@@ -49,14 +50,13 @@ const field = (form: FormData, name: string): string => {
   return typeof value === 'string' ? value.slice(0, 100_000) : '';
 };
 
-/** Takes the shared fields and image files from the share target's form. */
+/** Takes the shared fields and files from the share target's form. */
 export function readShareForm(
   form: FormData,
 ): Omit<SharedContent, 'id' | 'createdAt'> {
   const files = form
     .getAll('images')
     .filter((value): value is File => typeof value !== 'string')
-    .filter((file) => file.type.startsWith('image/'))
     .slice(0, MAX_SHARED_FILES);
   return {
     title: field(form, 'title'),

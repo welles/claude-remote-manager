@@ -1,27 +1,41 @@
 import { computed, signal } from '@angular/core';
 import {
-  ATTACHMENT_MEDIA_TYPES,
-  MAX_ATTACHMENT_BYTES,
+  IMAGE_ATTACHMENT_TYPES,
   MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_FILE_ATTACHMENT_BYTES,
+  MAX_IMAGE_ATTACHMENT_BYTES,
+  isImageAttachment,
   type AttachmentDto,
-  type AttachmentMediaType,
+  type AttachmentKind,
+  type ImageAttachmentType,
 } from '@claude-remote-manager/shared-types';
 import { errorMessage } from '../repositories/repositories-api';
 import { attachmentUrl, type AttachmentsApi } from './attachments-api';
 
-/** An image added to a message that is not sent yet. */
-export interface DraftImage {
+/** An image or file added to a message that is not sent yet. */
+export interface DraftAttachment {
   key: number;
   name: string;
-  /** Preview: an object URL of the file, or the uploaded image. */
-  preview: string;
+  /** `image`: previewed and sent as image content; `file`: shown as a chip. */
+  kind: AttachmentKind;
+  size: number | null;
+  /** An image's preview: an object URL of the file, or the uploaded image. */
+  preview: string | null;
   state: 'uploading' | 'ready' | 'failed';
   attachment: AttachmentDto | null;
   error: string | null;
 }
 
-/** Image files of a paste or drop, or of a file input. */
-export function imageFiles(
+/** Whether a picked file goes as an image (the server checks again). */
+export function isImageFile(file: Blob): boolean {
+  return (
+    IMAGE_ATTACHMENT_TYPES.includes(file.type as ImageAttachmentType) &&
+    file.size <= MAX_IMAGE_ATTACHMENT_BYTES
+  );
+}
+
+/** The files of a paste or drop, or of a file input. */
+export function attachedFiles(
   list: FileList | DataTransferItemList | null,
 ): File[] {
   const files: File[] = [];
@@ -36,33 +50,43 @@ export function imageFiles(
         : entry?.kind === 'file'
           ? entry.getAsFile()
           : null;
-    if (file && file.type.startsWith('image/')) {
+    if (file) {
       files.push(file);
     }
   }
   return files;
 }
 
+/** A size to show: `812 B`, `14 KB`, `3.1 MB`. */
+export function formatSize(size: number): string {
+  if (size < 1024) {
+    return `${size} B`;
+  }
+  const kb = size / 1024;
+  return kb < 1024 ? `${Math.round(kb)} KB` : `${(kb / 1024).toFixed(1)} MB`;
+}
+
 let nextKey = 1;
 
 /**
- * The images of a message being written: each is uploaded right away
- * (checked again by the server), previewed, and can be removed before
- * sending. The message then names the uploads (`attachmentIds`).
+ * The images and files of a message being written: each is uploaded right
+ * away (checked again by the server), shown (images as previews, files as
+ * chips), and can be removed before sending. The message then names the
+ * uploads (`attachmentIds`).
  */
 export class AttachmentDrafts {
-  readonly images = signal<DraftImage[]>([]);
-  /** An image is still uploading. */
+  readonly images = signal<DraftAttachment[]>([]);
+  /** An upload is still running. */
   readonly busy = computed(() =>
     this.images().some((image) => image.state === 'uploading'),
   );
-  /** IDs of the uploaded images, in order. */
+  /** IDs of the uploads, in order. */
   readonly ids = computed(() =>
     this.images().flatMap((image) =>
       image.attachment && image.state === 'ready' ? [image.attachment.id] : [],
     ),
   );
-  /** Why files were not added (type, size, count). */
+  /** Why files were not added (size, count). */
   readonly notice = signal<string | null>(null);
 
   constructor(private readonly api: AttachmentsApi) {}
@@ -72,18 +96,18 @@ export class AttachmentDrafts {
     for (const file of files) {
       if (this.images().length >= MAX_ATTACHMENTS_PER_MESSAGE) {
         problems.push(
-          `At most ${MAX_ATTACHMENTS_PER_MESSAGE} images per message.`,
+          `At most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments per message.`,
         );
         break;
       }
-      if (!ATTACHMENT_MEDIA_TYPES.includes(file.type as AttachmentMediaType)) {
-        problems.push(
-          `${file.name || 'The file'}: only PNG, JPEG, GIF and WebP images.`,
-        );
+      if (file.size === 0) {
+        problems.push(`${file.name || 'The file'} is empty.`);
         continue;
       }
-      if (file.size > MAX_ATTACHMENT_BYTES) {
-        problems.push(`${file.name || 'The image'} is larger than 5 MB.`);
+      if (file.size > MAX_FILE_ATTACHMENT_BYTES) {
+        problems.push(
+          `${file.name || 'The file'} is larger than ${MAX_FILE_ATTACHMENT_BYTES / 1024 / 1024} MB.`,
+        );
         continue;
       }
       this.upload(file);
@@ -93,32 +117,35 @@ export class AttachmentDrafts {
 
   remove(key: number): void {
     const image = this.images().find((entry) => entry.key === key);
-    if (image?.preview.startsWith('blob:')) {
+    if (image?.preview?.startsWith('blob:')) {
       URL.revokeObjectURL(image.preview);
     }
     this.images.update((images) => images.filter((entry) => entry.key !== key));
   }
 
-  /** Images uploaded before (e.g. of a message that was not sent). */
+  /** Uploads made before (e.g. of a message that was not sent). */
   restore(attachments: AttachmentDto[]): void {
     this.images.update((images) => [
       ...images,
-      ...attachments.map(
-        (attachment): DraftImage => ({
+      ...attachments.map((attachment): DraftAttachment => {
+        const image = isImageAttachment(attachment);
+        return {
           key: nextKey++,
-          name: attachment.name ?? 'image',
-          preview: attachmentUrl(attachment.id),
+          name: attachment.name ?? (image ? 'image' : 'file'),
+          kind: image ? 'image' : 'file',
+          size: attachment.size,
+          preview: image ? attachmentUrl(attachment.id) : null,
           state: 'ready',
           attachment,
           error: null,
-        }),
-      ),
+        };
+      }),
     ]);
   }
 
   clear(): void {
     for (const image of this.images()) {
-      if (image.preview.startsWith('blob:')) {
+      if (image.preview?.startsWith('blob:')) {
         URL.revokeObjectURL(image.preview);
       }
     }
@@ -128,25 +155,43 @@ export class AttachmentDrafts {
 
   private upload(file: File): void {
     const key = nextKey++;
+    const image = isImageFile(file);
     this.images.update((images) => [
       ...images,
       {
         key,
-        name: file.name || 'pasted image',
-        preview: URL.createObjectURL(file),
+        name: file.name || (image ? 'pasted image' : 'file'),
+        kind: image ? 'image' : 'file',
+        size: file.size,
+        preview: image ? URL.createObjectURL(file) : null,
         state: 'uploading',
         attachment: null,
         error: null,
       },
     ]);
-    const update = (patch: Partial<DraftImage>) =>
+    const update = (patch: Partial<DraftAttachment>) =>
       this.images.update((images) =>
-        images.map((image) =>
-          image.key === key ? { ...image, ...patch } : image,
+        images.map((entry) =>
+          entry.key === key ? { ...entry, ...patch } : entry,
         ),
       );
-    this.api.upload(file, file.name || null).subscribe({
-      next: (attachment) => update({ state: 'ready', attachment }),
+    this.api.upload(file, file.name || null, image).subscribe({
+      next: (attachment) => {
+        // The server decides: an image whose content is none is a file.
+        const preview = this.images().find(
+          (entry) => entry.key === key,
+        )?.preview;
+        if (!isImageAttachment(attachment) && preview?.startsWith('blob:')) {
+          URL.revokeObjectURL(preview);
+        }
+        update({
+          state: 'ready',
+          attachment,
+          ...(isImageAttachment(attachment)
+            ? {}
+            : { kind: 'file', preview: null }),
+        });
+      },
       error: (error: unknown) =>
         update({
           state: 'failed',

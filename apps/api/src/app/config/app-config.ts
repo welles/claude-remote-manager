@@ -30,6 +30,12 @@ export interface AppConfig {
   sessionsDir: string;
   /** Scratch directories of sessions without repository: `<scratchDir>/<slug>`. */
   scratchDir: string;
+  /**
+   * Copies of the files attached to messages, for the sessions to read:
+   * `<attachmentsDir>/<session-id>/<message-id>/<name>` (owned by the API,
+   * read-only for sessions).
+   */
+  attachmentsDir: string;
   /** Setup scripts are stopped after this many ms. */
   setupScriptTimeoutMs: number;
   /** Close idle Claude Code processes after this many ms; 0 keeps them. */
@@ -681,11 +687,15 @@ export function testAppConfig(
 /** The fixed subdirectories of the workspace directory. */
 export function workspaceLayout(
   workspaceDir: string,
-): Pick<AppConfig, 'workspaceDir' | 'reposDir' | 'sessionsDir' | 'scratchDir'> {
+): Pick<
+  AppConfig,
+  'workspaceDir' | 'reposDir' | 'sessionsDir' | 'scratchDir' | 'attachmentsDir'
+> {
   return {
     workspaceDir,
     reposDir: join(workspaceDir, 'repos'),
     sessionsDir: join(workspaceDir, 'sessions'),
     scratchDir: join(workspaceDir, 'scratch'),
+    attachmentsDir: join(workspaceDir, 'attachments'),
   };
 }

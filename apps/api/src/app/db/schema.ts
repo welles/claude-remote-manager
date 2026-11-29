@@ -597,9 +597,10 @@ export const appSettings = sqliteTable('app_settings', {
 });
 
 /**
- * Images attached to user messages. The file is
+ * Images and files attached to user messages. The file is
  * `<filesDir>/attachments/<id>` (owned by the API, not readable by
- * sessions). Uploaded before the message is sent; `session_id` and
+ * sessions); a `file` is copied where the session can read it when its
+ * message goes to the engine (see `AttachmentStore`). Uploaded before the message is sent; `session_id` and
  * `message_id` are set when a message (or a new session's first message)
  * takes it. Unclaimed uploads are removed after a day.
  */
@@ -617,6 +618,8 @@ export const attachments = sqliteTable(
     name: text('name'),
     mediaType: text('media_type').notNull(),
     size: integer('size').notNull(),
+    /** `image` (image content of the message) or `file` (copied for the session). */
+    kind: text('kind').notNull().default('image'),
     createdAt: createdAt(),
   },
   (table) => [

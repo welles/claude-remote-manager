@@ -19,7 +19,7 @@ queued; Claude's task list, the context window and the account's plan limits are
 file change appears as a diff in the history and in approvals, new commits as a card on the
 tool call that made them, and a changes page shows the whole session's diff and commits per
 repository and file (each commit with its own diff), a files page its directories (changed files
-marked); images can be attached to messages, files of the
+marked); images and other files can be attached to messages, files of the
 session referenced with `@`, Claude Code's slash commands and skills completed after `/`,
 Claude Code's suggested next message as placeholder of the input (Tab takes it, Send sends it),
 GitHub issues and pull requests with `#` (Claude gets their
@@ -114,8 +114,8 @@ session's `CLAUDE_*`/`ANTHROPIC_*` variables and passes them on to the sessions 
 | ----------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | `PORT`                              | `3000` (image: `8080`)                                                                           | HTTP and WebSocket port                                                                                  |
 | `DB_DIR`                            | `data/db` in the working directory (image: `/data/db`)                                           | SQLite database `claude-remote-manager.sqlite`                                                           |
-| `FILES_DIR`                         | `$DB_DIR/files`                                                                                  | The API's own files: attached images, snapshots of shown files (not for sessions)                        |
-| `WORKSPACE_DIR`                     | `~/.local/share/claude-remote-manager/workspace`                                                 | `repos/`, `sessions/`, `scratch/` on one filesystem                                                      |
+| `FILES_DIR`                         | `$DB_DIR/files`                                                                                  | The API's own files: attachments, snapshots of shown files (not for sessions)                            |
+| `WORKSPACE_DIR`                     | `~/.local/share/claude-remote-manager/workspace`                                                 | `repos/`, `sessions/`, `scratch/` on one filesystem; `attachments/` (attached files for sessions)        |
 | `SETUP_SCRIPT_TIMEOUT_MINUTES`      | `15`                                                                                             | Setup scripts are stopped after this long                                                                |
 | `SESSION_IDLE_TIMEOUT_MINUTES`      | `60`                                                                                             | Close Claude Code processes idle this long (never while the session has previews); `0` keeps them        |
 | `CLAUDE_CODE_EXECUTABLE`            | the binary bundled with the Agent SDK                                                            | Other Claude Code executable for the sessions                                                            |
@@ -254,10 +254,11 @@ WebSocket upgrade passes a guard (`apps/api/src/app/security`):
   case: an API URL opened in a tab while the Access session had expired comes back from the
   Access login as a cross-site redirect and is refused; open it again from the app.
 - Request bodies must be `application/json` (415 otherwise), so HTML forms on other sites
-  cannot post to the API. The only exception is the image upload (`POST /api/attachments`),
-  which takes `image/png`, `image/jpeg`, `image/gif` or `image/webp` bodies and nothing else
-  (`RAW_BODY_ROUTES`): forms cannot send these types, and a foreign page's `fetch` with them
-  needs a CORS preflight, which the API never answers.
+  cannot post to the API. The only exception is the upload of attachments
+  (`POST /api/attachments`), which takes `image/png`, `image/jpeg`, `image/gif`, `image/webp`
+  or `application/octet-stream` bodies (any other file, its own type in `X-Media-Type`) and
+  nothing else (`RAW_BODY_ROUTES`): forms cannot send these types, and a foreign page's `fetch`
+  with them needs a CORS preflight, which the API never answers.
 
 Routes that need another protection are exempted in `REQUEST_GUARD_EXEMPT_ROUTES`: only
 `POST /api/github/webhook`, which GitHub calls (no browser headers) and which accepts nothing
@@ -560,16 +561,27 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
   textarea-like interface (`TextField`) and works as a Material form field control. Sent
   messages render as Markdown in the history (raw HTML shown as typed, line breaks kept),
   their GitHub references as chips in place.
-- Images: pasted, dropped or picked in the input (or the new-session form), each uploaded
-  right away (`POST /api/attachments`, body = the image; PNG, JPEG, GIF or WebP checked by
-  content, at most 5 MB, at most 10 per message) into `FILES_DIR/attachments` (`0600`, API
-  user only), and named by the message (`attachmentIds` on `message.send`,
-  `POST /api/sessions/:id/messages` and `POST /api/sessions`, also with an empty text). They
-  go to Claude Code as base64 image blocks before the text (also for queued messages and a
-  first message held back after a failed setup script) and are served at
-  `GET /api/attachments/:id` (nosniff, sandboxing CSP). The `attachments` table ties them to
-  their message, so reloaded histories show them; uploads no message took are removed after a
-  day.
+- Attachments: images and other files pasted, dropped or picked in the input (or the
+  new-session form, or shared to the installed app), each uploaded right away
+  (`POST /api/attachments`, body = the file, at most 25 MB, at most 10 per message) into
+  `FILES_DIR/attachments` (`0600`, API user only), and named by the message (`attachmentIds`
+  on `message.send`, `POST /api/sessions/:id/messages` and `POST /api/sessions`, also with an
+  empty text). A PNG, JPEG, GIF or WebP (checked by content) of at most 5 MB is an **image**: it
+  goes to the engine as image content before the text (Claude Code: base64 image blocks;
+  Codex: image inputs). Anything else is a **file** (`kind: 'file'`; also larger images): when
+  its message goes to the engine (also queued messages, a first message held back after a
+  failed setup script, and again for a later process), it is copied to
+  `WORKSPACE_DIR/attachments/<session-id>/<message-id>/<name>` (owned by the API, `0755`
+  directories and `0644` files: the session user reads but cannot change them; the same name
+  twice becomes `name (2).ext`), and the message's note from the app names each copy with its
+  type and size; Claude reads it with its own tools (e.g. a spreadsheet with Python). The
+  session's directory there is one of Claude Code's additional directories, so reading needs no
+  approval. A message of files only goes with the text `(Only the attached files.)` (engines
+  take no empty message), which the history leaves out. Served at `GET /api/attachments/:id`
+  (nosniff, sandboxing CSP): images inline, files always as a download
+  (`application/octet-stream`). The `attachments` table ties them to their message, so
+  reloaded histories show them; uploads no message took are removed after a day, the copies
+  with their session.
 - `@` references: `GET /api/sessions/:id/files?query=` lists the files of all the session's
   directories (in clones `git ls-files` of tracked and untracked, not ignored files; scratch
   directories walked without `.git` and `node_modules`), as the session user, cached 30 s,
@@ -812,8 +824,8 @@ session list (search, the Archived filter) and the Workspace cleanup page (under
 Maintenance, also linked from Repositories). Every route is a management route: Access token required, refused to
 session processes (see [Authentication](#authentication)).
 
-- **Titles**: a new session is titled with the first line of its first message ("Image" or
-  "Images" without text), or the title given in the form. Claude sets a short title of its own with the app's tool
+- **Titles**: a new session is titled with the first line of its first message ("Attachment"
+  or "Attachments" without text), or the title given in the form. Claude sets a short title of its own with the app's tool
   `set_session_title` (never asks, also not during an Autofix run) once it has read what the
   task refers to, and again when the topic changes substantially (the global `CLAUDE.md` of
   sessions says when); each change is a `settings.changed` line in the history, the tool call
@@ -883,7 +895,8 @@ session processes (see [Authentication](#authentication)).
   Claude Code's files of the session in `CLAUDE_CONFIG_DIR` (the transcript
   `projects/*/<id>.jsonl` and its subagent directory, `file-history/<id>`, `session-env/<id>`,
   `tasks/<id>`; found by exact UUID with `find -P` and removed with
-  `rm -rf --one-file-system`, as the session user), attached images, snapshots of shown files,
+  `rm -rf --one-file-system`, as the session user), attached images and files (and their
+  copies for the session), snapshots of shown files,
   stored events, pull request records, search entries. Kept: the usage records, attributed in
   `deleted_sessions` to the title and repositories the session had, and the pull requests on
   GitHub. Claude Code's prompt history (`history.jsonl`, typed in the CLI) is not touched;
@@ -1561,6 +1574,7 @@ WORKSPACE_DIR/sessions/fix-login-k3x9q2/acme/app      session A's clone, branch 
 WORKSPACE_DIR/sessions/add-export-7pd2mz/acme/app     session B's clone of the same repository
 WORKSPACE_DIR/sessions/add-export-7pd2mz/acme/lib     session B's second repository
 WORKSPACE_DIR/scratch/quick-question-p0a1b2           session C: scratch directory, no git
+WORKSPACE_DIR/attachments/<session-id>/<message-id>/  copies of files attached to messages (read-only)
 ```
 
 Each repository has one **mirror**: a bare repository that keeps the remote's branches as its
@@ -2652,13 +2666,13 @@ session"; binding requests to the session's process tree would close it.
 
 All state lives in volumes under `/data`, plus the Nix store, which has to stay at `/nix`:
 
-| Path              | Contents                                                                                        |
-| ----------------- | ----------------------------------------------------------------------------------------------- |
-| `/data/workspace` | `repos/` (mirrors), `sessions/<slug>/<owner>/<repo>` (session clones), `scratch/<slug>`         |
-| `/data/claude`    | Claude Code configuration dir (`CLAUDE_CONFIG_DIR`): login, settings, transcripts               |
-| `/data/git`       | the API's `ssh/` (linked as `~crm/.ssh`: key, `known_hosts`), `gitconfig` (`GIT_CONFIG_GLOBAL`) |
-| `/data/db`        | SQLite database, `files/` (attached images, snapshots of shown files; API user only)            |
-| `/nix`            | Nix store and Nix's user cache, so tools are downloaded only once                               |
+| Path              | Contents                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------- |
+| `/data/workspace` | `repos/` (mirrors), `sessions/<slug>/<owner>/<repo>` (session clones), `scratch/<slug>`, `attachments/` |
+| `/data/claude`    | Claude Code configuration dir (`CLAUDE_CONFIG_DIR`): login, settings, transcripts                       |
+| `/data/git`       | the API's `ssh/` (linked as `~crm/.ssh`: key, `known_hosts`), `gitconfig` (`GIT_CONFIG_GLOBAL`)         |
+| `/data/db`        | SQLite database, `files/` (attachments, snapshots of shown files; API user only)                        |
+| `/nix`            | Nix store and Nix's user cache, so tools are downloaded only once                                       |
 
 The paths are also available to the app as `DATA_DIR`, `WORKSPACE_DIR`, `DB_DIR`,
 `CLAUDE_CONFIG_DIR` and `GIT_CONFIG_GLOBAL`. The workspace must be one volume (one filesystem),

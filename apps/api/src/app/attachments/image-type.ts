@@ -1,10 +1,10 @@
-import type { AttachmentMediaType } from '@claude-remote-manager/shared-types';
+import type { ImageAttachmentType } from '@claude-remote-manager/shared-types';
 
 /**
  * The image type of a file from its first bytes (magic numbers), or `null`
  * when it is none of the types Claude accepts.
  */
-export function sniffImageType(data: Buffer): AttachmentMediaType | null {
+export function sniffImageType(data: Buffer): ImageAttachmentType | null {
   if (
     data.length >= 8 &&
     data
