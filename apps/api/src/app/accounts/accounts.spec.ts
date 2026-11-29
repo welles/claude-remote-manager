@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import type {
   AccountDto,
   AccountListResponse,
+  EnvironmentListResponse,
   SessionDto,
 } from '@claude-remote-manager/shared-types';
 import { LimitsService } from '../limits/limits.service';
@@ -964,6 +965,40 @@ describe('accounts', () => {
         }),
       );
     expect((await create()).accountId).toBe('main');
+  });
+
+  it('passes a logged-out environment account over and drops a removed one', async () => {
+    app.claudeCli.statuses.set(mainDir, loggedIn('main@example.test'));
+    await call('POST', '/api/accounts/main/refresh');
+    const work = await addAccount('Work', 'work@example.test');
+    await call('POST', '/api/environments', {
+      name: 'Work',
+      presets: { 'claude-code': { accountId: work.id } },
+    });
+    const environment = (
+      await call('GET', '/api/environments')
+    ).json<EnvironmentListResponse>().environments[0];
+    app.app
+      .get<AppDatabase>(DATABASE)
+      .update(accounts)
+      .set({ loggedIn: false })
+      .where(eq(accounts.id, work.id))
+      .run();
+    const session = (
+      await call('POST', '/api/sessions', {
+        prompt: 'Hi',
+        scratch: true,
+        environmentId: environment.id,
+      })
+    ).json<SessionDto>();
+    expect(session.accountId).toBe('main');
+
+    // Removing it clears the preset.
+    expect((await call('DELETE', `/api/accounts/${work.id}`)).status).toBe(204);
+    const after = (
+      await call('GET', '/api/environments')
+    ).json<EnvironmentListResponse>().environments[0];
+    expect(after.presets['claude-code'].accountId).toBeNull();
   });
 
   it('reads the models again for another default account', async () => {

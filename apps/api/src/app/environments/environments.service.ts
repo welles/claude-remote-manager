@@ -122,7 +122,9 @@ export function parsePresets(
       account !== null &&
       (typeof account !== 'string' || account.length > 100)
     ) {
-      throw new BadRequestException(`${prefix}accountId must be a string`);
+      throw new BadRequestException(
+        `${prefix}accountId must be an account ID (at most 100 characters)`,
+      );
     }
     return {
       model,
@@ -136,7 +138,8 @@ export function parsePresets(
     if (entry === undefined || entry === null) {
       presets[engine] =
         engine === 'claude-code'
-          ? parse(engine, body, '')
+          ? // The older top-level fields have no account.
+            { ...parse(engine, body, ''), accountId: undefined }
           : { model: null, permissionMode: null, accountId: undefined };
     } else {
       presets[engine] = parse(
@@ -694,7 +697,9 @@ export class EnvironmentsService {
 
   /**
    * The account preset to store for an engine: the requested one (an
-   * account of the engine's provider), else (left out) the stored one.
+   * account of the engine's provider), else (left out) the stored one. One
+   * being removed is accepted: the foreign key clears it once it is gone,
+   * and new sessions never pick an account being removed.
    */
   private validPresetAccount(
     engine: AgentEngineId,

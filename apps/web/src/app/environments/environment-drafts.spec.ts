@@ -49,12 +49,8 @@ describe('environment drafts', () => {
       setupScript: null,
       presetEngine: null,
       presets: {
-        'claude-code': {
-          model: 'haiku',
-          permissionMode: null,
-          accountId: null,
-        },
-        codex: { model: null, permissionMode: null, accountId: null },
+        'claude-code': { model: 'haiku', permissionMode: null },
+        codex: { model: null, permissionMode: null },
       },
       repositories: [{ repositoryId: 'r1', baseBranch: 'dev' }],
       variables: [

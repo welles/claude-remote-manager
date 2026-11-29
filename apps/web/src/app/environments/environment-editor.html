@@ -472,8 +472,8 @@
           }
         </mat-select>
       </mat-form-field>
-      @let accountChoices = accountOptions(engine.id); @if
-      (accountChoices.length > 1 || d.presets[engine.id].accountId) {
+      @if ( accountOptions(engine.id).length > 1 ||
+      d.presets[engine.id].accountId ) {
       <mat-form-field
         appearance="outline"
         class="min-w-0 flex-[1_1_240px]"
@@ -492,7 +492,7 @@
             >No preset{{ defaultAccountName(engine.id) ? ' (default: ' +
             defaultAccountName(engine.id) + ')' : '' }}</mat-option
           >
-          @for (option of accountChoices; track option.value) {
+          @for (option of accountOptions(engine.id); track option.value) {
           <mat-option
             [value]="option.value"
             title="Preferred over the default; while its limit is used up, the next one in order"

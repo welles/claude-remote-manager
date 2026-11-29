@@ -329,6 +329,45 @@ describe('NewSessionForm', () => {
     expect(body.accountId).toBeUndefined();
   });
 
+  it("goes back to an environment's account when the environment is chosen", async () => {
+    const { form, fixture, element } = await render(
+      [],
+      [
+        environment({ id: 'e0', name: 'Plain', isDefault: true }),
+        environment({ presets: enginePresets({ accountId: 'a1' }) }),
+      ],
+      {
+        accounts: [
+          accountDto(),
+          accountDto({
+            id: 'a1',
+            name: 'Work',
+            isDefault: false,
+            position: 1,
+            loggedIn: false,
+          }),
+        ],
+      },
+    );
+    form.accountId = 'main';
+    form.chooseEnvironment('e1');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(form.accountId).toBe('');
+    expect(
+      element.querySelector('[data-testid="account"]')?.textContent,
+    ).toContain('Environment (Work, logged out)');
+    // Without a preset: the default again.
+    form.chooseEnvironment('e0');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(
+      element.querySelector('[data-testid="account"]')?.textContent,
+    ).toContain('Default (Claude)');
+  });
+
   it('starts a scratch session without repository', async () => {
     const { form } = await render([repository('r1', 'acme/app')]);
     form.prompt = 'Quick question';

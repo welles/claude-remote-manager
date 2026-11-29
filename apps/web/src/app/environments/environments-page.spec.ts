@@ -270,20 +270,60 @@ describe('EnvironmentsPage', () => {
     expect(request.request.body).toMatchObject({
       presetEngine: 'codex',
       presets: {
-        'claude-code': {
-          model: 'haiku',
-          permissionMode: null,
-          accountId: null,
-        },
-        codex: {
-          model: 'gpt-5',
-          permissionMode: 'on-request',
-          accountId: null,
-        },
+        'claude-code': { model: 'haiku', permissionMode: null },
+        codex: { model: 'gpt-5', permissionMode: 'on-request' },
       },
     });
+    // Unchanged account presets are left out (the stored ones stay).
+    expect(request.request.body.presets['claude-code']).not.toHaveProperty(
+      'accountId',
+    );
     request.flush(presetted());
     http.expectOne('/api/environments').flush({ environments: [presetted()] });
+  });
+
+  it('sends a chosen account preset and leaves a removed one out', async () => {
+    const { fixture, element } = await render([
+      environment({ presets: enginePresets({}, { accountId: 'gone' }) }),
+    ]);
+    click(element, 'environment-open');
+    await settle(fixture);
+    flushEditorWith(
+      [
+        accountDto(),
+        accountDto({ id: 'work', name: 'Work', isDefault: false }),
+        accountDto({ id: 'gpt', provider: 'chatgpt', name: 'ChatGPT' }),
+      ],
+      'claude-code',
+      'codex',
+    );
+    await settle(fixture);
+    for (const request of http.match('/api/models?engine=codex')) {
+      request.flush({ models: [], source: 'fallback', updatedAt: null });
+    }
+    await settle(fixture);
+    // A preset shows also with one account; a removed one is named so.
+    expect(
+      element.querySelector('[data-testid="environment-account-codex"]')
+        ?.textContent,
+    ).toContain('Removed account');
+    const editor = fixture.debugElement.query(
+      (node) => node.name === 'app-environment-editor',
+    ).componentInstance as {
+      changePreset(engine: AgentEngineId, patch: { accountId: string }): void;
+    };
+    editor.changePreset('claude-code', { accountId: 'work' });
+    click(element, 'environment-save');
+    const request = http.expectOne({
+      method: 'PUT',
+      url: '/api/environments/e1',
+    });
+    expect(request.request.body.presets['claude-code'].accountId).toBe('work');
+    expect(request.request.body.presets.codex).not.toHaveProperty('accountId');
+    request.flush(environment());
+    http
+      .expectOne('/api/environments')
+      .flush({ environments: [environment()] });
   });
 
   it('shows only Claude Code presets with one engine and keeps the others', async () => {

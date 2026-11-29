@@ -17,8 +17,8 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import {
   DANGEROUS_PERMISSION_MODES,
-  PERMISSION_MODE_INFO,
   ENGINE_PROVIDERS,
+  PERMISSION_MODE_INFO,
   type AgentEngineId,
   type EnvironmentDto,
   type RepositoryBranchesResponse,
@@ -49,9 +49,8 @@ import { EnvironmentsApi } from './environments-api';
 /**
  * Form of an environment: name, default, presets of the new-session form
  * (repositories; model, permission mode and account per engine of the
- * server, and
- * the engine to preselect when it has several), instructions, setup
- * script, variables and files. Secrets saved before are never shown: they can be
+ * server, and the engine to preselect when it has several), instructions,
+ * setup script, variables and files. Secrets saved before are never shown: they can be
  * kept, replaced or removed.
  */
 @Component({
@@ -129,7 +128,16 @@ export class EnvironmentEditor implements OnInit {
       }));
     const stored = this.draft().presets[engine].accountId;
     return stored && !options.some((option) => option.value === stored)
-      ? [...options, { value: stored, label: 'Unknown account' }]
+      ? [
+          ...options,
+          {
+            value: stored,
+            label:
+              this.accountsStore.accounts() === null
+                ? 'Account'
+                : 'Removed account',
+          },
+        ]
       : options;
   }
 
