@@ -255,6 +255,17 @@ describe('AttachmentStore', () => {
     );
   });
 
+  it('copies a message’s files only after its old copies are removed', async () => {
+    const a = await store.create(Buffer.from('a'), 'text/plain', 'a.txt');
+    store.claim([a.id], 's1', M1);
+    await store.agentFiles('s1', M1);
+    // Withdrawn and sent again at once: the removal does not take the copy.
+    const removal = store.removeMessageFiles('s1', M1);
+    const [copy] = await store.agentFiles('s1', M1);
+    await removal;
+    expect(readFileSync(copy.path, 'utf8')).toBe('a');
+  });
+
   it('shortens long names to what the file system takes', async () => {
     const long = `${'ä'.repeat(300)}.xlsx`;
     const a = await store.create(Buffer.from('a'), 'text/plain', long);
