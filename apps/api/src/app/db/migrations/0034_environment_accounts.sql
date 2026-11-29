@@ -1,0 +1,2 @@
+ALTER TABLE `environments` ADD `claude_account_id` text REFERENCES accounts(id) ON DELETE set null;--> statement-breakpoint
+ALTER TABLE `environments` ADD `codex_account_id` text REFERENCES accounts(id) ON DELETE set null;

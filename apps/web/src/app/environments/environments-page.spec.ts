@@ -7,9 +7,11 @@ import {
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import type {
+  AccountDto,
   AgentEngineId,
   EnvironmentDto,
 } from '@claude-remote-manager/shared-types';
+import { accountDto } from '../accounts/testing/accounts';
 import { EnvironmentsPage } from './environments-page';
 import { enginePresets } from './testing/environments';
 
@@ -64,8 +66,16 @@ describe('EnvironmentsPage', () => {
     fixture.detectChanges();
   };
 
-  /** Requests of the editor: models and repositories. */
-  const flushEditor = (...engines: AgentEngineId[]) => {
+  /** Requests of the editor: models, engines, accounts and repositories. */
+  const flushEditor = (...engines: AgentEngineId[]) =>
+    flushEditorWith([accountDto()], ...engines);
+  const flushEditorWith = (
+    accounts: AccountDto[],
+    ...engines: AgentEngineId[]
+  ) => {
+    for (const request of http.match('/api/accounts')) {
+      request.flush({ accounts });
+    }
     for (const request of http.match('/api/models')) {
       request.flush({ models: [], source: 'fallback', updatedAt: null });
     }
@@ -221,7 +231,15 @@ describe('EnvironmentsPage', () => {
     const { fixture, element } = await render([presetted()]);
     click(element, 'environment-open');
     await settle(fixture);
-    flushEditor('claude-code', 'codex');
+    flushEditorWith(
+      [
+        accountDto(),
+        accountDto({ id: 'work', name: 'Work', isDefault: false }),
+        accountDto({ id: 'gpt', provider: 'chatgpt', name: 'ChatGPT' }),
+      ],
+      'claude-code',
+      'codex',
+    );
     await settle(fixture);
     http
       .expectOne('/api/models?engine=codex')
@@ -240,6 +258,10 @@ describe('EnvironmentsPage', () => {
       'environment-mode-claude-code',
       'environment-mode-codex',
     ]);
+    // Only where there is a choice (or a preset): Claude has two accounts.
+    expect(testIds('environment-account-')).toEqual([
+      'environment-account-claude-code',
+    ]);
     click(element, 'environment-save');
     const request = http.expectOne({
       method: 'PUT',
@@ -248,8 +270,16 @@ describe('EnvironmentsPage', () => {
     expect(request.request.body).toMatchObject({
       presetEngine: 'codex',
       presets: {
-        'claude-code': { model: 'haiku', permissionMode: null },
-        codex: { model: 'gpt-5', permissionMode: 'on-request' },
+        'claude-code': {
+          model: 'haiku',
+          permissionMode: null,
+          accountId: null,
+        },
+        codex: {
+          model: 'gpt-5',
+          permissionMode: 'on-request',
+          accountId: null,
+        },
       },
     });
     request.flush(presetted());

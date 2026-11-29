@@ -5,7 +5,12 @@ import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { openDatabase, type AppDatabase } from '../db/database';
-import { environmentEntries, sessions } from '../db/schema';
+import {
+  accounts,
+  environmentEntries,
+  environments,
+  sessions,
+} from '../db/schema';
 import { EnvironmentsService } from './environments.service';
 import { SecretCipher } from './secret-cipher';
 
@@ -176,7 +181,7 @@ describe('EnvironmentsService', () => {
     expect(
       service.create({ name: 'Plan', permissionMode: 'plan', model: 'opus' })
         .presets['claude-code'],
-    ).toEqual({ model: 'opus', permissionMode: 'plan' });
+    ).toEqual({ model: 'opus', permissionMode: 'plan', accountId: null });
     service.create({ name: 'X' });
     expect(() => service.create({ name: 'X' })).toThrow(ConflictException);
   });
@@ -192,8 +197,16 @@ describe('EnvironmentsService', () => {
     });
     expect(created.presetEngine).toBe('codex');
     expect(created.presets).toEqual({
-      'claude-code': { model: 'sonnet', permissionMode: 'acceptEdits' },
-      codex: { model: 'gpt-5.4', permissionMode: 'on-request' },
+      'claude-code': {
+        model: 'sonnet',
+        permissionMode: 'acceptEdits',
+        accountId: null,
+      },
+      codex: {
+        model: 'gpt-5.4',
+        permissionMode: 'on-request',
+        accountId: null,
+      },
     });
     expect(service.get(created.id).presets.codex.model).toBe('gpt-5.4');
 
@@ -204,8 +217,8 @@ describe('EnvironmentsService', () => {
     });
     expect(updated.presetEngine).toBeNull();
     expect(updated.presets).toEqual({
-      'claude-code': { model: null, permissionMode: null },
-      codex: { model: null, permissionMode: 'never' },
+      'claude-code': { model: null, permissionMode: null, accountId: null },
+      codex: { model: null, permissionMode: 'never', accountId: null },
     });
 
     // Each engine's modes only; known engines only.
@@ -241,10 +254,79 @@ describe('EnvironmentsService', () => {
     });
     expect(updated.presetEngine).toBe('codex');
     expect(updated.presets).toEqual({
-      'claude-code': { model: 'haiku', permissionMode: 'plan' },
-      codex: { model: 'gpt-5.4', permissionMode: 'never' },
+      'claude-code': {
+        model: 'haiku',
+        permissionMode: 'plan',
+        accountId: null,
+      },
+      codex: { model: 'gpt-5.4', permissionMode: 'never', accountId: null },
     });
     expect(updated).toMatchObject({ model: 'haiku', permissionMode: 'plan' });
+  });
+
+  it("keeps an account preset per engine, of the engine's provider", () => {
+    db.insert(accounts)
+      .values([
+        { id: 'claude-2', provider: 'claude', name: 'Work', position: 1 },
+        { id: 'gpt-1', provider: 'chatgpt', name: 'ChatGPT', position: 2 },
+      ])
+      .run();
+    const created = service.create({
+      name: 'Accounts',
+      presets: {
+        'claude-code': { accountId: 'claude-2' },
+        codex: { accountId: 'gpt-1' },
+      },
+    });
+    expect(created.presets['claude-code'].accountId).toBe('claude-2');
+    expect(created.presets.codex.accountId).toBe('gpt-1');
+    const row = db
+      .select()
+      .from(environments)
+      .where(eq(environments.id, created.id))
+      .get();
+    expect(row && service.presetAccount(row, 'codex')).toBe('gpt-1');
+    expect(row && service.presetAccount(row, 'claude-code')).toBe('claude-2');
+
+    // Left out (an older client, or with the whole engine): kept.
+    const kept = service.update(created.id, {
+      name: 'Accounts',
+      presets: { 'claude-code': { model: 'opus' } },
+    });
+    expect(kept.presets['claude-code']).toEqual({
+      model: 'opus',
+      permissionMode: null,
+      accountId: 'claude-2',
+    });
+    expect(kept.presets.codex.accountId).toBe('gpt-1');
+    expect(
+      service.update(created.id, { name: 'Accounts', model: 'haiku' }).presets
+        .codex.accountId,
+    ).toBe('gpt-1');
+
+    // null clears it.
+    expect(
+      service.update(created.id, {
+        name: 'Accounts',
+        presets: { codex: { accountId: null } },
+      }).presets.codex.accountId,
+    ).toBeNull();
+
+    // Only accounts of the engine's provider.
+    for (const presets of [
+      { codex: { accountId: 'claude-2' } },
+      { 'claude-code': { accountId: 'gpt-1' } },
+      { 'claude-code': { accountId: 'missing' } },
+      { 'claude-code': { accountId: 42 } },
+    ]) {
+      expect(() => service.create({ name: 'X', presets } as never)).toThrow(
+        BadRequestException,
+      );
+    }
+
+    // A removed account is no longer the preset.
+    db.delete(accounts).where(eq(accounts.id, 'claude-2')).run();
+    expect(service.get(created.id).presets['claude-code'].accountId).toBeNull();
   });
 
   it('rejects an entry ID given twice', () => {

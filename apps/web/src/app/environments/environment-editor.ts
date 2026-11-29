@@ -18,6 +18,7 @@ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import {
   DANGEROUS_PERMISSION_MODES,
   PERMISSION_MODE_INFO,
+  ENGINE_PROVIDERS,
   type AgentEngineId,
   type EnvironmentDto,
   type RepositoryBranchesResponse,
@@ -27,6 +28,7 @@ import {
   RepositoriesApi,
   errorMessage,
 } from '../repositories/repositories-api';
+import { AccountsStore } from '../accounts/accounts-store';
 import { ModelsStore } from '../sessions/models-store';
 import { EnginesStore } from '../engines/engines-store';
 import { AppIcon } from '../ui/icon';
@@ -46,7 +48,8 @@ import { EnvironmentsApi } from './environments-api';
 
 /**
  * Form of an environment: name, default, presets of the new-session form
- * (repositories; model and permission mode per engine of the server, and
+ * (repositories; model, permission mode and account per engine of the
+ * server, and
  * the engine to preselect when it has several), instructions, setup
  * script, variables and files. Secrets saved before are never shown: they can be
  * kept, replaced or removed.
@@ -70,6 +73,7 @@ export class EnvironmentEditor implements OnInit {
   private readonly api = inject(EnvironmentsApi);
   private readonly repositoriesApi = inject(RepositoriesApi);
   private readonly modelsStore = inject(ModelsStore);
+  private readonly accountsStore = inject(AccountsStore);
   protected readonly enginesStore = inject(EnginesStore);
 
   /** The environment to edit; `null` for a new one. */
@@ -110,6 +114,30 @@ export class EnvironmentEditor implements OnInit {
       : options;
   }
 
+  /**
+   * The accounts of an engine's provider, plus the stored preset while the
+   * list does not have it (not loaded yet). The choice shows only with more
+   * than one, or with a preset.
+   */
+  protected accountOptions(engine: AgentEngineId) {
+    const options = this.accountsStore
+      .ofProvider(ENGINE_PROVIDERS[engine])
+      .map((account) => ({
+        value: account.id,
+        label:
+          account.name + (account.loggedIn === false ? ' (logged out)' : ''),
+      }));
+    const stored = this.draft().presets[engine].accountId;
+    return stored && !options.some((option) => option.value === stored)
+      ? [...options, { value: stored, label: 'Unknown account' }]
+      : options;
+  }
+
+  /** The name of the default account of an engine's provider. */
+  protected defaultAccountName(engine: AgentEngineId): string | null {
+    return this.accountsStore.defaultOf(ENGINE_PROVIDERS[engine])?.name ?? null;
+  }
+
   /** An engine's permission modes. */
   protected modeOptions(engine: AgentEngineId) {
     return this.enginesStore
@@ -134,6 +162,7 @@ export class EnvironmentEditor implements OnInit {
       }
     }
     this.enginesStore.load();
+    this.accountsStore.start();
     this.repositoriesApi.list().subscribe({
       next: ({ repositories }) => this.repositories.set(repositories),
       error: () => undefined,

@@ -50,6 +50,8 @@ export interface RepositoryDraft {
 export interface EnginePresetsDraft {
   model: string;
   permissionMode: SessionPermissionMode | '';
+  /** An account of the engine's provider. */
+  accountId: string;
 }
 
 export interface EnvironmentDraft {
@@ -93,6 +95,7 @@ function presetsDraft(
       {
         model: presets?.[engine]?.model ?? '',
         permissionMode: presets?.[engine]?.permissionMode ?? '',
+        accountId: presets?.[engine]?.accountId ?? '',
       },
     ]),
   ) as Record<AgentEngineId, EnginePresetsDraft>;
@@ -243,6 +246,7 @@ export function saveRequest(draft: EnvironmentDraft): SaveEnvironmentRequest {
         {
           model: draft.presets[engine].model || null,
           permissionMode: draft.presets[engine].permissionMode || null,
+          accountId: draft.presets[engine].accountId || null,
         },
       ]),
     ),

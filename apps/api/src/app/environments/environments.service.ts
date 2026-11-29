@@ -19,10 +19,10 @@ import {
   AGENT_ENGINES,
   ENGINE_LABELS,
   ENGINE_PERMISSION_MODES,
+  ENGINE_PROVIDERS,
   type AgentEngineId,
   type EnginePresets,
   type EnvironmentDto,
-  type EnvironmentPresets,
   type SaveEnvironmentRequest,
   type SessionEnvironmentDto,
   type SessionPermissionMode,
@@ -30,6 +30,7 @@ import {
 } from '@claude-remote-manager/shared-types';
 import { DATABASE, type AppDatabase } from '../db/database';
 import {
+  accounts,
   environmentEntries,
   environments,
   repositories,
@@ -72,13 +73,21 @@ export interface LaunchEnvironment {
 }
 
 /**
+ * An engine's presets as parsed from a request: `accountId` `undefined`
+ * when the request leaves it out (the stored one stays).
+ */
+export type ParsedEnginePresets = Omit<EnginePresets, 'accountId'> & {
+  accountId: string | null | undefined;
+};
+
+/**
  * The presets of a request per engine, each in its engine's terms (a
  * permission mode of the engine's own; Claude Code's also from the older
  * fields `model` and `permissionMode` when `presets` names none).
  */
 export function parsePresets(
   body: Record<string, unknown>,
-): EnvironmentPresets {
+): Record<AgentEngineId, ParsedEnginePresets> {
   const raw = body['presets'];
   const given =
     raw === undefined || raw === null ? {} : requireObject(raw, 'presets');
@@ -92,7 +101,7 @@ export function parsePresets(
     engine: AgentEngineId,
     object: Record<string, unknown>,
     prefix: string,
-  ): EnginePresets => {
+  ): ParsedEnginePresets => {
     const model = optionalString(object, 'model')?.trim() || null;
     if (model && !MODEL_PATTERN.test(model)) {
       throw new BadRequestException(`${prefix}model is not a valid model name`);
@@ -107,19 +116,28 @@ export function parsePresets(
         `${prefix}permissionMode must be one of ${ENGINE_PERMISSION_MODES[engine].join(', ')} (${ENGINE_LABELS[engine]})`,
       );
     }
+    const account = object['accountId'];
+    if (
+      account !== undefined &&
+      account !== null &&
+      (typeof account !== 'string' || account.length > 100)
+    ) {
+      throw new BadRequestException(`${prefix}accountId must be a string`);
+    }
     return {
       model,
       permissionMode: (value as SessionPermissionMode | null) ?? null,
+      accountId: account === '' ? null : (account as string | null | undefined),
     };
   };
-  const presets = {} as EnvironmentPresets;
+  const presets = {} as Record<AgentEngineId, ParsedEnginePresets>;
   for (const engine of AGENT_ENGINES) {
     const entry = given[engine];
     if (entry === undefined || entry === null) {
       presets[engine] =
         engine === 'claude-code'
           ? parse(engine, body, '')
-          : { model: null, permissionMode: null };
+          : { model: null, permissionMode: null, accountId: undefined };
     } else {
       presets[engine] = parse(
         engine,
@@ -345,11 +363,22 @@ export class EnvironmentsService {
       presets.codex = {
         model: existing.codexModel,
         permissionMode: existing.codexPermissionMode,
+        accountId: undefined,
       };
       if (body['presetEngine'] === undefined) {
         presetEngine = existing.presetEngine;
       }
     }
+    const claudeAccountId = this.validPresetAccount(
+      'claude-code',
+      presets['claude-code'].accountId,
+      existing?.claudeAccountId ?? null,
+    );
+    const codexAccountId = this.validPresetAccount(
+      'codex',
+      presets.codex.accountId,
+      existing?.codexAccountId ?? null,
+    );
     const isDefault = body['isDefault'];
     if (isDefault !== undefined && typeof isDefault !== 'boolean') {
       throw new BadRequestException('isDefault must be a boolean');
@@ -420,6 +449,8 @@ export class EnvironmentsService {
         permissionMode: presets['claude-code'].permissionMode,
         codexModel: presets.codex.model,
         codexPermissionMode: presets.codex.permissionMode,
+        claudeAccountId,
+        codexAccountId,
         presetEngine,
         repositories: presetRepositories,
         isDefault: isDefault ?? existing?.isDefault ?? false,
@@ -661,6 +692,42 @@ export class EnvironmentsService {
       }));
   }
 
+  /**
+   * The account preset to store for an engine: the requested one (an
+   * account of the engine's provider), else (left out) the stored one.
+   */
+  private validPresetAccount(
+    engine: AgentEngineId,
+    requested: string | null | undefined,
+    stored: string | null,
+  ): string | null {
+    if (requested === undefined) {
+      return stored;
+    }
+    if (requested === null) {
+      return null;
+    }
+    const row = this.db
+      .select({ provider: accounts.provider })
+      .from(accounts)
+      .where(eq(accounts.id, requested))
+      .get();
+    if (row?.provider !== ENGINE_PROVIDERS[engine]) {
+      throw new BadRequestException(
+        `The account preset of ${ENGINE_LABELS[engine]} is not a known account of its provider`,
+      );
+    }
+    return requested;
+  }
+
+  /**
+   * The account an environment prefers for a new session of `engine` that
+   * chooses none; `null`: none.
+   */
+  presetAccount(row: EnvironmentRow, engine: AgentEngineId): string | null {
+    return engine === 'codex' ? row.codexAccountId : row.claudeAccountId;
+  }
+
   private toDto(row: EnvironmentRow): EnvironmentDto {
     const entries = this.entries(row.id);
     return {
@@ -675,10 +742,12 @@ export class EnvironmentsService {
         'claude-code': {
           model: row.model,
           permissionMode: row.permissionMode,
+          accountId: row.claudeAccountId,
         },
         codex: {
           model: row.codexModel,
           permissionMode: row.codexPermissionMode,
+          accountId: row.codexAccountId,
         },
       },
       repositories: row.repositories,

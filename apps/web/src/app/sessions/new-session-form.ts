@@ -169,6 +169,20 @@ export class NewSessionForm implements OnInit {
     this.accountsStore.accounts();
     return this.accountsStore.defaultOf(this.provider())?.name ?? null;
   });
+  /**
+   * The chosen environment's account for the engine, if it is one of the
+   * engine's accounts: the server prefers it over the default when no
+   * account is chosen (passing it over while its limit is used up).
+   */
+  protected readonly environmentAccountName = computed(() => {
+    const environment = this.environments().find(
+      (entry) => entry.id === this.environmentId(),
+    );
+    const id = environment?.presets?.[this.engine()]?.accountId;
+    return id
+      ? (this.accounts().find((account) => account.id === id)?.name ?? null)
+      : null;
+  });
   private readonly environmentsApi = inject(EnvironmentsApi);
 
   /** The session was created. */

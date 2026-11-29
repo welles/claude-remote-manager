@@ -1074,8 +1074,11 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       ENGINE_DEFAULT_PERMISSION_MODE[engine];
     const provider = ENGINE_PROVIDERS[engine];
     const requestedAccount = optionalString(body, 'accountId');
+    const presetAccount = environment
+      ? (this.environments?.presetAccount(environment, engine) ?? null)
+      : null;
     let accountId = this.accounts
-      ? this.accounts.forNewSession(requestedAccount, provider)
+      ? this.accounts.forNewSession(requestedAccount, provider, presetAccount)
       : null;
 
     this.attachmentStore(attachmentIds).check(attachmentIds);
@@ -1088,7 +1091,11 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       if (requestedAccount !== undefined) {
         throw new ConflictException('The account was removed meanwhile');
       }
-      accountId = this.accounts.forNewSession(undefined, provider);
+      accountId = this.accounts.forNewSession(
+        undefined,
+        provider,
+        presetAccount,
+      );
     }
     let record: SessionRecord;
     try {

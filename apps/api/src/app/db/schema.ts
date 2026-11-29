@@ -97,6 +97,17 @@ export const environments = sqliteTable('environments', {
   codexPermissionMode: text(
     'codex_permission_mode',
   ).$type<SessionPermissionMode>(),
+  /**
+   * Account presets per engine: preferred over the provider's default for
+   * the environment's sessions that choose no account (`null` once the
+   * account is removed).
+   */
+  claudeAccountId: text('claude_account_id').references(() => accounts.id, {
+    onDelete: 'set null',
+  }),
+  codexAccountId: text('codex_account_id').references(() => accounts.id, {
+    onDelete: 'set null',
+  }),
   /** Engine the new-session form preselects; `null`: none. */
   presetEngine: text('preset_engine').$type<AgentEngineId>(),
   /** Preset repositories in order (the first is the main repository). */
