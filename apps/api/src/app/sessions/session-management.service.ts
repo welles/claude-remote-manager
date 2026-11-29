@@ -286,7 +286,7 @@ export class SessionManagementService {
 
   /**
    * Deletes a session for good: its directories, Claude Code's transcript
-   * and other files of the session, attached images, snapshots of shown
+   * and other files of the session, attachments, snapshots of shown
    * files, its events and search entries. Its usage stays in the
    * statistics, with title and repositories. Only for ended or archived
    * sessions, after `confirm`; directories with work that would be lost
