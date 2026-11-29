@@ -1640,7 +1640,7 @@ describe('SessionsService', () => {
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         'Q3.xlsx',
       );
-      // While Claude works: queued, the copy made when it is sent.
+      // While Claude works: queued (its copy is made right away).
       await service.send(session.id, {
         id: MSG_2,
         text: '',
@@ -1663,7 +1663,7 @@ describe('SessionsService', () => {
       });
       expect(sent.images).toBeUndefined();
       expect(sent.note?.text).toContain(
-        `  - ${path} (application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, 11 B)`,
+        `  - ${JSON.stringify(path)} (application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, 11 B)`,
       );
       expect(readFileSync(path, 'utf8')).toBe('PK workbook');
       // The history shows what the user sent: no text.
