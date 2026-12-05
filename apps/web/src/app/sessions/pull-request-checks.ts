@@ -75,7 +75,7 @@ let nextId = 0;
   imports: [AppIcon],
   host: {
     class:
-      'block type-body-small text-on-surface-variant [--app-icon-size:16px] [--app-icon-stroke:2.2]',
+      'block min-w-0 type-body-small text-on-surface-variant [--app-icon-size:16px] [--app-icon-stroke:2.2]',
   },
   template: `
     @let all = checks();
