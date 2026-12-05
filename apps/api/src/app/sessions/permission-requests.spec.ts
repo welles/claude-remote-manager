@@ -264,6 +264,51 @@ describe('resolveResponse', () => {
     ).toThrow(BadRequestException);
   });
 
+  it('takes a typed secret value only where the request asks for one', () => {
+    const secret = describeRequest(
+      'r',
+      request(
+        'mcp__crm__set_github_secret',
+        { name: 'A', ask_user: true },
+        {
+          githubSecret: {
+            action: 'set_secret',
+            repository: 'alice/app',
+            store: 'actions',
+            environment: null,
+            name: 'A',
+            valueSource: 'dialog',
+            environmentVariable: null,
+            value: null,
+          },
+        },
+      ),
+      null,
+    );
+    for (const secretValue of [undefined, '', 3, 'x'.repeat(48 * 1024 + 1)]) {
+      expect(() =>
+        resolveResponse(secret, {}, [], { decision: 'allow', secretValue }),
+      ).toThrow(BadRequestException);
+    }
+    const allowed = resolveResponse(secret, {}, [], {
+      decision: 'allow',
+      secretValue: ' v ',
+    });
+    expect(allowed.secretValue).toBe(' v ');
+    expect(JSON.stringify(allowed.resolution)).not.toContain(' v ');
+    expect(JSON.stringify(allowed.result)).not.toContain(' v ');
+    // Denying needs no value.
+    expect(
+      resolveResponse(secret, {}, [], { decision: 'deny' }).secretValue,
+    ).toBeUndefined();
+    expect(() =>
+      resolveResponse(event('Bash', {}), {}, [], {
+        decision: 'allow',
+        secretValue: 'v',
+      }),
+    ).toThrow('takes no secret value');
+  });
+
   it('approves plans into the default mode unless chosen otherwise', () => {
     expect(
       resolveResponse(event('ExitPlanMode', { plan: 'p' }), { plan: 'p' }, [], {

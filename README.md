@@ -1921,17 +1921,21 @@ once at startup and never given to child processes, and neither are app JWTs.
 
 Permissions the app needs (repository permissions):
 
-| Permission      | Access     | Used for                                                                                                                                                                 |
-| --------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Metadata        | read       | listing the installations' repositories                                                                                                                                  |
-| Contents        | read/write | cloning, fetching and pushing; merging pull requests; reading refs when creating pull requests; the repository activity (pushes) before resolving review threads unasked |
-| Pull requests   | read/write | creating, reading and merging pull requests; replying to and resolving review threads; PR automation (reviews, review comments)                                          |
-| Workflows       | read/write | pushing commits that change `.github/workflows` (only then requested)                                                                                                    |
-| Administration  | read/write | creating repositories for local projects (organizations)                                                                                                                 |
-| Issues          | read       | `#` references: issues, comments, search; PR automation (conversation comments of pull requests)                                                                         |
-| Checks          | read       | PR automation and the checks shown with each open pull request (check runs of the head commit)                                                                           |
-| Commit statuses | read       | PR automation and the checks shown with each open pull request (statuses of the head commit)                                                                             |
-| Actions         | read       | PR automation: logs of failed GitHub Actions jobs                                                                                                                        |
+| Permission         | Access     | Used for                                                                                                                                                                 |
+| ------------------ | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Metadata           | read       | listing the installations' repositories                                                                                                                                  |
+| Contents           | read/write | cloning, fetching and pushing; merging pull requests; reading refs when creating pull requests; the repository activity (pushes) before resolving review threads unasked |
+| Pull requests      | read/write | creating, reading and merging pull requests; replying to and resolving review threads; PR automation (reviews, review comments)                                          |
+| Workflows          | read/write | pushing commits that change `.github/workflows` (only then requested)                                                                                                    |
+| Administration     | read/write | creating repositories for local projects (organizations)                                                                                                                 |
+| Issues             | read       | `#` references: issues, comments, search; PR automation (conversation comments of pull requests)                                                                         |
+| Checks             | read       | PR automation and the checks shown with each open pull request (check runs of the head commit)                                                                           |
+| Commit statuses    | read       | PR automation and the checks shown with each open pull request (statuses of the head commit)                                                                             |
+| Actions            | read       | PR automation: logs of failed GitHub Actions jobs; listing a repository's environments for Claude                                                                        |
+| Secrets            | read/write | Claude's tools for Actions secrets ([Secrets and variables](#secrets-and-variables))                                                                                     |
+| Environments       | read/write | Claude's tools for secrets and variables of deployment environments                                                                                                      |
+| Dependabot secrets | read/write | Claude's tools for Dependabot secrets                                                                                                                                    |
+| Variables          | read/write | Claude's tools for Actions variables (requested as `actions_variables`)                                                                                                  |
 
 Session processes get narrower tokens of their own (see
 [GitHub tokens in the container](#github-tokens-in-the-container)). The app checks its own settings against
@@ -1964,17 +1968,38 @@ operation, reused for at most ten minutes, and given to git only through the env
 one command (`GIT_CONFIG_*`), never through arguments, git config, remote URLs, the database
 or logs:
 
-| Operation                                 | Token                                                                        |
-| ----------------------------------------- | ---------------------------------------------------------------------------- |
-| listing an installation's repositories    | `metadata: read`, whole installation                                         |
-| clone and fetch of a mirror               | `contents: read`                                                             |
-| push by button                            | `contents: write` (+ `workflows: write` if workflow files changed)           |
-| create / read a pull request              | `pull_requests: write` + `contents: read` / `pull_requests: read`            |
-| merge a pull request (automerge, Claude)  | `pull_requests: write` + `contents: write`                                   |
-| create a repository                       | `administration: write`, fresh, revoked afterwards                           |
-| `#` references: issues, comments          | `issues: read` + `pull_requests: read`                                       |
-| `#` references: a pull request's diff     | `issues: read` + `pull_requests: read` + `contents: read`                    |
-| PR automation: reading state and feedback | `metadata`, `checks`, `statuses`, `pull_requests`, `actions`, `issues`: read |
+| Operation                                 | Token                                                                                                 |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| listing an installation's repositories    | `metadata: read`, whole installation                                                                  |
+| clone and fetch of a mirror               | `contents: read`                                                                                      |
+| push by button                            | `contents: write` (+ `workflows: write` if workflow files changed)                                    |
+| create / read a pull request              | `pull_requests: write` + `contents: read` / `pull_requests: read`                                     |
+| merge a pull request (automerge, Claude)  | `pull_requests: write` + `contents: write`                                                            |
+| create a repository                       | `administration: write`, fresh, revoked afterwards                                                    |
+| `#` references: issues, comments          | `issues: read` + `pull_requests: read`                                                                |
+| `#` references: a pull request's diff     | `issues: read` + `pull_requests: read` + `contents: read`                                             |
+| PR automation: reading state and feedback | `metadata`, `checks`, `statuses`, `pull_requests`, `actions`, `issues`: read                          |
+| Claude's secret and variable tools        | `secrets`, `environments`, `dependabot_secrets` or `actions_variables`: read to list, write to change |
+
+### Secrets and variables
+
+Claude manages secrets and variables of the session's GitHub repositories with app tools; the
+backend does it with an installation token for that one repository (`gh` stays read-only):
+
+- `list_github_secrets`: names of the secrets (GitHub never returns values), the variables
+  with their values, and for Actions the repository's environments; per `store`: `actions`
+  (default), `environment` (with `environment`) or `dependabot`.
+- `set_github_secret`: creates or updates a secret, encrypted with the repository's public key
+  (libsodium sealed box) before it leaves the app. Its value comes from exactly one of
+  `value` (Claude writes it; it stays in the conversation), `from_env` (a variable of the
+  session's [environment](#environments): the backend reads it, so the value does not pass through the conversation) or
+  `ask_user: true` (the user types it into the approval dialog: kept in memory for that one
+  call, never stored, logged or shown to Claude; the dialog masks it until "Show the value").
+- `delete_github_secret`, `set_github_variable`, `delete_github_variable`.
+
+Listing and setting ask as the permission mode says. Deleting and `ask_user` always ask, also
+in `bypassPermissions`, `auto` and during Autofix (the gate answers `ask`, for Codex too), never
+offer "Allow for this session", and a notification for `ask_user` offers only Deny.
 
 If the installation of a repository changed (app reinstalled), the current one is looked up
 and stored. On the NixOS service sessions never get installation tokens: git and `gh` in a

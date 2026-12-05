@@ -7,6 +7,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatRadioModule } from '@angular/material/radio';
 import {
   PERMISSION_MODE_INFO,
+  type GitHubSecretCall,
   type PermissionRequestEvent,
   type PermissionResponse,
   type SessionDirectoryDto,
@@ -113,6 +114,16 @@ export class PermissionCard {
   protected readonly message = signal('');
   protected readonly planMode = signal<PlanApprovalMode>('default');
   protected readonly choices = signal(new Map<string, QuestionState>());
+  /** The value typed for a GitHub secret that asks for it. */
+  protected readonly secretValue = signal('');
+  /** The typed value is shown instead of masked. */
+  protected readonly secretShown = signal(false);
+  /** Allowing needs a typed value when the request asks for one. */
+  protected readonly secretReady = computed(
+    () =>
+      this.request().githubSecret?.valueSource !== 'dialog' ||
+      this.secretValue().length > 0,
+  );
 
   protected readonly answers = computed(() => {
     const answers: Record<string, string> = {};
@@ -139,6 +150,22 @@ export class PermissionCard {
       default:
         return `Clone URL${registered}`;
     }
+  }
+
+  /** Where a GitHub secret or variable lives, readable. */
+  protected secretStore(secret: GitHubSecretCall): string {
+    switch (secret.store) {
+      case 'environment':
+        return `Environment "${secret.environment ?? '?'}"`;
+      case 'dependabot':
+        return 'Dependabot';
+      default:
+        return 'Actions';
+    }
+  }
+
+  protected onSecretValue(event: Event): void {
+    this.secretValue.set((event.target as HTMLTextAreaElement).value);
   }
 
   protected isSelected(question: UserQuestion, value: string): boolean {
@@ -183,6 +210,12 @@ export class PermissionCard {
   }
 
   protected allow(scope: 'once' | 'session' = 'once'): void {
+    if (this.request().githubSecret?.valueSource === 'dialog') {
+      if (this.secretReady()) {
+        this.send({ decision: 'allow', secretValue: this.secretValue() });
+      }
+      return;
+    }
     this.send(
       scope === 'session'
         ? { decision: 'allow', scope }

@@ -3,6 +3,7 @@ import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import { GitHubAppCredentials } from './github-app-credentials';
 import { GitHubController } from './github.controller';
 import { GitHubIssues } from './github-issues';
+import { GitHubSecrets } from './github-secrets';
 import { GITHUB_FETCH, GitHubHttp, type FetchLike } from './github-http';
 import { GitHubService } from './github.service';
 import { InstallationTokens } from './installation-tokens';
@@ -60,6 +61,12 @@ import { InstallationTokens } from './installation-tokens';
       useFactory: (github: GitHubService, http: GitHubHttp) =>
         new GitHubIssues(github, http),
     },
+    {
+      provide: GitHubSecrets,
+      inject: [GitHubService, GitHubHttp],
+      useFactory: (github: GitHubService, http: GitHubHttp) =>
+        new GitHubSecrets(github, http),
+    },
   ],
   exports: [
     GitHubService,
@@ -67,6 +74,7 @@ import { InstallationTokens } from './installation-tokens';
     GitHubAppCredentials,
     InstallationTokens,
     GitHubIssues,
+    GitHubSecrets,
   ],
 })
 export class GitHubModule {}

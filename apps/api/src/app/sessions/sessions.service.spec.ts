@@ -1526,6 +1526,115 @@ describe('SessionsService', () => {
       expect(runner.last.switches).toEqual([]);
     });
 
+    it('always asks before deleting GitHub secrets and for typed values', async () => {
+      const session = await startSession({
+        permissionMode: 'bypassPermissions',
+      });
+      const gate = runner.last.options.gate;
+      if (!gate) {
+        throw new Error('no gate');
+      }
+      const call = (tool: string, input: Record<string, unknown>) =>
+        Promise.resolve(
+          gate({
+            toolName: `mcp__crm__${tool}`,
+            input,
+            toolUseId: 'tool-s',
+            agentId: null,
+            mcpServer: { name: 'crm', source: 'sdk' },
+          }),
+        );
+      await expect(
+        call('delete_github_secret', { name: 'A' }),
+      ).resolves.toMatchObject({ decision: 'ask' });
+      await expect(
+        call('delete_github_variable', { name: 'A' }),
+      ).resolves.toMatchObject({ decision: 'ask' });
+      await expect(
+        call('set_github_secret', { name: 'A', ask_user: true }),
+      ).resolves.toMatchObject({ decision: 'ask' });
+      // Everything else as the mode says.
+      await expect(
+        call('set_github_secret', { name: 'A', value: 'v' }),
+      ).resolves.toBeNull();
+      await expect(
+        call('set_github_variable', { name: 'A', value: 'v' }),
+      ).resolves.toBeNull();
+      await expect(call('list_github_secrets', {})).resolves.toBeNull();
+      // Another server's tool of the same name is not ours.
+      await expect(
+        Promise.resolve(
+          gate({
+            toolName: 'mcp__crm__delete_github_secret',
+            input: { name: 'A' },
+            toolUseId: 'tool-s',
+            agentId: null,
+            mcpServer: { name: 'crm', source: 'stdio' },
+          }),
+        ),
+      ).resolves.toBeNull();
+
+      const granted: unknown[][] = [];
+      const support = (
+        service as unknown as {
+          support: { grantSecretValue: (...args: unknown[]) => void };
+        }
+      ).support;
+      support.grantSecretValue = (...args: unknown[]) => {
+        granted.push(args);
+      };
+      const input = { name: 'API_TOKEN', ask_user: true };
+      const decision = runner.last.options.canUseTool(
+        'mcp__crm__set_github_secret',
+        input,
+        {
+          signal: new AbortController().signal,
+          toolUseID: 'tool-s',
+          requestId: 'rs',
+          suggestions: [
+            {
+              type: 'addRules',
+              rules: [{ toolName: 'mcp__crm__set_github_secret' }],
+              behavior: 'allow',
+              destination: 'session',
+            },
+          ],
+        },
+      );
+      await waitFor(() => service.pendingPermissions(session.id).length > 0);
+      const request = service.pendingPermissions(session.id)[0];
+      expect(request.githubSecret).toEqual({
+        action: 'set_secret',
+        repository: null,
+        store: 'actions',
+        environment: null,
+        name: 'API_TOKEN',
+        valueSource: 'dialog',
+        environmentVariable: null,
+        value: null,
+      });
+      // Each value is typed anew: never allowed for the session.
+      expect(request.sessionAllow).toBeNull();
+      await expect(
+        service.respondToPermission(session.id, request.requestId, {
+          decision: 'allow',
+        }),
+      ).rejects.toThrow('Enter the value');
+      const answered = await service.respondToPermission(
+        session.id,
+        request.requestId,
+        { decision: 'allow', secretValue: ' t0ken ' },
+      );
+      await expect(decision).resolves.toMatchObject({
+        behavior: 'allow',
+        updatedInput: input,
+      });
+      expect(granted).toEqual([[session.id, 'tool-s', 'API_TOKEN', ' t0ken ']]);
+      // The value is nowhere in the log or the answer.
+      expect(JSON.stringify(answered)).not.toContain('t0ken');
+      expect(JSON.stringify(events)).not.toContain('t0ken');
+    });
+
     it('starts the process of an Autofix run in the chosen mode', async () => {
       const session = await startSession({
         permissionMode: 'bypassPermissions',

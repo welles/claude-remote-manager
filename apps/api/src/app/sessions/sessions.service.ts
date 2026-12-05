@@ -45,6 +45,7 @@ import {
   type PullRequestCall,
   type PullRequestAutomationCall,
   type PullRequestMergeCall,
+  type GitHubSecretCall,
   type RepositoryAddedBy,
   type ReviewThreadReplyCall,
   type SessionDto,
@@ -103,7 +104,12 @@ import {
   SET_WAITING_STATE_TOOL_NAME,
   REQUEST_REVIEW_TOOL,
   REQUEST_REVIEW_TOOL_NAME,
+  GITHUB_SECRET_ACTIONS,
 } from './app-tools';
+import {
+  githubSecretCall,
+  githubSecretCallAlwaysAsks,
+} from './github-secret-tools';
 import type { AgentTool } from '../agent/agent-runner';
 import { zeroTurnMessages } from '../agent/sdk-agent-runner';
 import {
@@ -296,6 +302,29 @@ function isAppServer(
     mcpServer === null ||
     (mcpServer.name === APP_MCP_SERVER && mcpServer.source === 'sdk')
   );
+}
+
+/**
+ * The GitHub secret tools that always ask, whatever the mode and allow
+ * rules say (the owner's decision): deleting a secret or variable, and
+ * setting a secret whose value the user types into the dialog (which
+ * needs the dialog). `null` for everything else.
+ */
+function githubSecretGate(call: AgentToolCall): AgentGateDecision | null {
+  if (!isAppServer(call.mcpServer)) {
+    return null;
+  }
+  const secret = githubSecretCall(call.toolName, call.input, null);
+  if (!secret || !githubSecretCallAlwaysAsks(secret)) {
+    return null;
+  }
+  return {
+    decision: 'ask',
+    reason:
+      secret.valueSource === 'dialog'
+        ? "The user types the secret's value into this dialog."
+        : 'Deleting a GitHub secret or variable always asks.',
+  };
 }
 
 /**
@@ -2499,7 +2528,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           permissionMode: record.permissionMode,
           ...(await this.resumeTarget(record)),
           approve: this.approveCall(live),
-          gate: (call) => this.mergeGate(live, call),
+          gate: (call) => this.toolGate(live, call),
           allowedTools: [
             ...allowed.rules,
             ...(extras.allowedTools ?? []),
@@ -3323,6 +3352,17 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * never get here.
    */
   /**
+   * Looks at a tool call before the engine's own permission check: the
+   * GitHub secret tools that always ask, then `merge_pull_request`.
+   */
+  private toolGate(
+    live: LiveSession,
+    call: AgentToolCall,
+  ): AgentGateDecision | null | Promise<AgentGateDecision | null> {
+    return githubSecretGate(call) ?? this.mergeGate(live, call);
+  }
+
+  /**
    * `merge_pull_request` runs without asking, before Claude Code's own
    * permission check, when automerge is on for the pull request and it is
    * ready (see `SessionAgentSupport.mayMergeUnasked`, which also records the
@@ -3495,11 +3535,16 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           throw error;
         }
       }
+      const githubSecret =
+        isAppServer(mcpServer) && GITHUB_SECRET_ACTIONS[toolName]
+          ? this.githubSecretRequest(live.id, toolName, input)
+          : null;
       const decision = await this.approver.decide({
         sessionId: live.id,
         toolName,
         input,
         gitPushes,
+        githubSecret,
         repositoryAddition: addition?.call ?? null,
         pullRequest:
           toolName === CREATE_PULL_REQUEST_TOOL_NAME &&
@@ -3529,7 +3574,10 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         agentId: call.agentId,
         mcpServer,
         suggestions: call.suggestions,
-        suppressAlwaysAllow: call.suppressAlwaysAllow,
+        // Deleting, and a value typed into the dialog, ask every time.
+        suppressAlwaysAllow:
+          call.suppressAlwaysAllow ||
+          (githubSecret !== null && githubSecretCallAlwaysAsks(githubSecret)),
         signal: call.signal,
         onRequest: (event) => {
           this.append(live, event);
@@ -3540,7 +3588,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           this.publishStatus(live);
         },
       });
-      const { resolution, ...result } = decision;
+      const { resolution, secretValue, ...result } = decision;
       if (result.behavior === 'deny') {
         if (result.interrupt && live.run) {
           // The turn ends; queued messages still go to Claude afterwards.
@@ -3549,6 +3597,15 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         return result;
       }
       const approvedInput = result.updatedInput ?? input;
+      if (secretValue !== undefined && githubSecret) {
+        // Only for this call; never part of its input or the log.
+        this.support.grantSecretValue(
+          live.id,
+          call.toolUseId,
+          githubSecret.name,
+          secretValue,
+        );
+      }
       if (addition) {
         // Exactly what the user saw, used once by the tool.
         live.additionGrants.set(call.toolUseId, addition);
@@ -3746,6 +3803,23 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * The repository an app tool's call names (`repository`), and the
    * session's GitHub clone it is; without a name, the only GitHub clone.
    */
+  /**
+   * A call of the GitHub secret tools as the approval shows it: the
+   * repository filled in when Claude omitted it.
+   */
+  private githubSecretRequest(
+    sessionId: string,
+    toolName: string,
+    input: Record<string, unknown>,
+  ): GitHubSecretCall | null {
+    const { named, clone } = this.namedGitHubClone(sessionId, input);
+    return githubSecretCall(
+      toolName,
+      input,
+      named ?? clone?.repositoryName ?? null,
+    );
+  }
+
   private namedGitHubClone(
     sessionId: string,
     input: Record<string, unknown>,

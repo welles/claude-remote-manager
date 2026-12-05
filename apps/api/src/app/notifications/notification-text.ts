@@ -1,5 +1,6 @@
 import type {
   ApprovalAction,
+  GitHubSecretCall,
   PermissionRequestEvent,
   PullRequestDto,
   SessionDto,
@@ -127,6 +128,16 @@ export function approvalSummary(
       ),
     };
   }
+  if (request.githubSecret) {
+    const secret = request.githubSecret;
+    return {
+      action: githubSecretAction(secret),
+      detail: shorten(
+        `${secret.name} in ${githubSecretPlace(secret)}`,
+        DETAIL_LENGTH,
+      ),
+    };
+  }
   if (request.repositoryAddition) {
     const addition = request.repositoryAddition;
     const from =
@@ -192,18 +203,47 @@ export function approvalSummary(
   }
 }
 
+/** What a GitHub secret tool call does, e.g. "Set a GitHub secret". */
+export function githubSecretAction(secret: GitHubSecretCall): string {
+  switch (secret.action) {
+    case 'set_secret':
+      return 'Set a GitHub secret';
+    case 'delete_secret':
+      return 'Delete a GitHub secret';
+    case 'set_variable':
+      return 'Set a GitHub variable';
+    case 'delete_variable':
+      return 'Delete a GitHub variable';
+  }
+}
+
+/** Where a GitHub secret tool call works, e.g. `owner/repo (Actions)`. */
+export function githubSecretPlace(secret: GitHubSecretCall): string {
+  const store =
+    secret.store === 'environment'
+      ? `environment ${secret.environment ?? '?'}`
+      : secret.store === 'dependabot'
+        ? 'Dependabot'
+        : 'Actions';
+  return `${secret.repository ?? '?'} (${store})`;
+}
+
 /**
  * Buttons an approval notification offers. Only for tool uses: Allow
  * (once) and Deny. A `git push` that would update more than the session
  * branch (or force, delete, push everything) gets no Allow: its warnings
  * do not fit a notification, so it is decided in the session. Questions
- * and plans need the session too.
+ * and plans need the session too, and so does a GitHub secret whose value
+ * the user types into the dialog.
  */
 export function approvalActions(
-  request: Pick<PermissionRequestEvent, 'kind' | 'gitPushes'>,
+  request: Pick<PermissionRequestEvent, 'kind' | 'gitPushes' | 'githubSecret'>,
 ): ApprovalAction[] {
   if (request.kind !== 'tool') {
     return [];
+  }
+  if (request.githubSecret?.valueSource === 'dialog') {
+    return ['deny'];
   }
   const risky = request.gitPushes.some(
     (push) => !push.sessionBranchOnly || push.warnings.length > 0,
