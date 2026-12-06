@@ -814,3 +814,14 @@
   padding: env(safe-area-inset-top) 4px 0 16px;
   border-bottom: 1px solid var(--mat-sys-outline-variant);
 }
+
+/*
+ * An outlined form field whose value differs from its default (e.g. in the
+ * new-session form): outline and label in the primary colour.
+ */
+@utility field-changed {
+  --mat-form-field-outlined-outline-color: var(--mat-sys-primary);
+  --mat-form-field-outlined-hover-outline-color: var(--mat-sys-primary);
+  --mat-form-field-outlined-label-text-color: var(--mat-sys-primary);
+  --mat-form-field-outlined-hover-label-text-color: var(--mat-sys-primary);
+}

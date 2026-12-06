@@ -547,6 +547,59 @@ describe('NewSessionForm', () => {
     ...overrides,
   });
 
+  it('marks the fields whose values differ from their defaults', async () => {
+    const { form, fixture, element } = await render(
+      [repository('r1', 'acme/app')],
+      [environment()],
+    );
+    TestBed.inject(AccountsStore).accounts.set([
+      accountDto(),
+      accountDto({ id: 'a1', name: 'Work', isDefault: false, position: 1 }),
+    ]);
+    form.chooseRepository(0, 'r1');
+    http
+      .expectOne('/api/repositories/r1/branches')
+      .flush({ defaultBranch: 'main', branches: ['main', 'release'] });
+    fixture.detectChanges();
+    const changed = () =>
+      [
+        'environment-select',
+        'branch-select',
+        'account',
+        'model',
+        'permission-mode',
+      ].filter((id) =>
+        element
+          .querySelector(`[data-testid="${id}"]`)
+          ?.closest('mat-form-field')
+          ?.classList.contains('field-changed'),
+      );
+    expect(changed()).toEqual([]);
+
+    form.chooseEnvironment('e1');
+    form.chooseBaseBranch(0, 'release');
+    form.accountId = 'a1';
+    form.model = 'haiku';
+    form.permissionMode = 'plan';
+    fixture.detectChanges();
+    expect(changed()).toEqual([
+      'environment-select',
+      'branch-select',
+      'account',
+      'model',
+      'permission-mode',
+    ]);
+
+    // Back to the defaults.
+    form.chooseEnvironment('');
+    form.chooseBaseBranch(0, '');
+    form.accountId = '';
+    form.model = '';
+    form.permissionMode = 'auto';
+    fixture.detectChanges();
+    expect(changed()).toEqual([]);
+  });
+
   it('preselects the default environment with its presets and sends it', async () => {
     const { form, fixture, element } = await render(
       [repository('r1', 'acme/app'), repository('r2', 'acme/lib')],
@@ -746,6 +799,14 @@ describe('NewSessionForm', () => {
       fixture.detectChanges();
       expect(element.textContent).toContain('What should Codex do?');
       expect(form.permissionMode).toBe('untrusted');
+      // Another engine is marked; its initial mode is not.
+      const marked = (id: string) =>
+        element
+          .querySelector(`[data-testid="${id}"]`)
+          ?.closest('mat-form-field')
+          ?.classList.contains('field-changed');
+      expect(marked('engine')).toBe(true);
+      expect(marked('permission-mode')).toBe(false);
       expect(form.modeOptions().map((option) => option.value)).toEqual([
         'untrusted',
         'on-request',

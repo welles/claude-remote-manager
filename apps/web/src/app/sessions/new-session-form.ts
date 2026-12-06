@@ -149,6 +149,7 @@ export class NewSessionForm implements OnInit {
   protected readonly enginesStore = inject(EnginesStore);
   /** The engine the session runs with; chosen only with several. */
   protected readonly engine = signal<AgentEngineId>(DEFAULT_ENGINE);
+  protected readonly defaultEngine = DEFAULT_ENGINE;
   private readonly provider = computed(() => ENGINE_PROVIDERS[this.engine()]);
   protected readonly providerLabel = computed(
     () => ACCOUNT_PROVIDER_LABELS[this.provider()],
@@ -363,6 +364,19 @@ export class NewSessionForm implements OnInit {
       },
       error: () => undefined,
     });
+  }
+
+  /**
+   * The account differs from the default one: chosen, or the environment's
+   * (marked like the other fields off their app defaults).
+   */
+  protected accountChanged(): boolean {
+    return this.accountId !== '' || this.environmentAccountName() !== null;
+  }
+
+  /** The permission mode differs from the engine's initial one. */
+  protected permissionModeChanged(): boolean {
+    return this.permissionMode !== initialPermissionMode(this.engine());
   }
 
   /** The user picked an environment (see {@link chooseEnvironment}). */
