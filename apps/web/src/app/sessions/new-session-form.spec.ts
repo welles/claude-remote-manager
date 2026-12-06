@@ -547,6 +547,90 @@ describe('NewSessionForm', () => {
     ...overrides,
   });
 
+  it('marks the fields whose values differ from their defaults', async () => {
+    const { form, fixture, element } = await render(
+      [repository('r1', 'acme/app')],
+      [environment()],
+    );
+    TestBed.inject(AccountsStore).accounts.set([
+      accountDto(),
+      accountDto({ id: 'a1', name: 'Work', isDefault: false, position: 1 }),
+    ]);
+    form.chooseRepository(0, 'r1');
+    http
+      .expectOne('/api/repositories/r1/branches')
+      .flush({ defaultBranch: 'main', branches: ['main', 'release'] });
+    fixture.detectChanges();
+    const changed = () =>
+      [
+        'environment-select',
+        'branch-select',
+        'account',
+        'model',
+        'permission-mode',
+      ].filter((id) =>
+        element
+          .querySelector(`[data-testid="${id}"]`)
+          ?.closest('mat-form-field')
+          ?.classList.contains('field-changed'),
+      );
+    expect(changed()).toEqual([]);
+
+    form.chooseEnvironment('e1');
+    form.chooseBaseBranch(0, 'release');
+    form.accountId = 'a1';
+    form.model = 'haiku';
+    form.permissionMode = 'plan';
+    fixture.detectChanges();
+    expect(changed()).toEqual([
+      'environment-select',
+      'branch-select',
+      'account',
+      'model',
+      'permission-mode',
+    ]);
+
+    // Back to the defaults; the default branch picked by name is no change.
+    form.chooseEnvironment('');
+    form.chooseBaseBranch(0, 'main');
+    form.accountId = '';
+    form.model = '';
+    form.permissionMode = 'auto';
+    fixture.detectChanges();
+    expect(changed()).toEqual([]);
+  });
+
+  it("marks values an environment presets as changed, its account too", async () => {
+    const { form, fixture, element } = await render(
+      [repository('r1', 'acme/app')],
+      [
+        environment({
+          presets: enginePresets({
+            model: 'haiku',
+            permissionMode: 'plan',
+            accountId: 'a1',
+          }),
+        }),
+      ],
+    );
+    TestBed.inject(AccountsStore).accounts.set([
+      accountDto(),
+      accountDto({ id: 'a1', name: 'Work', isDefault: false, position: 1 }),
+    ]);
+    form.chooseEnvironment('e1');
+    fixture.detectChanges();
+    const marked = (id: string) =>
+      element
+        .querySelector(`[data-testid="${id}"]`)
+        ?.closest('mat-form-field')
+        ?.classList.contains('field-changed');
+    // The environment's account is left to the server, but still marked.
+    expect(form.accountId).toBe('');
+    expect(marked('account')).toBe(true);
+    expect(marked('model')).toBe(true);
+    expect(marked('permission-mode')).toBe(true);
+  });
+
   it('preselects the default environment with its presets and sends it', async () => {
     const { form, fixture, element } = await render(
       [repository('r1', 'acme/app'), repository('r2', 'acme/lib')],
@@ -746,6 +830,14 @@ describe('NewSessionForm', () => {
       fixture.detectChanges();
       expect(element.textContent).toContain('What should Codex do?');
       expect(form.permissionMode).toBe('untrusted');
+      // Another engine is marked; its initial mode is not.
+      const marked = (id: string) =>
+        element
+          .querySelector(`[data-testid="${id}"]`)
+          ?.closest('mat-form-field')
+          ?.classList.contains('field-changed');
+      expect(marked('engine')).toBe(true);
+      expect(marked('permission-mode')).toBe(false);
       expect(form.modeOptions().map((option) => option.value)).toEqual([
         'untrusted',
         'on-request',

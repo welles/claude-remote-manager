@@ -149,6 +149,7 @@ export class NewSessionForm implements OnInit {
   protected readonly enginesStore = inject(EnginesStore);
   /** The engine the session runs with; chosen only with several. */
   protected readonly engine = signal<AgentEngineId>(DEFAULT_ENGINE);
+  protected readonly defaultEngine = DEFAULT_ENGINE;
   private readonly provider = computed(() => ENGINE_PROVIDERS[this.engine()]);
   protected readonly providerLabel = computed(
     () => ACCOUNT_PROVIDER_LABELS[this.provider()],
@@ -365,6 +366,19 @@ export class NewSessionForm implements OnInit {
     });
   }
 
+  /**
+   * The account differs from the default one: chosen, or the environment's
+   * (marked like the other fields off their app defaults).
+   */
+  protected accountChanged(): boolean {
+    return this.accountId !== '' || this.environmentAccountName() !== null;
+  }
+
+  /** The permission mode differs from the engine's initial one. */
+  protected permissionModeChanged(): boolean {
+    return this.permissionMode !== initialPermissionMode(this.engine());
+  }
+
   /** The user picked an environment (see {@link chooseEnvironment}). */
   protected pickEnvironment(id: string): void {
     this.touched = true;
@@ -574,11 +588,25 @@ export class NewSessionForm implements OnInit {
 
   /** Label of the default base branch of a chosen repository. */
   protected defaultLabel(repositoryId: string): string {
-    const known =
+    const known = this.defaultBranch(repositoryId);
+    return known ? `Default (${known})` : 'Default branch';
+  }
+
+  /** A base branch other than the repository's default one is chosen. */
+  protected baseBranchChanged(choice: RepositoryChoice): boolean {
+    return (
+      choice.baseBranch !== '' &&
+      choice.baseBranch !== this.defaultBranch(choice.repositoryId)
+    );
+  }
+
+  private defaultBranch(repositoryId: string): string | null {
+    return (
       this.branches().get(repositoryId)?.defaultBranch ??
       this.repositories().find((repository) => repository.id === repositoryId)
-        ?.defaultBranch;
-    return known ? `Default (${known})` : 'Default branch';
+        ?.defaultBranch ??
+      null
+    );
   }
 
   protected branchOptions(repositoryId: string): string[] {
