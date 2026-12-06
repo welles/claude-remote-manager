@@ -590,14 +590,45 @@ describe('NewSessionForm', () => {
       'permission-mode',
     ]);
 
-    // Back to the defaults.
+    // Back to the defaults; the default branch picked by name is no change.
     form.chooseEnvironment('');
-    form.chooseBaseBranch(0, '');
+    form.chooseBaseBranch(0, 'main');
     form.accountId = '';
     form.model = '';
     form.permissionMode = 'auto';
     fixture.detectChanges();
     expect(changed()).toEqual([]);
+  });
+
+  it("marks values an environment presets as changed, its account too", async () => {
+    const { form, fixture, element } = await render(
+      [repository('r1', 'acme/app')],
+      [
+        environment({
+          presets: enginePresets({
+            model: 'haiku',
+            permissionMode: 'plan',
+            accountId: 'a1',
+          }),
+        }),
+      ],
+    );
+    TestBed.inject(AccountsStore).accounts.set([
+      accountDto(),
+      accountDto({ id: 'a1', name: 'Work', isDefault: false, position: 1 }),
+    ]);
+    form.chooseEnvironment('e1');
+    fixture.detectChanges();
+    const marked = (id: string) =>
+      element
+        .querySelector(`[data-testid="${id}"]`)
+        ?.closest('mat-form-field')
+        ?.classList.contains('field-changed');
+    // The environment's account is left to the server, but still marked.
+    expect(form.accountId).toBe('');
+    expect(marked('account')).toBe(true);
+    expect(marked('model')).toBe(true);
+    expect(marked('permission-mode')).toBe(true);
   });
 
   it('preselects the default environment with its presets and sends it', async () => {

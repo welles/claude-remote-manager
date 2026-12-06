@@ -821,7 +821,5 @@
  */
 @utility field-changed {
   --mat-form-field-outlined-outline-color: var(--mat-sys-primary);
-  --mat-form-field-outlined-hover-outline-color: var(--mat-sys-primary);
   --mat-form-field-outlined-label-text-color: var(--mat-sys-primary);
-  --mat-form-field-outlined-hover-label-text-color: var(--mat-sys-primary);
 }

@@ -163,8 +163,8 @@
         </mat-form-field>
         <mat-form-field
           appearance="outline"
-          class="min-w-0 flex-1 sm:flex-[1_1_160px]"
-          [class.field-changed]="choice.baseBranch !== ''"
+          class="flex-1 max-sm:min-w-0 sm:flex-[1_1_160px]"
+          [class.field-changed]="baseBranchChanged(choice)"
           subscriptSizing="dynamic"
         >
           <mat-label>Base branch</mat-label>

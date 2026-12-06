@@ -588,11 +588,25 @@ export class NewSessionForm implements OnInit {
 
   /** Label of the default base branch of a chosen repository. */
   protected defaultLabel(repositoryId: string): string {
-    const known =
+    const known = this.defaultBranch(repositoryId);
+    return known ? `Default (${known})` : 'Default branch';
+  }
+
+  /** A base branch other than the repository's default one is chosen. */
+  protected baseBranchChanged(choice: RepositoryChoice): boolean {
+    return (
+      choice.baseBranch !== '' &&
+      choice.baseBranch !== this.defaultBranch(choice.repositoryId)
+    );
+  }
+
+  private defaultBranch(repositoryId: string): string | null {
+    return (
       this.branches().get(repositoryId)?.defaultBranch ??
       this.repositories().find((repository) => repository.id === repositoryId)
-        ?.defaultBranch;
-    return known ? `Default (${known})` : 'Default branch';
+        ?.defaultBranch ??
+      null
+    );
   }
 
   protected branchOptions(repositoryId: string): string[] {
