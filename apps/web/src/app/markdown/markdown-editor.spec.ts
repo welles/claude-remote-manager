@@ -1,5 +1,6 @@
 import { Component, signal, viewChild } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { EditorView } from '@codemirror/view';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { EditorDriver } from '../testing/editor';
 import { MarkdownEditor } from './markdown-editor';
@@ -54,6 +55,33 @@ describe('MarkdownEditor', () => {
     await fixture.whenStable();
     expect(editor.value).toBe('Other');
     expect(host.events).toEqual(['edited', 'caret']);
+  });
+
+  it('replaces its text from the page in place: caret at the end, no undo', async () => {
+    const { fixture, host, editor } = await render();
+    host.editor().focus();
+    editor.type('Hello');
+    await fixture.whenStable();
+    // A new state would leave Chrome Android's EditContext with the old
+    // text: typing after it fails.
+    const setState = vi.spyOn(EditorView.prototype, 'setState');
+    // As after sending: emptied, then typed into again.
+    host.text.set('');
+    await fixture.whenStable();
+    expect(editor.value).toBe('');
+    expect(setState).not.toHaveBeenCalled();
+    setState.mockRestore();
+    expect(document.activeElement).toBe(host.editor().contentElement);
+    editor.press('z', { ctrlKey: true });
+    expect(editor.value).toBe('');
+
+    host.text.set('Other');
+    await fixture.whenStable();
+    expect(host.editor().selectionStart).toBe(5);
+    editor.type('Other text');
+    expect(editor.value).toBe('Other text');
+    editor.press('z', { ctrlKey: true });
+    expect(editor.value).toBe('Other');
   });
 
   it('sets text as the autocompletes do: undoable, no event', async () => {
