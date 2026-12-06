@@ -131,6 +131,7 @@ export class MarkdownEditor implements TextField, MatFormFieldControl<string> {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly placeholderSlot = new Compartment();
   private readonly attributeSlot = new Compartment();
+  private readonly historySlot = new Compartment();
   private readonly view: EditorView;
   private destroyed = false;
   /** Ids of a form field's hints, for `aria-describedby`. */
@@ -180,13 +181,7 @@ export class MarkdownEditor implements TextField, MatFormFieldControl<string> {
       const text = this.text();
       untracked(() => {
         if (text !== this.value) {
-          const focused = this.view.hasFocus;
-          this.view.setState(this.createState(text));
-          if (focused) {
-            this.view.focus();
-          }
-          // Not seen by the update listener: the form field's label.
-          this.stateChanges.next();
+          this.replace(text);
         }
       });
     });
@@ -289,6 +284,26 @@ export class MarkdownEditor implements TextField, MatFormFieldControl<string> {
     this.view.focus();
   }
 
+  /**
+   * Replaces the whole text from outside, the caret at its end, and drops
+   * the undo history. A transaction, not `setState`: `setState` leaves
+   * Chrome Android's EditContext (the keyboard's view of the text) with
+   * the old text, and every key typed after it is lost until the editor is
+   * created again.
+   */
+  private replace(text: string): void {
+    this.view.dispatch({
+      changes: { from: 0, to: this.view.state.doc.length, insert: text },
+      selection: EditorSelection.cursor(text.length),
+      effects: this.historySlot.reconfigure([]),
+      annotations: programmatic.of(true),
+    });
+    this.view.dispatch({
+      effects: this.historySlot.reconfigure(history()),
+      annotations: programmatic.of(true),
+    });
+  }
+
   private createState(doc: string): EditorState {
     return EditorState.create({
       doc,
@@ -322,7 +337,7 @@ export class MarkdownEditor implements TextField, MatFormFieldControl<string> {
         }),
       ),
       Prec.high(markdownEditing()),
-      history(),
+      this.historySlot.of(history()),
       // Without Mod-/ (comments): on German and other layouts Shift+7 types
       // `/`, and CodeMirror tries the typed character first, so Ctrl+Shift+7
       // (numbered list) would wrap the lines in `<!-- -->`.
