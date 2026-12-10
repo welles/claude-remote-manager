@@ -512,14 +512,15 @@ export class SessionAgentSupportService extends SessionAgentSupport {
 
   /**
    * In the container (`separate-users`) the session user has no GitHub
-   * credentials: `git` and `gh` get installation tokens of the session's
-   * repositories from the API instead (see
-   * {@link SessionGitHubTokensService}), through the helper
-   * `assets/crm-github.cjs`. The credential helper is configured through
-   * the environment (`GIT_CONFIG_*`), for every git command of the
-   * process, without touching the clones' config; `gh` is a wrapper in
-   * the image that runs the helper. On the NixOS service the user's own
-   * credentials apply instead.
+   * credentials. `git` never gets a token: through the environment
+   * (`GIT_CONFIG_*`, for every git command of the process, without
+   * touching the clones' config) its GitHub URLs (HTTPS and SSH) go to the
+   * API's git proxy (`GitProxy`) with the process token, which keeps the
+   * token and lets pushes update only the session's branches; empty
+   * credential helpers keep other helpers and prompts out. `gh` is a
+   * wrapper in the image that gets a read-only token through the helper
+   * `assets/crm-github.cjs` (see {@link SessionGitHubTokensService}). On
+   * the NixOS service the user's own credentials apply instead.
    */
   private githubTokenEnvironment(
     sessionId: string,

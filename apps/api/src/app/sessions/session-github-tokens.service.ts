@@ -2,14 +2,9 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
-  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import {
-  optionalString,
-  requireObject,
-  requireString,
-} from '../common/validation';
+import { optionalString, requireObject } from '../common/validation';
 import { GitService } from '../git/git.service';
 import { GitHubService, githubFullName } from '../github/github.service';
 import type {
