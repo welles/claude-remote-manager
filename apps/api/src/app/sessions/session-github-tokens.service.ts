@@ -2,14 +2,9 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
-  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import {
-  optionalString,
-  requireObject,
-  requireString,
-} from '../common/validation';
+import { optionalString, requireObject } from '../common/validation';
 import { GitService } from '../git/git.service';
 import { GitHubService, githubFullName } from '../github/github.service';
 import type {
@@ -36,8 +31,19 @@ export interface SessionGitHubToken {
   repositories: string[];
 }
 
-/** What a token for `git` may do: push and fetch the one repository. */
+/** What the git proxy's token for a push may do: the one repository. */
 export const GIT_PERMISSIONS: GitHubPermissionSet = { contents: 'write' };
+/** What its token for fetching may do. */
+export const GIT_READ_PERMISSIONS: GitHubPermissionSet = { contents: 'read' };
+
+/** What the git proxy may do for one request (see `gitAccess`). */
+export interface GitAccess {
+  sessionId: string;
+  /** Installation token for GitHub; `null`: without one (reading only). */
+  token: string | null;
+  /** Branches a push may update (the session's, of this repository). */
+  branches: string[];
+}
 
 /**
  * What a token for `gh` may do: read the session's repositories with their
@@ -66,30 +72,33 @@ type GitHubRepository = RepositoryRecord & {
 };
 
 /**
- * Installation tokens for the processes of a session, in the container
+ * GitHub access for the processes of a session, in the container
  * (`separate-users`), where the session user has no GitHub credentials of
- * its own: `git` gets one through a credential helper, `gh` through a
- * wrapper (`assets/crm-github.cjs`).
- *
- * The helper authenticates as the session (its process token). A token
- * covers only GitHub repositories that are ready clones of that session:
- * - `git`: exactly the repository of the remote, `contents: write`
- *   (plus `workflows: write` if the session branch changes workflow
- *   files). Whether a `git push` runs is decided by the session's
- *   permission mode like any command; the approval dialog shows what it
- *   would update.
- * - `gh`: all the session's repositories of one installation, read only
+ * its own. Requests authenticate as the session (its process token), and
+ * only GitHub repositories that are ready clones of that session get
+ * tokens:
+ * - `git`: never gets a token. Its requests to GitHub go through the git
+ *   proxy of the API (`GitProxy`), which uses one for exactly the
+ *   repository (read to fetch; `contents: write`, plus `workflows: write`
+ *   if the session branch changes workflow files, to push) and lets a
+ *   push update only the session's branches: no other branches, no tags,
+ *   no deletes, and no API calls (merging) with the token (workflows that
+ *   run for the session branch still run the session's code with their
+ *   own token, see README "GitHub tokens in the container"). Whether a
+ *   `git push` runs is decided by the session's permission mode like any
+ *   command; the approval dialog shows what it would update.
+ * - `gh`: a token through a wrapper (`assets/crm-github.cjs`), for all
+ *   the session's repositories of one installation, read only
  *   ({@link GH_PERMISSIONS}).
  *
  * Tokens are minted for the session alone (never the API's cached ones),
  * reused for at most ten minutes and all revoked when the session's
  * process ends.
  *
- * Limits: the `git` token's `contents: write` can also merge pull
- * requests and push to any branch, so the automerge gate holds only with
- * branch protection on GitHub. All sessions run as one OS user, so a
- * session can read another running session's process token (its
- * environment) and get tokens for that session's repositories.
+ * Limit: all sessions run as one OS user, so a session can read another
+ * running session's process token (its environment) and fetch, push to
+ * the session branches of, or get `gh` tokens for that session's
+ * repositories.
  */
 @Injectable()
 export class SessionGitHubTokensService {
@@ -114,70 +123,84 @@ export class SessionGitHubTokensService {
   /** Clock, replaceable in tests. */
   now: () => number = Date.now;
 
-  /** Token for `git` (credential helper): one repository, write. */
-  async forGit(
+  /**
+   * What the git proxy may do for a request of a session's git (see
+   * `GitProxy`) to the repository `fullName` (owner/name on GitHub):
+   * - a repository of the session: a token for that one repository, read
+   *   (`contents: read`) or, for a push, write (`contents: write`, plus
+   *   `workflows: write` if the session branch changes workflow files),
+   *   and the session branches a push may update;
+   * - any other repository: reading only, without a token (public
+   *   repositories, as git would without credentials); pushing is refused.
+   * The token never leaves the API.
+   */
+  async gitAccess(
     authorization: string | undefined,
-    request: unknown,
-  ): Promise<SessionGitHubToken> {
+    fullName: string,
+    push: boolean,
+  ): Promise<GitAccess> {
     const { session, processToken } = this.authenticate(authorization);
-    const body = requireObject(request);
-    const protocol = requireString(body, 'protocol', { maxLength: 20 });
-    const host = requireString(body, 'host', { maxLength: 255 });
-    const path = requireString(body, 'path', { maxLength: 300 })
-      .replace(/^\/+|\/+$/g, '')
-      .replace(/\.git$/, '');
-    if (protocol !== 'https' || host.toLowerCase() !== 'github.com') {
-      throw new NotFoundException(
-        'Credentials are only provided for https://github.com',
-      );
-    }
     // Several clones of one repository (`add_branch`): one token for all.
     const matching = this.clones(session).filter(
       ({ repository }) =>
         githubFullName(repository.cloneUrl)?.toLowerCase() ===
-        path.toLowerCase(),
+        fullName.toLowerCase(),
     );
     const found = matching[0];
     if (!found) {
-      this.logger.warn(
-        `Session ${session.id} asked for a token for ${JSON.stringify(path)}, which is not one of its repositories`,
-      );
-      throw new ForbiddenException(
-        `${path} is not a GitHub repository of this session`,
-      );
+      if (push) {
+        this.logger.warn(
+          `Session ${session.id} tried to push to ${JSON.stringify(fullName)}, which is not one of its repositories`,
+        );
+        throw new ForbiddenException(
+          `${fullName} is not a GitHub repository of this session`,
+        );
+      }
+      return { sessionId: session.id, token: null, branches: [] };
     }
     const { repository } = found;
+    const branches = [
+      ...new Set(
+        matching.flatMap(({ directory }) =>
+          directory.branch ? [directory.branch] : [],
+        ),
+      ),
+    ];
     let workflows = false;
-    for (const { directory } of matching) {
-      const head = directory.branch
-        ? await this.git
-            .localBranchCommit(directory.path, directory.branch)
-            .catch(() => null)
-        : null;
-      if (
-        head &&
-        (await this.git
-          .changesWorkflows(directory.path, head, directory.baseCommit)
-          .catch(() => false))
-      ) {
-        workflows = true;
-        break;
+    if (push) {
+      for (const { directory } of matching) {
+        const head = directory.branch
+          ? await this.git
+              .localBranchCommit(directory.path, directory.branch)
+              .catch(() => null)
+          : null;
+        if (
+          head &&
+          (await this.git
+            .changesWorkflows(directory.path, head, directory.baseCommit)
+            .catch(() => false))
+        ) {
+          workflows = true;
+          break;
+        }
       }
     }
-    const permissions: GitHubPermissionSet = {
-      ...GIT_PERMISSIONS,
-      ...(workflows ? { workflows: 'write' as const } : {}),
-    };
+    const permissions: GitHubPermissionSet = push
+      ? {
+          ...GIT_PERMISSIONS,
+          ...(workflows ? { workflows: 'write' as const } : {}),
+        }
+      : GIT_READ_PERMISSIONS;
     const token = await this.handOut(
       session.id,
       processToken,
-      `git|${repository.id}|${workflows}`,
+      `git|${repository.id}|${push ? 'write' : 'read'}|${workflows}`,
       () =>
         this.repositoryCredentials.token(repository, permissions, {
           fresh: true,
         }),
     );
-    return this.answer(token, [repository]);
+    return { sessionId: session.id, token: token.token, branches };
   }
 
   /**

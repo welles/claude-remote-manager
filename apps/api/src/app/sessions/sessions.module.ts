@@ -17,6 +17,7 @@ import { SessionGitController } from './session-git.controller';
 import { SessionGitHubTokensController } from './session-github-tokens.controller';
 import { SessionGitHubTokensService } from './session-github-tokens.service';
 import { SessionTokens } from './session-tokens';
+import { GitProxy } from '../git-proxy/git-proxy';
 import { SessionGitService } from './session-git.service';
 import { AgentRunner } from '../agent/agent-runner';
 import {
@@ -113,6 +114,7 @@ const logger = new Logger('SessionsModule');
     SessionGitService,
     { provide: SessionTokens, useValue: new SessionTokens() },
     SessionGitHubTokensService,
+    GitProxy,
     {
       provide: SessionAutomationHooks,
       useValue: new SessionAutomationHooks(),

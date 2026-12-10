@@ -198,9 +198,9 @@ user's approval.
 Exempt, each with its own protection (`AUTH_EXEMPT_ROUTES` in
 `apps/api/src/app/auth/authenticator.ts`): `GET /api/health` (no data),
 `POST /api/github/webhook` (signature, see [PR automation](#pr-automation); session processes
-are refused there too) and `POST /api/session-tokens/git|gh` (the session's process token; open
-to session processes only, everyone else gets `403` `session_process_only`; see
-[GitHub tokens in the container](#github-tokens-in-the-container)).
+are refused there too), `POST /api/session-tokens/gh` and the git proxy below `/api/git/`
+(the session's process token; open to session processes only, everyone else gets `403`
+`session_process_only`; see [GitHub tokens in the container](#github-tokens-in-the-container)).
 The notification routes (settings, devices, tests, the approval buttons) are not exempt.
 
 **Session processes do not call the API.** Connections from a session process are refused
@@ -2328,10 +2328,14 @@ Automerge works through autofix; turning it on turns autofix on, turning autofix
   (the owner's decision), which outside Autofix runs asks as the session's permission mode
   says (`auto` may not ask, `bypassPermissions` never does), during them only after a push
   in the run since the thread's last comment, and shows in the history. The
-  `git` token's `contents: write` can merge a pull request or push to the default branch
-  directly (e.g. with `curl` and the token from `git credential fill`). The gate therefore
-  holds only together with branch protection on GitHub (required reviews and checks, no
-  bypass for the app).
+  session's `git` holds no token: its pushes go through the app's git proxy, which lets them
+  update only the session's branches, so in the container the gate holds without branch
+  protection, as long as no workflow that runs for a session branch (on `push` or a
+  same-repository `pull_request`) gets a `GITHUB_TOKEN` that can write: such workflows run
+  the session's code (see [GitHub tokens in the container](#github-tokens-in-the-container)). On the
+  NixOS service sessions use the user's own credentials, which can merge and push anywhere:
+  there it holds only together with branch protection on GitHub (required reviews and checks,
+  no bypass).
 
 ### git during autofix
 
@@ -2652,23 +2656,41 @@ The session user `claude` has no GitHub credentials of its own (no SSH key, no t
 home is not a volume). Repositories are fetched by the API (installation tokens, `/data/git`),
 the Push and Create PR buttons and the tools `create_pull_request` and `reply_to_review_thread`
 use the GitHub App, and
-Claude's own `git` and `gh` get short-lived installation tokens of the app from the API
-(`apps/api/src/app/sessions/session-github-tokens.service.ts`):
+Claude's own `git` goes through the API's git proxy, which keeps the token, and `gh` gets a
+short-lived read-only installation token
+(`apps/api/src/app/sessions/session-github-tokens.service.ts`,
+`apps/api/src/app/git-proxy/`):
 
 - Every Claude Code process of a session with GitHub repositories gets a random process
   token (`CRM_SESSION_TOKEN`, kept only as hash, revoked when the process ends) and the
-  API's address (`CRM_API_URL`). Git's credential helper for `https://github.com` is set
-  through the environment (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`, resetting other helpers),
-  so it applies to every git command of the process without touching the clones' config.
-  Both run `assets/crm-github.cjs`, which asks `POST /api/session-tokens/git` or `…/gh`.
-- `git`: a token for exactly the repository of the remote (`useHttpPath`), which must be a
-  ready clone of the session, with `contents: write` (plus `workflows: write` when the session
-  branch changes `.github/workflows`). Whether a `git push` runs is the session's permission
-  mode's decision, as for any command; the approval dialog shows what it would update. The
-  token can write the whole repository (any branch, tags, releases, merging pull requests
-  through the API), so protect the default branch on GitHub; that is required for the
-  automerge gate (see [PR automation](#pr-automation)). `workflows: write` is added only when
-  the session branch changes workflow files.
+  API's address (`CRM_API_URL`). git is configured through the environment
+  (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`), for every git command of the process without
+  touching the clones' config: `url.<API>/api/git/github.com/.insteadOf https://github.com/`
+  sends every request for GitHub to the proxy, `http.<API>/api/git/.extraHeader` adds the
+  process token, and empty credential helpers for GitHub and the proxy keep other helpers and
+  prompts out. The clones' remotes stay `https://github.com/...`.
+- `git` holds no GitHub token. The proxy passes git's smart HTTP protocol on to GitHub with
+  an installation token for exactly that repository, which must be a ready clone of the
+  session: `contents: read` to fetch; to push `contents: write` (plus `workflows: write` when
+  the session branch changes `.github/workflows`). Before anything of a push reaches GitHub
+  it reads the ref updates at the start of the request and refuses the whole push unless
+  every one is a session branch of that repository (`claude/<slug>`, `-2`, …), created,
+  updated or forced: no other branches, no tags, no deletes. git shows each refused ref as
+  `! [remote rejected] <ref> (<reason>)`. Other repositories are fetched without a token
+  (public ones, as git would anyway) and never pushed to. Whether a `git push` runs is still
+  the session's permission mode's decision; the approval dialog shows what it would update.
+  Without a token the session cannot merge, delete branches, tag or create releases through
+  the API either; that keeps the automerge gate (see [PR automation](#pr-automation)).
+  Precondition: workflows that run for session branches run the session's code (its
+  workflow files, scripts and tests) with the repository's secrets and `GITHUB_TOKEN`; keep
+  that token read-only (repository setting "Workflow permissions: Read repository contents",
+  no `permissions:` with write access in such workflows), or protect the default branch.
+  A repository GitHub redirects (renamed, transferred) gets an error naming the new remote
+  instead of the redirect. Git LFS does not go through the proxy. GitHub's SSH remotes
+  (`git@github.com:`, `ssh://git@github.com/`) are rewritten to the proxy as well (the session
+  has no key). A push must be uncompressed (git never compresses one), and git's probe before
+  a large push exactly a flush packet. The API's server has no overall request timeout (Node's
+  default is 5 minutes), so long pushes finish; headers must still arrive in time.
 - `gh`: `/usr/local/bin/gh` (`docker/gh`) gets a token from the helper and execs Debian's
   `/usr/bin/gh` with it as `GH_TOKEN`
   for all of the session's repositories in the installation of the working directory's
@@ -2676,20 +2698,24 @@ Claude's own `git` and `gh` get short-lived installation tokens of the app from 
   requests, issues, checks, statuses, Actions. It cannot comment, approve, merge, resolve
   review threads or change settings; replies on and resolving review threads of the session's
   own pull requests go through the app's tool `reply_to_review_thread` instead. Outside a
-  session it runs `gh` without a token. A `gh`
+  session it runs `gh` without a token. The wrapper runs `gh` without the proxy's
+  `GIT_CONFIG_*` (`git remote -v` would show the proxy's URL, where `gh` finds no GitHub
+  repository); `gh`'s own git calls use its read-only token. A `gh`
   from a Nix shell comes first on the PATH and gets no token; commands that need a user
   (`gh pr status`, `gh auth status`) do not work with installation tokens.
 - Tokens are minted for the session alone (never the API's cached ones), reused for at most
   ten minutes, and all of them are revoked when the process ends (also replaced ones; a
-  request still waiting when the process ends gets none). Only session processes may call the routes
-  (by peer user, see [Authentication](#authentication)), and only with a valid process token.
+  request still waiting when the process ends gets none). Only session processes may call the
+  helper's route and the proxy (by peer user, see [Authentication](#authentication)), and only
+  with a valid process token; the proxy never answers `401`, so git never asks for
+  credentials.
 
 Repositories registered by clone URL (not GitHub) get nothing: Claude asks the user to push
 with the button.
 
 Known limit: all sessions run as the one user `claude`, so a session can read another running
-session's process token from its environment (`/proc/<pid>/environ`) and get tokens for that
-session's repositories. The boundary is "repositories of the running sessions", not "of this
+session's process token from its environment (`/proc/<pid>/environ`), fetch that session's
+repositories, push to its session branches and get `gh` tokens for them. The boundary is "repositories of the running sessions", not "of this
 session"; binding requests to the session's process tree would close it.
 
 ### Volumes

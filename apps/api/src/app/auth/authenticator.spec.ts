@@ -102,17 +102,16 @@ describe('authentication', () => {
 
   it('exempts the health check only', async () => {
     expect((await get('/api/health')).status).toBe(200);
-    // The credential endpoint of earlier versions is gone, not exempt.
-    expect(
-      (
-        await postJson(app.port, '/api/git/credentials', {
-          protocol: 'https',
-          host: 'github.com',
-          path: 'a/b',
-        })
-      ).status,
-    ).toBe(401);
-    expect((await postJson(app.port, '/api/git/other', {})).status).toBe(401);
+    // Below /api/git/ is the git proxy: session processes only (the
+    // credential endpoint of earlier versions there is gone).
+    for (const path of ['/api/git/credentials', '/api/git/other']) {
+      const response = await postJson(app.port, path, {});
+      expect(response.status).toBe(403);
+      expect(response.json<{ reason: string }>().reason).toBe(
+        'session_process_only',
+      );
+    }
+    expect((await postJson(app.port, '/api/gitx', {})).status).toBe(401);
     expect((await rawRequest(app.port, 'POST', '/api/health')).status).toBe(
       401,
     );
@@ -133,9 +132,12 @@ describe('authentication', () => {
     expect((await get('/api/github/webhook')).status).toBe(401);
   });
 
-  it('opens the token helper’s routes to session processes only', async () => {
+  it('opens the token helper’s route and the git proxy to session processes only', async () => {
     const token = { 'cf-access-jwt-assertion': access.token() };
-    for (const path of ['/api/session-tokens/git', '/api/session-tokens/gh']) {
+    for (const path of [
+      '/api/session-tokens/gh',
+      '/api/git/github.com/a/b.git/git-receive-pack',
+    ]) {
       // Not even with a valid Access token from the browser.
       const response = await postJson(app.port, path, {}, token);
       expect([path, response.status]).toEqual([path, 403]);
@@ -222,6 +224,10 @@ describe('authentication', () => {
       ['POST', '/api/sessions/x/repositories/y/addition/retry'],
       ['POST', '/api/sessions/x/repositories/y/addition/accept'],
       ['POST', '/api/sessions/x/repositories/y/addition/remove'],
+      // Only paths below the git proxy are exempt, case-sensitively.
+      ['GET', '/api/gitx/github.com/a/b.git/info/refs'],
+      ['GET', '/api/git'],
+      ['GET', '/api/GIT/github.com/a/b.git/info/refs'],
     ] as const) {
       const response =
         method === 'GET' || method === 'DELETE'
@@ -242,7 +248,7 @@ describe('authentication', () => {
     expect((await get('/api/health')).status).toBe(200);
     // The token helper's routes need no Access token (the process token
     // is checked instead, missing here).
-    const helper = await postJson(app.port, '/api/session-tokens/git', {});
+    const helper = await postJson(app.port, '/api/session-tokens/gh', {});
     expect(helper.status).toBe(401);
     expect(helper.json<{ message: string }>().message).toContain(
       'session token',
