@@ -334,6 +334,12 @@ export class PrAutomationService
   private readonly waitingSince = new Map<string, number>();
   /** Merges retried per `pullRequestId:sha` after a passing refusal. */
   private readonly mergeRetries = new Map<string, number>();
+  /**
+   * `pullRequestId:sha` the owner was told automerge waits for the
+   * reviewed state to be pushed (once per head commit; again after a
+   * restart).
+   */
+  private readonly notPushedTold = new Set<string>();
   /** Looks again after GitHub had not computed mergeability, per head commit. */
   private readonly mergeableRechecks = new Map<string, number>();
   /** Bots whose reviews and comments count (lower case). */
@@ -480,6 +486,15 @@ export class PrAutomationService
     ) {
       throw new ConflictException(
         `${pull.repositoryName}#${pull.number} is ${pull.state}; the automation works on open pull requests`,
+      );
+    }
+    if (
+      reviewLoop === true &&
+      this.records.get(sessionId)?.status === 'finished'
+    ) {
+      // Rounds follow the session's turns: an ended one has none.
+      throw new ConflictException(
+        'The session has ended; send it a message first, then turn the review loop on',
       );
     }
     if (
@@ -805,10 +820,12 @@ export class PrAutomationService
   ): void {
     this.setWaiting(pull.id, reason);
     const current = this.records.pullRequest(pull.id);
-    if (!current || current.automergeNotifiedSha === headSha) {
+    const key = `${pull.id}:${headSha}`;
+    if (!current || this.notPushedTold.has(key)) {
       return;
     }
-    this.records.updatePullRequest(pull.id, { automergeNotifiedSha: headSha });
+    // A marker of its own: stuck threads of the commit are told as well.
+    this.notPushedTold.add(key);
     this.sessions.recordEvent(pull.sessionId, {
       type: 'notice',
       level: 'warning',

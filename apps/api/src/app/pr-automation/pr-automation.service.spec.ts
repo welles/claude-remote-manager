@@ -1538,6 +1538,8 @@ describe('PrAutomationService', () => {
               event.text.includes('Tell the session to commit and push'),
             ),
         ).toHaveLength(1);
+        // Its own marker: stuck threads of the commit are still told.
+        expect(record(pull).automergeNotifiedSha).toBeNull();
         expect(head).toBeTruthy();
       });
 
@@ -1552,6 +1554,12 @@ describe('PrAutomationService', () => {
           automation.update(session.id, pull.id, { reviewLoop: true }),
         ).toThrow('is in the merge queue already');
         harness.sessions.updatePullRequest(pull.id, { mergeQueuedSha: null });
+        // An ended session runs no turns the rounds could follow.
+        harness.sessions.update(session.id, { status: 'finished' });
+        expect(() =>
+          automation.update(session.id, pull.id, { reviewLoop: true }),
+        ).toThrow('The session has ended');
+        harness.sessions.update(session.id, { status: 'waiting' });
         automation.update(session.id, pull.id, { reviewLoop: true });
         harness.sessions.updatePullRequest(pull.id, { autofixRunning: true });
         await automation.stop(session.id);
