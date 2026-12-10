@@ -110,13 +110,17 @@ export function reviewDefaultModel(
   return defaults.models?.[engine] ?? DEFAULT_REVIEW_MODELS[engine] ?? null;
 }
 
-/** How bad a finding is. */
-export type ReviewSeverity = 'high' | 'medium' | 'low';
+/**
+ * How bad a finding is; `nit`: a rare edge case or a cosmetic point that
+ * need not hold up a merge (a review loop is satisfied with only these).
+ */
+export type ReviewSeverity = 'high' | 'medium' | 'low' | 'nit';
 
 export const REVIEW_SEVERITIES: readonly ReviewSeverity[] = [
   'high',
   'medium',
   'low',
+  'nit',
 ];
 
 /** One finding of the reviewer. */
@@ -135,9 +139,10 @@ export interface ReviewFinding {
 
 /**
  * Who started a review: the user's button (`manual`), auto-review after a
- * turn (`auto`), or Claude with the tool `request_review` (`claude`).
+ * turn (`auto`), Claude with the tool `request_review` (`claude`), or
+ * the review loop of a pull request (`loop`).
  */
-export type ReviewTrigger = 'manual' | 'auto' | 'claude';
+export type ReviewTrigger = 'manual' | 'auto' | 'claude' | 'loop';
 
 /**
  * When reviews start by themselves in a session (besides the user's

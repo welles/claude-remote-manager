@@ -23,9 +23,9 @@ export const TRIGGER_LABELS: Record<AutofixTrigger, string> = {
 };
 
 /**
- * Autofix, autoclose and automerge of one open pull request: the switches,
- * what started the last run, Stop while a run goes on,
- * and what automerge waits for. Changes arrive back as session updates
+ * Autofix, autoclose, automerge and the review loop of one open pull
+ * request: the switches, what started the last run, Stop while a run goes
+ * on, where the review loop stands and what automerge waits for. Changes arrive back as session updates
  * over the WebSocket.
  */
 @Component({
@@ -59,7 +59,34 @@ export const TRIGGER_LABELS: Record<AutofixTrigger, string> = {
         data-testid="automerge-toggle"
         >Automerge</mat-slide-toggle
       >
+      <mat-slide-toggle
+        [checked]="automation.reviewLoop.enabled"
+        [disabled]="busy()"
+        (change)="toggle('reviewLoop', $event)"
+        title="Repeat independent reviews and fixes until a review finds nothing above nits, then merge once CI is green (turns automerge on)"
+        data-testid="review-loop-toggle"
+        >Review loop</mat-slide-toggle
+      >
     </div>
+    @if (automation.reviewLoop.enabled) {
+      @let loop = automation.reviewLoop;
+      @if (loop.paused) {
+        <p
+          class="my-0.5 type-body-small text-error"
+          data-testid="review-loop-paused"
+        >
+          Review loop paused: {{ loop.paused }}. Your next message lets it go
+          on.
+        </p>
+      } @else {
+        <p
+          class="my-0.5 type-body-small text-on-surface-variant"
+          data-testid="review-loop-state"
+        >
+          {{ loopState() }}
+        </p>
+      }
+    }
     @if (automation.running) {
       <p
         class="my-0.5 type-body-small text-primary"
@@ -137,13 +164,24 @@ export class PullRequestAutomation {
 
   protected readonly busy = signal(false);
   protected readonly error = signal<string | null>(null);
+  protected readonly loopState = computed(() => {
+    const loop = this.pull().automation.reviewLoop;
+    switch (loop.phase) {
+      case 'done':
+        return `Review loop satisfied after round ${loop.round}: no further review; automerge merges once all checks pass.`;
+      case 'fix':
+        return `Review loop round ${loop.round}: ${this.agent()} fixes the findings; the next round follows its turn.`;
+      default:
+        return `Review loop round ${loop.round + 1} starts once ${this.agent()}'s turn is over.`;
+    }
+  });
   protected readonly trigger = computed(() => {
     const trigger = this.pull().automation.lastTrigger;
     return trigger ? TRIGGER_LABELS[trigger] : null;
   });
 
   protected toggle(
-    name: 'autofix' | 'autoclose' | 'automerge',
+    name: 'autofix' | 'autoclose' | 'automerge' | 'reviewLoop',
     event: MatSlideToggleChange,
   ): void {
     this.save({ [name]: event.checked }, () => {

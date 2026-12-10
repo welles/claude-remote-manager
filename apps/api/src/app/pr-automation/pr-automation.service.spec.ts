@@ -1458,6 +1458,115 @@ describe('PrAutomationService', () => {
       expect(record(pull)).toMatchObject({ autofix: false, automerge: false });
     });
 
+    describe('review loop', () => {
+      it('turns automerge and autofix on with it, and off with them', async () => {
+        const { session, pull } = await sessionWithPullRequest();
+        const changed: string[] = [];
+        harness.hooks.reviewLoopChanged = (id) => changed.push(id);
+        const dto = automation.update(session.id, pull.id, {
+          reviewLoop: true,
+        });
+        expect(dto.pullRequests[0].automation).toMatchObject({
+          autofix: true,
+          automerge: { enabled: true },
+          reviewLoop: {
+            enabled: true,
+            phase: 'review',
+            round: 0,
+            paused: null,
+          },
+        });
+        expect(changed).toEqual([session.id]);
+        expect(() =>
+          automation.update(session.id, pull.id, {
+            automerge: false,
+            reviewLoop: true,
+          }),
+        ).toThrow('The review loop needs automerge');
+        automation.update(session.id, pull.id, { automerge: false });
+        expect(record(pull)).toMatchObject({
+          autofix: true,
+          automerge: false,
+          reviewLoop: false,
+          reviewLoopState: null,
+        });
+        automation.update(session.id, pull.id, { reviewLoop: true });
+        automation.update(session.id, pull.id, { autofix: false });
+        expect(record(pull)).toMatchObject({
+          automerge: false,
+          reviewLoop: false,
+        });
+        harness.hooks.reviewLoopChanged = null;
+      });
+
+      it('keeps automerge and Claude from merging until the loop is satisfied', async () => {
+        const { session, pull } = await sessionWithPullRequest();
+        automation.update(session.id, pull.id, { reviewLoop: true });
+        const head = greenAndApproved(pull);
+        await automation.check(pull.id);
+        expect(harness.github.merges).toHaveLength(0);
+        expect(record(pull).automergeWaiting).toBe('review loop round 1');
+        // No ready message to Claude either.
+        expect(readyMessages()).toHaveLength(0);
+        await expect(
+          automation.mayMergeUnasked(session.id, repositoryId, pull.number),
+        ).resolves.toBeNull();
+
+        harness.sessions.updatePullRequest(pull.id, {
+          reviewLoopState: 'fix',
+          reviewLoopRound: 1,
+        });
+        await automation.check(pull.id);
+        expect(record(pull).automergeWaiting).toBe(
+          'review loop round 1: its findings are being fixed',
+        );
+        expect(harness.github.merges).toHaveLength(0);
+
+        // Satisfied: merged as usual.
+        harness.sessions.updatePullRequest(pull.id, {
+          reviewLoopState: 'done',
+          reviewLoopRound: 2,
+        });
+        await expect(
+          automation.mayMergeUnasked(session.id, repositoryId, pull.number),
+        ).resolves.toBe(head);
+        await automation.check(pull.id);
+        expect(harness.github.merges).toEqual([
+          { number: pull.number, method: 'rebase', sha: head },
+        ]);
+      });
+
+      it("goes on after the owner's message: paused or satisfied, it reviews again", async () => {
+        const { session, pull } = await sessionWithPullRequest();
+        automation.update(session.id, pull.id, { reviewLoop: true });
+        harness.sessions.updatePullRequest(pull.id, {
+          reviewLoopState: 'fix',
+          reviewLoopRound: 2,
+          reviewLoopFailures: 1,
+          reviewLoopPaused: 'Claude changed nothing',
+        });
+        automation.ownerMessage(session.id);
+        expect(record(pull)).toMatchObject({
+          reviewLoopState: 'review',
+          reviewLoopRound: 2,
+          reviewLoopFailures: 0,
+          reviewLoopPaused: null,
+        });
+        harness.sessions.updatePullRequest(pull.id, {
+          reviewLoopState: 'done',
+        });
+        automation.ownerMessage(session.id);
+        expect(record(pull).reviewLoopState).toBe('review');
+        expect(
+          harness
+            .eventsOfType(session.id, 'notice')
+            .filter((event) =>
+              event.text.startsWith('The review loop of alice/app#'),
+            ),
+        ).toHaveLength(2);
+      });
+    });
+
     it('merges with rebase once the head commit is green, approved and no thread is unresolved', async () => {
       const { session, pull } = await sessionWithPullRequest();
       enableAutomerge(session.id, pull);

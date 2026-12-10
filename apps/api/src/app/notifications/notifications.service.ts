@@ -92,6 +92,14 @@ export function deviceLabel(userAgent: string | undefined): string {
  * Other parts of the app report their events here; the PR automation
  * (`pr-automation/`) calls {@link notifyAutomerge} and {@link notifyPullRequestClosed}.
  */
+/** Titles of {@link NotificationsService.notifyAutomerge} by kind. */
+const NOTIFY_AUTOMERGE_TITLES = {
+  held: 'Automerge waits for your decision',
+  failed: 'Automerge could not merge',
+  waiting: 'Automerge is stuck',
+  loop: 'Review loop paused',
+} as const;
+
 @Injectable()
 export class NotificationsService implements OnModuleDestroy {
   private readonly logger = new Logger('Notifications');
@@ -183,13 +191,14 @@ export class NotificationsService implements OnModuleDestroy {
    * PR automation: automerge of this pull request needs the owner: Claude
    * asked for their decision (`held`), GitHub refused the merge
    * (`failed`), or review threads nobody works on keep it from merging
-   * (`waiting`). `detail`: Claude's question, GitHub's reason, or what
-   * waits.
+   * (`waiting`), or its review loop pauses (`loop`: Claude changed
+   * nothing after a round's findings, or reviews failed). `detail`:
+   * Claude's question, GitHub's reason, or what waits.
    */
   notifyAutomerge(
     sessionId: string,
     pullRequest: PullRequestDto,
-    kind: 'held' | 'failed' | 'waiting',
+    kind: 'held' | 'failed' | 'waiting' | 'loop',
     detail: string,
   ): boolean {
     const session = this.sessionOrNull(sessionId);
@@ -197,7 +206,7 @@ export class NotificationsService implements OnModuleDestroy {
       type: 'automerge',
       key: notificationKeys.automerge(pullRequest.id),
       sessionId,
-      title: `${kind === 'held' ? 'Automerge waits for your decision' : kind === 'failed' ? 'Automerge could not merge' : 'Automerge is stuck'}: ${pullRequestLabel(pullRequest)}`,
+      title: `${NOTIFY_AUTOMERGE_TITLES[kind]}: ${pullRequestLabel(pullRequest)}`,
       body: [
         shorten(detail, 160),
         session ? sessionContext(session) : shorten(pullRequest.title, 80),

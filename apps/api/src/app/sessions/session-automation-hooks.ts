@@ -80,6 +80,19 @@ export class SessionAutomationHooks {
   ownerMessage: ((sessionId: string) => void) | null = null;
 
   /**
+   * A pull request's review loop was turned on: its first round starts
+   * once the session's turn is over (set by the reviews service).
+   */
+  reviewLoopChanged: ((sessionId: string) => void) | null = null;
+
+  /**
+   * The review loop of the session changed what automerge waits for
+   * (satisfied, or a round's state): the PR automation looks again (set
+   * by the PR automation).
+   */
+  reviewLoopSatisfied: ((sessionId: string) => void) | null = null;
+
+  /**
    * The independent review running in the session, for `SessionDto.review`
    * (set by the reviews service).
    */

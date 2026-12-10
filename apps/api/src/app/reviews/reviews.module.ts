@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { SessionsModule } from '../sessions/sessions.module';
 import { ReviewDefaultsStore } from './review-defaults';
 import { ReviewsController } from './reviews.controller';
@@ -10,7 +11,7 @@ import { ReviewsService } from './reviews.service';
  * findings go to the session's agent.
  */
 @Module({
-  imports: [SessionsModule],
+  imports: [SessionsModule, NotificationsModule],
   controllers: [ReviewsController],
   providers: [ReviewDefaultsStore, ReviewsService],
 })

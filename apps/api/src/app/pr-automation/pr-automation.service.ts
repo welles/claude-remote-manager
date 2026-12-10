@@ -274,6 +274,22 @@ const DECIDING_REVIEW_STATES = new Set([
 ]);
 
 /**
+ * What a pull request's review loop keeps automerge waiting for, `null`
+ * when it does not (off, or satisfied).
+ */
+export function reviewLoopWaiting(pull: PullRequestRecord): string | null {
+  if (!pull.reviewLoop || pull.reviewLoopState === 'done') {
+    return null;
+  }
+  if (pull.reviewLoopPaused) {
+    return `the review loop pauses: ${pull.reviewLoopPaused}`;
+  }
+  return pull.reviewLoopState === 'fix'
+    ? `review loop round ${pull.reviewLoopRound}: its findings are being fixed`
+    : `review loop round ${pull.reviewLoopRound + 1}`;
+}
+
+/**
  * The PR automation of session pull requests (see
  * `PullRequestAutomationDto`): learns about changes from webhook deliveries
  * and polling, reads the current state from GitHub, starts autofix runs,
@@ -357,6 +373,8 @@ export class PrAutomationService
     this.hooks.holdAutomerge = (sessionId, question) =>
       this.holdAutomerge(sessionId, question);
     this.hooks.ownerMessage = (sessionId) => this.ownerMessage(sessionId);
+    this.hooks.reviewLoopSatisfied = (sessionId) =>
+      this.reviewLoopSatisfied(sessionId);
     this.hooks.setAutomation = (sessionId, repositoryId, number, switches) =>
       this.setAutomationByClaude(sessionId, repositoryId, number, switches);
     this.hooks.mayMergeUnasked = (sessionId, repositoryId, number) =>
@@ -413,6 +431,7 @@ export class PrAutomationService
     this.hooks.autofixCommand = null;
     this.hooks.holdAutomerge = null;
     this.hooks.ownerMessage = null;
+    this.hooks.reviewLoopSatisfied = null;
     this.hooks.setAutomation = null;
     this.hooks.mayMergeUnasked = null;
     this.hooks.continueAutofix = null;
@@ -421,10 +440,10 @@ export class PrAutomationService
   // --- Switches ------------------------------------------------------------
 
   /**
-   * Turns autofix, autoclose or automerge of an open pull request on or
-   * off. Automerge
-   * needs autofix: turning it on turns autofix on, turning autofix off
-   * turns it off.
+   * Turns autofix, autoclose, automerge or the review loop of an open pull
+   * request on or off. Automerge needs autofix and the review loop needs
+   * automerge: turning one on turns what it needs on, turning that off
+   * turns it off. Turning the review loop on starts it from round 1.
    */
   update(
     sessionId: string,
@@ -433,7 +452,9 @@ export class PrAutomationService
   ): SessionDto {
     const body = requireObject(request);
     const pull = this.requirePull(sessionId, pullRequestId);
-    const flag = (name: 'autofix' | 'autoclose' | 'automerge') => {
+    const flag = (
+      name: 'autofix' | 'autoclose' | 'automerge' | 'reviewLoop',
+    ) => {
       const value = body[name];
       if (value !== undefined && typeof value !== 'boolean') {
         throw new BadRequestException(`${name} must be a boolean`);
@@ -443,12 +464,19 @@ export class PrAutomationService
     const autofix = flag('autofix');
     const autoclose = flag('autoclose');
     const automerge = flag('automerge');
+    const reviewLoop = flag('reviewLoop');
     if (automerge === true && autofix === false) {
       throw new BadRequestException('Automerge needs autofix');
     }
+    if (reviewLoop === true && (automerge === false || autofix === false)) {
+      throw new BadRequestException('The review loop needs automerge');
+    }
     if (
       pull.state !== 'open' &&
-      (autofix === true || autoclose === true || automerge === true)
+      (autofix === true ||
+        autoclose === true ||
+        automerge === true ||
+        reviewLoop === true)
     ) {
       throw new ConflictException(
         `${pull.repositoryName}#${pull.number} is ${pull.state}; the automation works on open pull requests`,
@@ -456,7 +484,7 @@ export class PrAutomationService
     }
     const repository = this.repositories.get(pull.repositoryId);
     if (
-      (autofix || autoclose || automerge) &&
+      (autofix || autoclose || automerge || reviewLoop) &&
       (!repository || !isGitHubRepository(repository))
     ) {
       throw new ConflictException(
@@ -464,8 +492,10 @@ export class PrAutomationService
       );
     }
     const patch: Parameters<SessionRepository['updatePullRequest']>[1] = {};
-    // Automerge works through autofix (it fixes what reviewers find).
-    const wantsAutofix = automerge === true ? true : autofix;
+    // Automerge works through autofix (it fixes what reviewers find), the
+    // review loop through automerge.
+    const wantsAutofix =
+      automerge === true || reviewLoop === true ? true : autofix;
     if (wantsAutofix !== undefined && wantsAutofix !== pull.autofix) {
       patch.autofix = wantsAutofix;
       if (wantsAutofix) {
@@ -473,7 +503,11 @@ export class PrAutomationService
         patch.autofixReviewsAfter = new Date();
       }
     }
-    const wantsAutomerge = autofix === false ? false : automerge;
+    const wantsAutomerge =
+      autofix === false
+        ? false
+        : (automerge ??
+          (reviewLoop === true && !pull.automerge ? true : undefined));
     if (wantsAutomerge !== undefined) {
       patch.automerge = wantsAutomerge;
       // Turning it on (again) lifts a hold and retries a refused merge.
@@ -486,8 +520,30 @@ export class PrAutomationService
     if (autoclose !== undefined) {
       patch.autoclose = autoclose;
     }
+    const wantsLoop = wantsAutomerge === false ? false : reviewLoop;
+    if (wantsLoop === true) {
+      // From round 1, also when it was on (a stuck loop starts again).
+      Object.assign(patch, {
+        reviewLoop: true,
+        reviewLoopState: 'review',
+        reviewLoopRound: 0,
+        reviewLoopDiff: null,
+        reviewLoopFailures: 0,
+        reviewLoopPaused: null,
+      });
+    } else if (wantsLoop === false && pull.reviewLoop) {
+      Object.assign(patch, {
+        reviewLoop: false,
+        reviewLoopState: null,
+        reviewLoopPaused: null,
+      });
+    }
     this.records.updatePullRequest(pull.id, patch);
     this.sessions.publishUpdate(sessionId);
+    if (wantsLoop === true) {
+      // The first round starts now if the session's turn is over.
+      this.hooks.reviewLoopChanged?.(sessionId);
+    }
     const updated = this.records.pullRequest(pull.id);
     if (updated?.autofix || updated?.autoclose) {
       this.schedule(pull.id, Math.min(1000, this.timing.debounceMs));
@@ -630,9 +686,14 @@ export class PrAutomationService
     return `${name}: ${describe(updated)}.`;
   }
 
-  /** The owner sent a message: automerge waits no longer for them. */
+  /**
+   * The owner sent a message: automerge waits no longer for them, and a
+   * review loop goes on (paused, or satisfied: it reviews again once the
+   * turn is over).
+   */
   ownerMessage(sessionId: string): void {
     const session = this.records.get(sessionId);
+    this.resumeReviewLoops(session);
     const held =
       session?.pullRequests.filter((pull) => pull.automergeHeldAt !== null) ??
       [];
@@ -657,6 +718,58 @@ export class PrAutomationService
         this.schedule(pull.id, this.timing.idleRecheckMs);
       }
     }
+  }
+
+  /**
+   * The review loop of the session's pull requests is satisfied (or the
+   * review loop changed what automerge waits for): their checks look
+   * again, so that a ready head commit is merged.
+   */
+  reviewLoopSatisfied(sessionId: string): void {
+    for (const pull of this.records.get(sessionId)?.pullRequests ?? []) {
+      if (pull.state === 'open' && pull.automerge) {
+        this.schedule(pull.id, this.timing.idleRecheckMs);
+      }
+    }
+  }
+
+  /**
+   * Review loops of the session's open pull requests start a round after
+   * the turn the owner's message starts: also on an unchanged diff, and
+   * when satisfied (new work may have come with the message).
+   */
+  private resumeReviewLoops(session: SessionRecord | undefined): void {
+    const loops =
+      session?.pullRequests.filter(
+        (pull) =>
+          pull.state === 'open' &&
+          pull.reviewLoop &&
+          (pull.reviewLoopState !== 'review' ||
+            pull.reviewLoopPaused !== null ||
+            pull.reviewLoopFailures > 0),
+      ) ?? [];
+    if (!session || loops.length === 0) {
+      return;
+    }
+    for (const pull of loops) {
+      this.records.updatePullRequest(pull.id, {
+        reviewLoopState: 'review',
+        reviewLoopPaused: null,
+        reviewLoopFailures: 0,
+      });
+    }
+    const told = loops.filter(
+      (pull) =>
+        pull.reviewLoopPaused !== null || pull.reviewLoopState === 'done',
+    );
+    if (told.length > 0) {
+      this.sessions.recordEvent(session.id, {
+        type: 'notice',
+        level: 'info',
+        text: `The review loop of ${told.map((pull) => `${pull.repositoryName}#${pull.number}`).join(', ')} goes on after your message: it reviews again once this turn is over.`,
+      });
+    }
+    this.sessions.publishUpdate(session.id);
   }
 
   /**
@@ -970,6 +1083,11 @@ export class PrAutomationService
       // In the merge queue: GitHub merges it, nothing to tell or merge.
       triggers.ready = false;
     }
+    const loopWaiting = reviewLoopWaiting(pull);
+    if (loopWaiting) {
+      // Not ready before the review loop is satisfied: told then.
+      triggers.ready = false;
+    }
     let merge: AutomergeOutcome | null = null;
     if (triggers.dequeued && triggers.headSha) {
       // A run for the removal (failed checks and feedback come along);
@@ -977,6 +1095,9 @@ export class PrAutomationService
       this.noteQueueRemoval(pull, triggers.headSha, triggers.dequeued.reason);
     } else if (pull.automerge && queued) {
       this.setWaiting(pull.id, null);
+    } else if (pull.automerge && loopWaiting) {
+      // Looked at again once the loop is satisfied (`reviewLoopSatisfied`).
+      this.setWaiting(pull.id, loopWaiting);
     } else if (pull.automerge) {
       if (triggers.conflicting) {
         // GitHub would refuse the merge: the branch is rebased first.
@@ -1254,7 +1375,8 @@ export class PrAutomationService
         (entry) =>
           entry.repositoryId === repositoryId && entry.number === number,
       );
-    if (!known?.automerge) {
+    if (!known?.automerge || reviewLoopWaiting(known)) {
+      // Not before the review loop is satisfied.
       return null;
     }
     const pull = await this.sessionGit.refreshPullRequest(known.id);
@@ -1313,6 +1435,7 @@ export class PrAutomationService
     const current = this.records.pullRequest(pull.id);
     return current?.state === 'open' &&
       current.automerge &&
+      !reviewLoopWaiting(current) &&
       !current.automergeHeldAt &&
       current.headSha === headSha
       ? headSha

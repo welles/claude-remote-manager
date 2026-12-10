@@ -40,6 +40,8 @@ import {
 import { AccountsService } from '../accounts/accounts.service';
 import type { UntrustedContext } from '../agent/untrusted-context';
 import { requireObject } from '../common/validation';
+import { NotificationsService } from '../notifications/notifications.service';
+import { pullRequestDto } from '../sessions/pull-request-dto';
 import { SessionDiffService } from '../diffs/session-diff.service';
 import { SessionAutomationHooks } from '../sessions/session-automation-hooks';
 import {
@@ -70,6 +72,15 @@ import {
   reviewerInstructions,
   reviewPrompt,
 } from './review-prompt';
+import {
+  loopDecision,
+  loopDoneNote,
+  loopFixNote,
+  loopNames,
+  loopPullRequests,
+  REVIEW_LOOP_MAX_FAILURES,
+  satisfies,
+} from './review-loop';
 
 /** What a session's reviewer runs with (see `ReviewsService.reviewer`). */
 export interface ReviewerChoice {
@@ -82,6 +93,11 @@ export interface ReviewerChoice {
   model: string | null;
   effort: ReviewEffort;
 }
+
+/** What a finished review did to the session's review loop. */
+type LoopRound =
+  | { kind: 'fix' | 'done'; names: string; round: number }
+  | { kind: 'retry' | 'paused' };
 
 /** A review that runs. */
 interface ActiveReview {
@@ -113,6 +129,11 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
   private readonly starting = new Set<string>();
   /** Whether each session's turn was over at its last update. */
   private readonly turnOver = new Map<string, boolean>();
+  /**
+   * Sessions that were sent the findings of a review loop's round and have
+   * not run a turn since: the loop does not take the diff as unchanged.
+   */
+  private readonly findingsPending = new Set<string>();
   private readonly subscriptions: Subscription[] = [];
   /** A review taking longer is stopped and fails (tests shorten it). */
   timeoutMs = REVIEW_TIMEOUT_MS;
@@ -132,6 +153,8 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly accounts?: AccountsService,
     // The engines of this server; without, Claude Code (`runner`) alone.
     @Optional() private readonly engines?: AgentEngines,
+    // The owner learns that a review loop pauses.
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   onModuleInit(): void {
@@ -140,6 +163,8 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
     this.hooks.reviewBusy = (sessionId) =>
       this.active.has(sessionId) || this.starting.has(sessionId);
     this.hooks.requestReview = (sessionId) => this.requestByClaude(sessionId);
+    this.hooks.reviewLoopChanged = (sessionId) =>
+      void this.autoReview(sessionId);
     this.subscriptions.push(
       this.sessions.updates$.subscribe((session) =>
         this.sessionChanged(session),
@@ -147,6 +172,7 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
       this.sessions.deletions$.subscribe((sessionId) => {
         this.active.get(sessionId)?.abort.abort();
         this.turnOver.delete(sessionId);
+        this.findingsPending.delete(sessionId);
       }),
     );
   }
@@ -162,6 +188,7 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
     this.hooks.runningReview = null;
     this.hooks.reviewBusy = null;
     this.hooks.requestReview = null;
+    this.hooks.reviewLoopChanged = null;
   }
 
   // --- Settings ------------------------------------------------------------
@@ -505,7 +532,8 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
     }
     const session = this.sessions.get(sessionId);
     this.sessions.reviewChanged(sessionId);
-    if (session.review?.mode === 'turn' && this.isTurnOver(session)) {
+    if (this.isTurnOver(session)) {
+      // Auto-review or the review loop (both look whether they want one).
       void this.autoReview(sessionId);
     }
   }
@@ -660,16 +688,40 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
     if (outcome === 'finished') {
       this.records.update(sessionId, { reviewedDiff: diffFingerprint(diff) });
     }
+    const loop = this.loopRound(
+      current,
+      dto,
+      outcome,
+      findings,
+      diffFingerprint(diff),
+      error,
+    );
     if (outcome === 'finished' && findings.length > 0) {
+      const note =
+        loop?.kind === 'fix'
+          ? loopFixNote(loop.names, loop.round)
+          : loop?.kind === 'done'
+            ? loopDoneNote(loop.names, loop.round)
+            : null;
+      if (loop?.kind === 'fix') {
+        // Before sending: the turn the message starts takes it up.
+        this.findingsPending.add(sessionId);
+      }
       messageId = await this.deliver(current, dto, 'findings', {
-        text: findingsMessage(
-          findings.length,
-          dto.engine,
-          ranWith.model ?? dto.model,
-          ranWith.effort ?? dto.effort,
-        ),
+        text: [
+          findingsMessage(
+            findings.length,
+            dto.engine,
+            ranWith.model ?? dto.model,
+            ranWith.effort ?? dto.effort,
+          ),
+          ...(note ? [note] : []),
+        ].join('\n\n'),
         untrusted: findingsContext(summary, findings),
       });
+      if (!messageId) {
+        this.findingsPending.delete(sessionId);
+      }
     } else if (dto.trigger === 'claude') {
       // Claude waits for the review it asked for: it learns the outcome.
       messageId = await this.deliver(current, dto, 'result', {
@@ -758,15 +810,26 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
       // Archiving ends the session and may remove its clones.
       this.active.get(session.id)?.abort.abort();
     }
+    if (session.status === 'running') {
+      // A turn runs: it takes up the findings sent before.
+      this.findingsPending.delete(session.id);
+    }
     const over = this.isTurnOver(session);
     const before = this.turnOver.get(session.id) ?? false;
     this.turnOver.set(session.id, over);
-    if (over && !before && session.review?.mode === 'turn') {
+    if (over && !before) {
+      // Auto-review or the review loop (both look whether they want one).
       void this.autoReview(session.id);
     }
   }
 
-  /** Starts an auto-review if the diff changed since the last review. */
+  /**
+   * Starts a review once a turn is over, if the session wants one: a round
+   * of the review loop of its pull requests (see {@link loopDecision}), or
+   * else an auto-review (mode `turn`) if the diff changed since the last
+   * review. Pauses the loop when the findings of its last round left the
+   * diff unchanged.
+   */
   private async autoReview(sessionId: string): Promise<void> {
     if (
       this.stopped ||
@@ -776,33 +839,70 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const record = this.records.get(sessionId);
-    if (record?.reviewMode !== 'turn' || !this.reviewable(record)) {
+    if (
+      !record ||
+      !this.reviewable(record) ||
+      (record.reviewMode !== 'turn' && loopPullRequests(record).length === 0)
+    ) {
       return;
     }
     this.starting.add(sessionId);
     try {
       const diff = await this.diffs.sessionDiff(sessionId);
       const fingerprint = diffFingerprint(diff);
-      // Whether the session (still) wants a review now, before and after
-      // choosing the reviewer (which may take a while, see `start`).
-      const wanted = (record: SessionRecord | undefined) =>
-        !this.stopped &&
-        record?.reviewMode === 'turn' &&
-        this.reviewable(record) &&
-        record.reviewedDiff !== fingerprint &&
-        changedRepositories(diff).length > 0 &&
-        // A turn started meanwhile: auto-review follows its end.
-        this.isTurnOver(this.sessions.get(sessionId));
-      const before = this.records.get(sessionId);
-      if (!before || !wanted(before)) {
+      // What the session (still) wants now, before and after choosing the
+      // reviewer (which may take a while, see `start`).
+      const wanted = (
+        record: SessionRecord | undefined,
+      ): ReviewTrigger | 'stall' | null => {
+        if (
+          this.stopped ||
+          !record ||
+          !this.reviewable(record) ||
+          changedRepositories(diff).length === 0 ||
+          // A turn started meanwhile: the review follows its end.
+          !this.isTurnOver(this.sessions.get(sessionId))
+        ) {
+          return null;
+        }
+        const loop = loopDecision(
+          loopPullRequests(record),
+          fingerprint,
+          this.findingsPending.has(sessionId),
+        );
+        if (loop === 'review') {
+          return 'loop';
+        }
+        if (loop === 'stall') {
+          return 'stall';
+        }
+        if (loop === 'wait') {
+          // A review now would count as a round of the paused loop.
+          return null;
+        }
+        return record.reviewMode === 'turn' &&
+          record.reviewedDiff !== fingerprint
+          ? 'auto'
+          : null;
+      };
+      const before = wanted(this.records.get(sessionId));
+      if (before === 'stall') {
+        this.pauseLoop(
+          this.requireRecord(sessionId),
+          'Claude changed nothing after the findings of the last round',
+        );
         return;
       }
-      const choice = await this.choose(before);
+      if (!before) {
+        return;
+      }
+      const choice = await this.choose(this.requireRecord(sessionId));
       const current = this.records.get(sessionId);
-      if (!current || !wanted(current)) {
+      const trigger = wanted(current);
+      if (!current || !trigger || trigger === 'stall') {
         return;
       }
-      this.launch(current, diff, 'auto', choice);
+      this.launch(current, diff, trigger, choice);
     } catch (failure) {
       this.logger.warn(
         `Auto-review of session ${sessionId} could not start: ${errorText(failure)}`,
@@ -818,6 +918,126 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
         this.sessions.publishUpdate(sessionId);
       }
     }
+  }
+
+  // --- Review loop -----------------------------------------------------------
+
+  /**
+   * Counts a review that ended as a round of the session's review loop, if
+   * one is on: a finished review (whoever started it) moves the loop to
+   * `fix` with findings above `nit`, else to `done`; a failed review of
+   * the loop is retried once, then (or when it was stopped) the loop
+   * pauses. `null` when the session has no loop (or the review did not
+   * count).
+   */
+  private loopRound(
+    record: SessionRecord,
+    dto: RunningReviewDto,
+    outcome: ReviewOutcome,
+    findings: ReviewFinding[],
+    fingerprint: string,
+    error: string | null,
+  ): LoopRound | null {
+    const pulls = loopPullRequests(record);
+    if (pulls.length === 0 || record.archivedAt !== null) {
+      return null;
+    }
+    const names = loopNames(pulls);
+    if (outcome === 'finished') {
+      const round = Math.max(...pulls.map((pull) => pull.reviewLoopRound)) + 1;
+      const done = satisfies(findings);
+      for (const pull of pulls) {
+        // A round also ends a pause of the loop (not the owner's question).
+        this.records.updatePullRequest(pull.id, {
+          reviewLoopState: done ? 'done' : 'fix',
+          reviewLoopRound: round,
+          reviewLoopDiff: fingerprint,
+          reviewLoopFailures: 0,
+          reviewLoopPaused: null,
+        });
+      }
+      if (done) {
+        this.sessions.recordEvent(record.id, {
+          type: 'notice',
+          level: 'info',
+          text: `The review loop of ${names} is satisfied after round ${round}: ${findings.length === 0 ? 'no findings' : `only ${findings.length === 1 ? '1 nit' : `${findings.length} nits`}, which Claude fixes without a further review`}. Automerge merges once the checks pass.`,
+        });
+        this.logger.log(
+          `Review loop of ${names} (session ${record.id}) is satisfied after round ${round}`,
+        );
+      }
+      this.sessions.publishUpdate(record.id);
+      this.hooks.reviewLoopSatisfied?.(record.id);
+      return { kind: done ? 'done' : 'fix', names, round };
+    }
+    if (dto.trigger !== 'loop') {
+      // Someone else's review that did not finish: the loop goes on.
+      return null;
+    }
+    const failures =
+      Math.max(...pulls.map((pull) => pull.reviewLoopFailures)) + 1;
+    if (outcome === 'failed' && failures < REVIEW_LOOP_MAX_FAILURES) {
+      for (const pull of pulls) {
+        this.records.updatePullRequest(pull.id, {
+          // Once more, also on the diff the last round saw.
+          reviewLoopState: 'review',
+          reviewLoopFailures: failures,
+        });
+      }
+      this.sessions.recordEvent(record.id, {
+        type: 'notice',
+        level: 'warning',
+        text: `The review of the review loop of ${names} failed${error ? ` (${error})` : ''}; it starts once more.`,
+      });
+      this.sessions.publishUpdate(record.id);
+      return { kind: 'retry' };
+    }
+    for (const pull of pulls) {
+      this.records.updatePullRequest(pull.id, {
+        reviewLoopState: 'review',
+        reviewLoopFailures: failures,
+      });
+    }
+    this.pauseLoop(
+      this.records.get(record.id) ?? record,
+      outcome === 'cancelled'
+        ? 'its review was stopped'
+        : `its review failed twice${error ? ` (${error})` : ''}`,
+    );
+    return { kind: 'paused' };
+  }
+
+  /**
+   * Pauses the session's review loop until the owner's next message (or a
+   * review that finishes), and tells the owner.
+   */
+  private pauseLoop(record: SessionRecord, reason: string): void {
+    const pulls = loopPullRequests(record);
+    if (pulls.length === 0) {
+      return;
+    }
+    const names = loopNames(pulls);
+    for (const pull of pulls) {
+      this.records.updatePullRequest(pull.id, { reviewLoopPaused: reason });
+    }
+    this.sessions.recordEvent(record.id, {
+      type: 'notice',
+      level: 'warning',
+      text: `The review loop of ${names} pauses: ${reason}. Your next message lets it go on (it reviews again after that turn), as does "Review now".`,
+    });
+    for (const pull of pulls) {
+      this.notifications?.notifyAutomerge(
+        record.id,
+        pullRequestDto(this.records.pullRequest(pull.id) ?? pull),
+        'loop',
+        reason,
+      );
+    }
+    this.logger.log(
+      `Review loop of ${names} (session ${record.id}) pauses: ${reason}`,
+    );
+    this.sessions.publishUpdate(record.id);
+    this.hooks.reviewLoopSatisfied?.(record.id);
   }
 
   // --- Helpers ---------------------------------------------------------------

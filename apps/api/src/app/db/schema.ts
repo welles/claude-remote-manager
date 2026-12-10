@@ -513,6 +513,27 @@ export const pullRequests = sqliteTable(
     automergeWaiting: text('automerge_waiting'),
     /** Head commit for which the owner was told that automerge is stuck. */
     automergeNotifiedSha: text('automerge_notified_sha'),
+    /**
+     * Review loop (needs automerge): independent reviews of the session
+     * repeat until one finds nothing above `nit`; automerge waits for it.
+     */
+    reviewLoop: integer('review_loop', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    /**
+     * Where the loop stands: `review` (a round is due once the turn is
+     * over), `fix` (Claude works on the findings of the last round),
+     * `done` (satisfied: no further round); null while off.
+     */
+    reviewLoopState: text('review_loop_state'),
+    /** Rounds finished since the loop was turned on. */
+    reviewLoopRound: integer('review_loop_round').notNull().default(0),
+    /** Fingerprint of the diff the last round reviewed. */
+    reviewLoopDiff: text('review_loop_diff'),
+    /** Failed reviews of the loop in a row (one is retried). */
+    reviewLoopFailures: integer('review_loop_failures').notNull().default(0),
+    /** Why the loop pauses until the owner's next message; null: it runs. */
+    reviewLoopPaused: text('review_loop_paused'),
     // --- Merge queue (only what the app or Claude added) -----------------
     /** Head commit added to the base branch's merge queue; null: not in it. */
     mergeQueuedSha: text('merge_queued_sha'),

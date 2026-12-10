@@ -70,7 +70,7 @@ export const NOTIFICATION_EVENT_INFO: Record<
   automerge: {
     label: 'Automerge needs you',
     description:
-      'Claude asked for your decision before merging, GitHub refused the merge, or review threads nobody works on keep it waiting.',
+      'Claude asked for your decision before merging, GitHub refused the merge, review threads nobody works on keep it waiting, or the review loop pauses.',
   },
   merge_queue: {
     label: 'Removed from merge queue',
