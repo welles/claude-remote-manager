@@ -79,10 +79,7 @@ describe('sessionAllowOffer', () => {
       offer?.updates.map((update) =>
         'destination' in update ? update.destination : null,
       ),
-    ).toEqual([
-      'session',
-      'session',
-    ]);
+    ).toEqual(['session', 'session']);
     expect(offer?.updates.map((update) => update.type)).toEqual([
       'addRules',
       'addDirectories',

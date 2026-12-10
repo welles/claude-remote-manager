@@ -2153,7 +2153,14 @@ off by default, with what started the last run,
   unchanged, when its review failed twice in a row (the first failure is retried at once),
   or when its review was stopped; a finished review (e.g. "Review now") or the owner's next
   message lets it go on. The owner's message also restarts a satisfied loop (it reviews
-  again after that turn). Only the owner switches it on (not `set_pr_automation`). Logic:
+  again after that turn). With the loop satisfied automerge also waits until the session's
+  clone of the branch has no uncommitted changes and matches the head commit on GitHub (the
+  reviews saw the working tree; the owner is told once per head commit). No auto-review
+  ("after every turn") runs while a loop is on; findings count as taken up only once the
+  message with them went to Claude (not while queued). A review stopped by a shutdown does
+  not count; shortly after startup the loops of idle sessions go on (a round being fixed is
+  reviewed again). The loop cannot start for a pull request in the merge queue; "Stop
+  autofix" turns it off. Only the owner switches it on (not `set_pr_automation`). Logic:
   `ReviewsService.autoReview`/`loopRound` with `reviews/review-loop.ts`; automerge's
   gate: `reviewLoopWaiting` in the PR automation.
 

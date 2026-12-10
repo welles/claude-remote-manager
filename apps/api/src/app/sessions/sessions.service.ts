@@ -1368,6 +1368,18 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  /**
+   * Whether the session's message with this ID waits to go to Claude
+   * (queued behind a turn, or being sent right now).
+   */
+  messageWaiting(sessionId: string, id: string): boolean {
+    const live = this.live.get(sessionId);
+    return (
+      !!live &&
+      (live.sending.has(id) || live.queue.some((queued) => queued.id === id))
+    );
+  }
+
   /** A message with this ID is queued, being sent, or in the log. */
   private isKnownMessage(live: LiveSession, id: string): boolean {
     return (

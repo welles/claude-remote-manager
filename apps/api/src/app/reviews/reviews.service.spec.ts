@@ -1095,6 +1095,88 @@ describe('ReviewsService', () => {
       expect(findingMessages()).toEqual([]);
     });
 
+    it('reviews no more after each turn once satisfied, also in the mode "after every turn"', async () => {
+      const session = await idleSession();
+      reviews.updateSession(session.id, { mode: 'turn' });
+      await commitFile(session.cwd, 'work.txt', 'one');
+      const id = loopPull(session.id);
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      harness.runner.reviews[0].finish({
+        output: { summary: null, findings: [nit] },
+      });
+      await waitFor(() => loopOf(id).state === 'done');
+      // The nit fix changes the diff.
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      await commitFile(session.cwd, 'work.txt', 'two');
+      harness.runner.last.emit(resultMessage(10, 0.01));
+      await waitFor(() => harness.service.get(session.id).status === 'waiting');
+      await flush();
+      await waitFor(() => !harness.hooks.reviewBusy?.(session.id));
+      expect(harness.runner.reviews).toHaveLength(1);
+    });
+
+    it('does not take findings queued behind a running turn as left alone', async () => {
+      const session = await idleSession();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      const id = loopPull(session.id);
+      // Claude works on something else while "Review now" runs.
+      await harness.service.sendMessage(session.id, { text: 'Other work' });
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      const other = harness.runner.last;
+      await reviews.start(session.id);
+      harness.runner.reviews[0].finish({
+        output: { summary: null, findings: [finding] },
+      });
+      await waitFor(() => loopOf(id).state === 'fix');
+      // That turn ends: the findings go to Claude now, nothing pauses.
+      other.emit(resultMessage(10, 0.01));
+      await waitFor(() =>
+        harness.runner.runs.some((run) =>
+          run.sent.some((message) =>
+            message.text.includes('round 1 of the review loop'),
+          ),
+        ),
+      );
+      await flush();
+      expect(loopOf(id).paused).toBeNull();
+    });
+
+    it('leaves a round stopped by a shutdown alone and resumes the loops after a restart', async () => {
+      const session = await idleSession();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      const id = loopPull(session.id);
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      reviews.onModuleDestroy();
+      await waitFor(
+        () => reviewEvents(session.id, 'review.finished').length > 0,
+      );
+      expect(loopOf(id)).toEqual({ state: 'review', round: 0, paused: null });
+
+      // The restarted server: a round whose findings were being fixed is
+      // reviewed again.
+      harness.sessions.updatePullRequest(id, {
+        reviewLoopState: 'fix',
+        reviewLoopRound: 1,
+      });
+      reviews = new ReviewsService(
+        harness.service,
+        harness.sessions,
+        new SessionDiffService(harness.sessions),
+        usageRecords,
+        harness.runner,
+        harness.hooks,
+        defaults,
+      );
+      reviews.onModuleInit();
+      reviews.resumeLoops();
+      await waitFor(() => harness.runner.reviews.length === 2);
+      expect(harness.service.get(session.id).review?.running?.trigger).toBe(
+        'loop',
+      );
+    });
+
     it('waits while Claude asks for the owner’s decision', async () => {
       const session = await idleSession();
       await commitFile(session.cwd, 'work.txt', 'one');
