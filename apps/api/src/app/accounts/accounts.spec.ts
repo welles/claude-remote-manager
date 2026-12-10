@@ -22,6 +22,7 @@ import { SessionRepository } from '../sessions/session.repository';
 import {
   LIMIT_SWITCH_CONTINUE_TEXT,
   limitSwitchNotice,
+  limitThresholdNotice,
   SessionsService,
 } from '../sessions/sessions.service';
 import { AccountsService, LOGIN_STALE_MS } from './accounts.service';
@@ -927,6 +928,135 @@ describe('accounts', () => {
     expect(() => service.forNewSession(undefined, 'chatgpt' as never)).toThrow(
       /Settings/,
     );
+  });
+
+  describe('automatic switch before the limit', () => {
+    const mainLoggedIn = async () => {
+      app.claudeCli.statuses.set(mainDir, loggedIn('main@example.test'));
+      await call('POST', '/api/accounts/main/refresh');
+    };
+    /** Marks an account's 5-hour window as used to `percent`. */
+    const used = (accountId: string, percent: number) =>
+      app.app
+        .get(LimitsService)
+        .account(accountId)
+        .updateFromRateLimit(
+          claudeRateLimit({
+            status: percent >= 100 ? 'rejected' : 'allowed_warning',
+            rateLimitType: 'five_hour',
+            utilization: percent / 100,
+            resetsAt: Math.floor((Date.now() + 3_600_000) / 1000),
+          }),
+        );
+    const startOn = async (accountId: string) => {
+      const session = (
+        await call('POST', '/api/sessions', {
+          prompt: 'Hi',
+          scratch: true,
+          accountId,
+        })
+      ).json<SessionDto>();
+      await waitFor(() => app.runner.runs.length >= 1);
+      return session;
+    };
+    const get = async (id: string) =>
+      (await call('GET', `/api/sessions/${id}`)).json<SessionDto>();
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+    const events = async (sessionId: string) =>
+      (await app.app.get(SessionsService).subscribe(sessionId)).events;
+
+    it('has a threshold of 95 % by default that can be changed', async () => {
+      expect(
+        (await call('GET', '/api/accounts/switching')).json<unknown>(),
+      ).toEqual({ threshold: 95 });
+      const changed = await call('PATCH', '/api/accounts/switching', {
+        threshold: 90,
+      });
+      expect(changed.json<unknown>()).toEqual({ threshold: 90 });
+      expect(
+        (await call('GET', '/api/accounts/switching')).json<unknown>(),
+      ).toEqual({ threshold: 90 });
+      for (const threshold of [49, 101, 92.5, '95']) {
+        expect(
+          (await call('PATCH', '/api/accounts/switching', { threshold }))
+            .status,
+        ).toBe(400);
+      }
+    });
+
+    it('switches between turns once the account reaches the threshold', async () => {
+      await mainLoggedIn();
+      const work = await addAccount('Work', 'work@example.test');
+      used(work.id, 40);
+      const session = await startOn('main');
+      used('main', 96);
+      app.runner.last.emit(resultMessage(1, 0));
+
+      await waitFor(async () => (await get(session.id)).accountId === work.id);
+      expect((await get(session.id)).status).toBe('waiting');
+      expect(await events(session.id)).toContainEqual(
+        expect.objectContaining({
+          type: 'notice',
+          text: limitThresholdNotice('Claude', 'Work', 95),
+        }),
+      );
+      // No continuation of its own: the next message goes to Work.
+      await settle();
+      expect(app.runner.runs).toHaveLength(1);
+      await call('POST', `/api/sessions/${session.id}/messages`, {
+        text: 'Next',
+      });
+      await waitFor(() => app.runner.runs.length === 2);
+      expect(app.runner.last.options.account?.configDir).toBe(
+        join(mainDir, 'crm-accounts', work.id),
+      );
+    });
+
+    it('stays below the threshold, when every other account is at it, and when it is off', async () => {
+      await mainLoggedIn();
+      const work = await addAccount('Work', 'work@example.test');
+      const session = await startOn('main');
+      used('main', 94);
+      app.runner.last.emit(resultMessage(1, 0));
+      await waitFor(async () => (await get(session.id)).status === 'waiting');
+      await settle();
+      expect((await get(session.id)).accountId).toBe('main');
+
+      used('main', 97);
+      used(work.id, 98);
+      await call('POST', `/api/sessions/${session.id}/messages`, {
+        text: 'Next',
+      });
+      await waitFor(async () => (await get(session.id)).status === 'running');
+      app.runner.last.emit(resultMessage(1, 0));
+      await waitFor(async () => (await get(session.id)).status === 'waiting');
+      await settle();
+      expect((await get(session.id)).accountId).toBe('main');
+
+      used(work.id, 10);
+      await call('PATCH', '/api/accounts/switching', { threshold: 100 });
+      await call('POST', `/api/sessions/${session.id}/messages`, {
+        text: 'Again',
+      });
+      await waitFor(async () => (await get(session.id)).status === 'running');
+      app.runner.last.emit(resultMessage(1, 0));
+      await waitFor(async () => (await get(session.id)).status === 'waiting');
+      await settle();
+      expect((await get(session.id)).accountId).toBe('main');
+    });
+
+    it('starts new sessions on an account below the threshold', async () => {
+      await mainLoggedIn();
+      const work = await addAccount('Work', 'work@example.test');
+      const service = app.app.get(AccountsService);
+      used('main', 96);
+      expect(service.forNewSession(undefined)).toBe(work.id);
+      // Every account at the threshold: the first one not exhausted.
+      used(work.id, 97);
+      expect(service.forNewSession(undefined)).toBe('main');
+      used('main', 100);
+      expect(service.forNewSession(undefined)).toBe(work.id);
+    });
   });
 
   it("prefers an environment's account for new sessions, unless its limit is exhausted", async () => {

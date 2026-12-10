@@ -27,6 +27,7 @@ import {
   ENGINE_PROVIDERS,
   AGENT_ENGINES,
   MAIN_ACCOUNT_ID,
+  MAX_ACCOUNT_SWITCH_THRESHOLD,
   type AccountProvider,
   MAX_ATTACHMENTS_PER_MESSAGE,
   summarizePendingRequests,
@@ -586,6 +587,18 @@ export function limitLoggedOutNotice(from: string, to: string): string {
 /** The notice when every account is exhausted and another resets first. */
 export function limitEarliestNotice(from: string, to: string): string {
   return `The usage limit of the account "${from}" stopped this turn and every account is at its limit; the session continues with the account "${to}", whose limit resets first.`;
+}
+
+/**
+ * The notice when an account reached the switch threshold at the end of a
+ * turn (see `AccountSwitchingSettings`).
+ */
+export function limitThresholdNotice(
+  from: string,
+  to: string,
+  threshold: number,
+): string {
+  return `The account "${from}" has used ${threshold} % or more of a usage limit; the session continues with the account "${to}".`;
 }
 
 /** Margin after a limit's reset before the session continues. */
@@ -1745,6 +1758,60 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           ? limitSwitchNotice(fromName, toName)
           : limitEarliestNotice(fromName, toName),
     };
+  }
+
+  /**
+   * A turn ended (and the limits were read again): when a window of the
+   * process's account is at the switch threshold (see
+   * `AccountSwitchingSettings`) and another account of the provider is
+   * below it, the session switches to that one now, between turns, instead
+   * of when the limit stops a turn. Only while the session waits for the
+   * user with an idle process on that account that can restart (no
+   * background tasks, previews or limit wait); a turn that started
+   * meanwhile is looked at when it ends. Returns whether it switched.
+   */
+  private switchAccountNearLimit(live: LiveSession, from: string): boolean {
+    const accounts = this.accounts;
+    if (!accounts || this.shuttingDown || this.live.get(live.id) !== live) {
+      return false;
+    }
+    const { threshold } = accounts.switching();
+    const record = this.sessions.get(live.id);
+    if (
+      threshold >= MAX_ACCOUNT_SWITCH_THRESHOLD ||
+      !record ||
+      record.status !== 'waiting' ||
+      record.limitWait ||
+      !live.run ||
+      live.closing ||
+      live.starting ||
+      live.accountId !== from ||
+      this.accountOf(record) !== from ||
+      live.backgroundTasks.size > 0 ||
+      live.backgroundGrace !== null ||
+      this.keptForPreviews(live.id)
+    ) {
+      return false;
+    }
+    const now = Date.now();
+    if (!this.limits.account(from).atThreshold(threshold, [], now)) {
+      return false;
+    }
+    const to = accounts.nextAvailable(from, { belowThreshold: true, now });
+    if (!to) {
+      return false;
+    }
+    this.changeAccount(live.id, to);
+    this.append(live, {
+      type: 'notice',
+      level: 'info',
+      text: limitThresholdNotice(
+        accounts.get(from).name,
+        accounts.get(to).name,
+        threshold,
+      ),
+    });
+    return true;
   }
 
   /**
@@ -2921,9 +2988,16 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     live.suggestionOpen = !queued && !interrupted;
     if (run) {
       void this.refreshContext(live, run, { force: true });
+      const accountId = live.accountId;
       void this.limits
-        .account(live.accountId)
-        .refreshPlanUsage(() => run.planUsage());
+        .account(accountId)
+        .refreshPlanUsage(() => run.planUsage())
+        .then(() => this.switchAccountNearLimit(live, accountId))
+        .catch((error: unknown) =>
+          this.logger.error(
+            `Switching ${live.id} before the usage limit failed: ${errorMessage(error)}`,
+          ),
+        );
     }
   }
 

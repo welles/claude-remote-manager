@@ -12,6 +12,7 @@ import {
 import type {
   AccountDto,
   AccountListResponse,
+  AccountSwitchingSettings,
   CreateAccountRequest,
   ReorderAccountsRequest,
   UpdateAccountRequest,
@@ -34,6 +35,19 @@ export class AccountsController {
   @Post()
   create(@Body() request: CreateAccountRequest): Promise<AccountDto> {
     return this.accounts.create(request);
+  }
+
+  /** The settings of the automatic switch. */
+  @Get('switching')
+  switching(): AccountSwitchingSettings {
+    return this.accounts.switching();
+  }
+
+  @Patch('switching')
+  updateSwitching(
+    @Body() request: Partial<AccountSwitchingSettings>,
+  ): AccountSwitchingSettings {
+    return this.accounts.updateSwitching(request);
   }
 
   @Put('order')

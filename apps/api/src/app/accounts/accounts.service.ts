@@ -18,6 +18,10 @@ import {
   MAIN_ACCOUNT_ID,
   type AccountProvider,
   MAX_ACCOUNT_NAME_LENGTH,
+  DEFAULT_ACCOUNT_SWITCH_THRESHOLD,
+  MAX_ACCOUNT_SWITCH_THRESHOLD,
+  MIN_ACCOUNT_SWITCH_THRESHOLD,
+  type AccountSwitchingSettings,
   type AccountDto,
   type AccountLoginDto,
   type CreateAccountRequest,
@@ -25,7 +29,7 @@ import {
   type UpdateAccountRequest,
 } from '@claude-remote-manager/shared-types';
 import { DATABASE, type AppDatabase } from '../db/database';
-import { accounts, sessions } from '../db/schema';
+import { accounts, appSettings, sessions } from '../db/schema';
 import {
   optionalEnum,
   requireObject,
@@ -46,6 +50,9 @@ export const CLAUDE_CLI = Symbol('CLAUDE_CLI');
 export const CLAUDE_ACCOUNT_DIRECTORIES = Symbol('CLAUDE_ACCOUNT_DIRECTORIES');
 /** The ChatGPT accounts' backend (Codex homes); absent without Codex. */
 export const CHATGPT_ACCOUNTS = Symbol('CHATGPT_ACCOUNTS');
+
+/** Key of the automatic switch's settings in `app_settings`. */
+export const ACCOUNT_SWITCHING_KEY = 'accounts';
 
 type AccountRow = typeof accounts.$inferSelect;
 
@@ -242,6 +249,57 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
     });
     this.publish();
     return this.list();
+  }
+
+  /** The settings of the automatic switch (see `AccountSwitchingSettings`). */
+  switching(): AccountSwitchingSettings {
+    const row = this.db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.key, ACCOUNT_SWITCHING_KEY))
+      .get();
+    const stored = (row?.value ?? {}) as Record<string, unknown>;
+    const threshold = stored['threshold'];
+    return {
+      threshold:
+        typeof threshold === 'number' &&
+        Number.isInteger(threshold) &&
+        threshold >= MIN_ACCOUNT_SWITCH_THRESHOLD &&
+        threshold <= MAX_ACCOUNT_SWITCH_THRESHOLD
+          ? threshold
+          : DEFAULT_ACCOUNT_SWITCH_THRESHOLD,
+    };
+  }
+
+  updateSwitching(
+    request: Partial<AccountSwitchingSettings>,
+    now = new Date(),
+  ): AccountSwitchingSettings {
+    const body = requireObject(request);
+    const next = this.switching();
+    const threshold = body['threshold'];
+    if (threshold !== undefined) {
+      if (
+        typeof threshold !== 'number' ||
+        !Number.isInteger(threshold) ||
+        threshold < MIN_ACCOUNT_SWITCH_THRESHOLD ||
+        threshold > MAX_ACCOUNT_SWITCH_THRESHOLD
+      ) {
+        throw new BadRequestException(
+          `threshold must be an integer from ${MIN_ACCOUNT_SWITCH_THRESHOLD} to ${MAX_ACCOUNT_SWITCH_THRESHOLD}`,
+        );
+      }
+      next.threshold = threshold;
+    }
+    this.db
+      .insert(appSettings)
+      .values({ key: ACCOUNT_SWITCHING_KEY, value: next, updatedAt: now })
+      .onConflictDoUpdate({
+        target: appSettings.key,
+        set: { value: next, updatedAt: now },
+      })
+      .run();
+    return next;
   }
 
   /**
@@ -613,9 +671,10 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
   /**
    * The account of a new session: the requested one, else the preferred
    * one (an environment's preset, if it is still an account of the
-   * provider) or the default, unless its limit is exhausted, then the first
-   * one in order whose limit is not; when all are, the preferred one or the
-   * default.
+   * provider) or the default, unless its limit is at the switch threshold
+   * (see `AccountSwitchingSettings`), then the first one in order below it;
+   * when none is, the first one whose limit is not exhausted; when all
+   * are, the preferred one or the default.
    */
   forNewSession(
     requested: string | undefined,
@@ -644,38 +703,58 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
       preferredId !== null && preferred.loggedIn === false
         ? this.defaultRow(provider)
         : preferred;
+    const { threshold } = this.switching();
     return (
       candidates.find(
+        (row) => !this.limits.account(row.id).atThreshold(threshold, [], now),
+      )?.id ??
+      candidates.find(
         (row) => this.limits.account(row.id).exhaustedUntil([], now) === null,
-      )?.id ?? fallback.id
+      )?.id ??
+      fallback.id
     );
   }
 
   /**
-   * The account to switch to when `current`'s limit ended a turn: the next
-   * one in order after it (wrapping around) that is logged in, not in
-   * `exclude` and whose limits (the 5-hour and weekly windows and
-   * `windows`, e.g. the per-model one that was rejected) are not known to
-   * be exhausted; `null` if there is none.
+   * The account to switch to from `current`: the next one in order after
+   * it (wrapping around) that is logged in, not in `exclude` and whose
+   * limits (the 5-hour and weekly windows and `windows`, e.g. the
+   * per-model one that was rejected) are below the switch threshold (see
+   * `AccountSwitchingSettings`); when there is none (and not
+   * `belowThreshold`), the next one whose limits are not known to be
+   * exhausted. `null` if there is none.
    */
   nextAvailable(
     current: string,
     {
       windows = [],
       exclude = [],
+      belowThreshold = false,
       now = Date.now(),
-    }: { windows?: string[]; exclude?: string[]; now?: number } = {},
+    }: {
+      windows?: string[];
+      exclude?: string[];
+      belowThreshold?: boolean;
+      now?: number;
+    } = {},
   ): string | null {
     const provider = this.row(current)?.provider ?? 'claude';
     const rows = this.switchable(provider);
     const index = rows.findIndex((row) => row.id === current);
-    const ordered =
-      index < 0 ? rows : [...rows.slice(index + 1), ...rows.slice(0, index)];
+    const ordered = (
+      index < 0 ? rows : [...rows.slice(index + 1), ...rows.slice(0, index)]
+    ).filter((row) => row.id !== current && !exclude.includes(row.id));
+    const { threshold } = this.switching();
+    const below = ordered.find(
+      (row) =>
+        !this.limits.account(row.id).atThreshold(threshold, windows, now),
+    );
+    if (below || belowThreshold) {
+      return below?.id ?? null;
+    }
     return (
       ordered.find(
         (row) =>
-          row.id !== current &&
-          !exclude.includes(row.id) &&
           this.limits.account(row.id).exhaustedUntil(windows, now) === null,
       )?.id ?? null
     );

@@ -70,6 +70,20 @@ export interface AccountListResponse {
   accounts: AccountDto[];
 }
 
+/**
+ * When the automatic switch moves a session to another account before the
+ * limit stops a turn: at the end of a turn, once a window of its account
+ * (5 hours or week) is at `threshold` percent or more and another account
+ * of the provider is below it. 100: only when the limit stops a turn.
+ */
+export interface AccountSwitchingSettings {
+  threshold: number;
+}
+
+export const DEFAULT_ACCOUNT_SWITCH_THRESHOLD = 95;
+export const MIN_ACCOUNT_SWITCH_THRESHOLD = 50;
+export const MAX_ACCOUNT_SWITCH_THRESHOLD = 100;
+
 export interface CreateAccountRequest {
   provider?: AccountProvider;
   name: string;

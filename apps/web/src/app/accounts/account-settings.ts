@@ -10,11 +10,13 @@ import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
+import { MatSelectModule, type MatSelect } from '@angular/material/select';
 import type { Observable } from 'rxjs';
 import {
   ACCOUNT_PROVIDER_LABELS,
   ACCOUNT_PROVIDERS,
   MAX_ACCOUNT_NAME_LENGTH,
+  MAX_ACCOUNT_SWITCH_THRESHOLD,
   type AccountDto,
   type AccountProvider,
 } from '@claude-remote-manager/shared-types';
@@ -53,15 +55,38 @@ export function planLabel(account: AccountDto): string | null {
     MatButtonModule,
     MatFormFieldModule,
     MatInputModule,
+    MatSelectModule,
   ],
   template: `
     <p class="m-0 text-on-surface-variant">
       Sessions work with a subscription account of their engine's provider. New
       sessions use the provider's default account, or the next one in this order
-      while its limit is used up; each session can switch its account in its
-      settings. Accounts of the same provider share settings, skills, plugins,
-      memory and conversations.
+      while its limit is (nearly) used up; each session can switch its account
+      in its settings. Accounts of the same provider share settings, skills,
+      plugins, memory and conversations.
     </p>
+    @if (store.switching(); as switching) {
+      <mat-form-field appearance="outline" subscriptSizing="dynamic">
+        <mat-label>Switch accounts at</mat-label>
+        <mat-select
+          [value]="switching.threshold"
+          (selectionChange)="saveThreshold($event.source, switching.threshold)"
+          [disabled]="busy()"
+          data-testid="account-switch-threshold"
+        >
+          @for (option of thresholdOptions(); track option) {
+            <mat-option [value]="option">{{
+              option >= maxThreshold ? 'Only at the limit' : option + ' %'
+            }}</mat-option>
+          }
+        </mat-select>
+        <mat-hint
+          >When a turn ends with the session's account at this share of its
+          5-hour or weekly limit, the session continues with the next account
+          below it. At the limit itself it always switches.</mat-hint
+        >
+      </mat-form-field>
+    }
     @if (store.failed()) {
       <p class="m-0 text-error">The accounts could not be loaded.</p>
       <button matButton type="button" (click)="store.load()">Retry</button>
@@ -466,6 +491,15 @@ export class AccountSettings implements OnInit {
     ),
   );
   protected readonly busy = signal(false);
+  protected readonly maxThreshold = MAX_ACCOUNT_SWITCH_THRESHOLD;
+  /** The offered thresholds, with a stored one that is not among them. */
+  protected readonly thresholdOptions = computed(() => {
+    const current = this.store.switching()?.threshold;
+    const options = [80, 85, 90, 95, 98, MAX_ACCOUNT_SWITCH_THRESHOLD];
+    return current === undefined || options.includes(current)
+      ? options
+      : [...options, current].sort((a, b) => a - b);
+  });
   protected readonly renaming = signal<AccountDto | null>(null);
   protected readonly maxNameLength = MAX_ACCOUNT_NAME_LENGTH;
   protected readonly planLabel = planLabel;
@@ -487,7 +521,25 @@ export class AccountSettings implements OnInit {
   ngOnInit(): void {
     this.engines.load();
     this.store.start();
+    this.store.loadSwitching();
     this.limits.start();
+  }
+
+  /** Saves the switch threshold; the select goes back if that fails. */
+  protected saveThreshold(select: MatSelect, previous: number): void {
+    const threshold = select.value as number;
+    this.busy.set(true);
+    this.store.updateSwitching({ threshold }).subscribe({
+      next: () => this.busy.set(false),
+      error: (error: unknown) => {
+        this.busy.set(false);
+        select.value = previous;
+        this.toasts.show({
+          title: errorMessage(error, 'The setting could not be saved'),
+          kind: 'error',
+        });
+      },
+    });
   }
 
   protected openAdd(provider: AccountProvider): void {
