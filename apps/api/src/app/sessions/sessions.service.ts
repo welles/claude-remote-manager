@@ -1820,7 +1820,13 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       // The user put the session on this account: it stays.
       return false;
     }
-    const to = accounts.nextAvailable(from, { belowThreshold: true, now });
+    // Not back to an account whose limit stopped a turn since one got
+    // through (it may be at a limit the app cannot see).
+    const to = accounts.nextAvailable(from, {
+      belowThreshold: true,
+      exclude: this.limitChains.get(live.id) ?? [],
+      now,
+    });
     if (!to) {
       return false;
     }
