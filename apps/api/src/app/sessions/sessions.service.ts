@@ -684,6 +684,13 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * switchAccountForLimit). In memory: a restart starts afresh.
    */
   private readonly limitChains = new Map<string, string[]>();
+  /**
+   * The account the user chose for a session in its settings: the switch
+   * before the limit leaves the session on it until the user changes it
+   * again, it falls below the threshold or the limit stops a turn. In
+   * memory: a restart forgets it.
+   */
+  private readonly chosenAccounts = new Map<string, string>();
   /** `LiveSession.limitRetries` of sessions without live state. */
   private readonly limitRetryMemory = new Map<string, number>();
   private shuttingDown = false;
@@ -1748,6 +1755,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       until = earliest.at;
     }
     this.sessions.update(live.id, { accountId: to });
+    // The limit stopped it: no longer a choice to keep.
+    this.chosenAccounts.delete(live.id);
     const fromName = accounts.get(from).name;
     const toName = accounts.get(to).name;
     return {
@@ -1797,6 +1806,12 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
     const now = Date.now();
     if (!this.limits.account(from).atThreshold(threshold, [], now)) {
+      // Below the threshold again: a choice of the user no longer holds.
+      this.chosenAccounts.delete(live.id);
+      return false;
+    }
+    if (this.chosenAccounts.get(live.id) === from) {
+      // The user put the session on this account: it stays.
       return false;
     }
     const to = accounts.nextAvailable(from, { belowThreshold: true, now });
@@ -1827,9 +1842,22 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     accountId: string,
     { automatic = false }: { automatic?: boolean } = {},
   ): void {
-    if (!automatic) {
+    if (automatic) {
+      this.chosenAccounts.delete(sessionId);
+    } else {
       // The user decides: every account counts again for the next switch.
       this.limitChains.delete(sessionId);
+      // Chosen at the threshold on purpose: the switch before the limit
+      // leaves it (see chosenAccounts).
+      const threshold = this.accounts?.switching().threshold;
+      if (
+        threshold !== undefined &&
+        this.limits.account(accountId).atThreshold(threshold)
+      ) {
+        this.chosenAccounts.set(sessionId, accountId);
+      } else {
+        this.chosenAccounts.delete(sessionId);
+      }
     }
     const before = this.requireRecord(sessionId);
     let updated = this.sessions.update(sessionId, { accountId });
@@ -2180,6 +2208,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       this.live.delete(sessionId);
     }
     this.limitRetryMemory.delete(sessionId);
+    this.chosenAccounts.delete(sessionId);
     this.limitChains.delete(sessionId);
     this.deletions.next(sessionId);
   }

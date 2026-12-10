@@ -1066,6 +1066,27 @@ describe('accounts', () => {
       expect((await get(session.id)).accountId).toBe('main');
     });
 
+    it('keeps an account the user chose at the threshold', async () => {
+      await mainLoggedIn();
+      const work = await addAccount('Work', 'work@example.test');
+      const session = await startOn(work.id);
+      app.runner.last.emit(resultMessage(1, 0));
+      await waitFor(async () => (await get(session.id)).status === 'waiting');
+      used('main', 96);
+      await call('PATCH', `/api/sessions/${session.id}`, {
+        accountId: 'main',
+      });
+      await call('POST', `/api/sessions/${session.id}/messages`, {
+        text: 'Next',
+      });
+      await waitFor(() => app.runner.runs.length === 2);
+      expect(app.runner.last.options.account?.main).toBe(true);
+      app.runner.last.emit(resultMessage(1, 0));
+      await waitFor(async () => (await get(session.id)).status === 'waiting');
+      await settle();
+      expect((await get(session.id)).accountId).toBe('main');
+    });
+
     it('keeps the account while Claude goes on by itself', async () => {
       await mainLoggedIn();
       const work = await addAccount('Work', 'work@example.test');

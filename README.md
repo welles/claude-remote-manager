@@ -1057,7 +1057,9 @@ notification (`turn_finished`) reads "Usage limit: …" with how long until it c
   names both accounts, the next message goes to the new account (the idle process restarts
   with it, the conversation resumes). Only while the session waits for the user, without a
   limit wait, and with a process that can restart (no background tasks, no "work" wait of
-  Claude, no previews); a turn that started meanwhile is looked at when it ends. With no
+  Claude, no previews), and not from an account the user chose at the threshold in the
+  session's settings (kept in memory until they change it, it falls below the threshold or
+  the limit stops a turn); a turn that started meanwhile is looked at when it ends. With no
   account below the threshold, or at 100, it stays until the limit stops a turn (above). The
   switch at the limit and new sessions without a chosen account prefer accounts below the
   threshold too, then any whose limits are not exhausted, then the one that resets first. A
