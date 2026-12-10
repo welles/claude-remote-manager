@@ -1087,6 +1087,33 @@ describe('accounts', () => {
       expect((await get(session.id)).accountId).toBe('main');
     });
 
+    it('does not count a per-model week of the session’s own account', async () => {
+      await mainLoggedIn();
+      const work = await addAccount('Work', 'work@example.test');
+      app.app
+        .get(LimitsService)
+        .account('main')
+        .updateFromRateLimit(
+          claudeRateLimit({
+            status: 'rejected',
+            rateLimitType: 'seven_day_sonnet',
+            resetsAt: Math.floor((Date.now() + 86_400_000) / 1000),
+          }),
+        );
+      // Not blocked for new sessions ...
+      expect((await list()).map((a) => a.blockedForNewSessions)).toEqual([
+        false,
+        false,
+      ]);
+      // ... and not switched away from at a turn's end.
+      const session = await startOn('main');
+      app.runner.last.emit(resultMessage(1, 0));
+      await waitFor(async () => (await get(session.id)).status === 'waiting');
+      await settle();
+      expect((await get(session.id)).accountId).toBe('main');
+      expect(work.id).toBeTruthy();
+    });
+
     it('keeps the account while Claude goes on by itself', async () => {
       await mainLoggedIn();
       const work = await addAccount('Work', 'work@example.test');

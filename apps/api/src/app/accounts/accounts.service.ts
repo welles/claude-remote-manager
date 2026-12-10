@@ -91,6 +91,8 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
   private refreshedAt = 0;
   private refreshing: Promise<void> | null = null;
   private refreshTimer: NodeJS.Timeout | null = null;
+  /** See scheduleResetPublish. */
+  private resetPublishTimer: NodeJS.Timeout | null = null;
   /** Whether a running process uses an account; set by the sessions. */
   private inUse: (accountId: string) => boolean = () => false;
   /** Accounts being removed: no process starts with them any more. */
@@ -143,6 +145,9 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
   /** Stops logins in progress; later results are dropped. */
   onModuleDestroy(): void {
     this.destroyed = true;
+    if (this.resetPublishTimer) {
+      clearTimeout(this.resetPublishTimer);
+    }
     if (this.refreshTimer) {
       clearInterval(this.refreshTimer);
     }
@@ -716,7 +721,10 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
         : preferred;
     return (
       candidates.find(
-        (row) => !this.limits.account(row.id).atThreshold(threshold, [], now),
+        (row) =>
+          !this.limits
+            .account(row.id)
+            .atThreshold(threshold, [], now, { anyExhausted: true }),
       )?.id ??
       candidates.find(
         (row) => this.limits.account(row.id).exhaustedUntil([], now) === null,
@@ -778,7 +786,9 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
     const { threshold } = this.switching();
     const below = ordered.find(
       (row) =>
-        !this.limits.account(row.id).atThreshold(threshold, windows, now),
+        !this.limits.account(row.id).atThreshold(threshold, windows, now, {
+          anyExhausted: true,
+        }),
     );
     if (below || belowThreshold) {
       return below?.id ?? null;
@@ -942,7 +952,43 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
     if (this.destroyed) {
       return;
     }
-    this.changes.next(this.list());
+    const list = this.list();
+    this.changes.next(list);
+    this.scheduleResetPublish(list);
+  }
+
+  /**
+   * `blockedForNewSessions` depends on the time: a window that resets
+   * frees its account without anything else changing. Publishes again
+   * just after the next reset of a window of an account the list blocks.
+   */
+  private scheduleResetPublish(list: AccountDto[], now = Date.now()): void {
+    if (this.resetPublishTimer) {
+      clearTimeout(this.resetPublishTimer);
+      this.resetPublishTimer = null;
+    }
+    let next: number | null = null;
+    for (const account of list) {
+      if (!account.blockedForNewSessions) {
+        continue;
+      }
+      for (const window of account.limits.windows) {
+        const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+        if (reset > now && (next === null || reset < next)) {
+          next = reset;
+        }
+      }
+    }
+    if (next === null) {
+      return;
+    }
+    // Long waits in steps of at most a day (the timer's limit is ~24 days).
+    const delay = Math.min(next - now + 1000, 86_400_000);
+    this.resetPublishTimer = setTimeout(() => {
+      this.resetPublishTimer = null;
+      this.publish();
+    }, delay);
+    this.resetPublishTimer.unref?.();
   }
 }
 

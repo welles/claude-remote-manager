@@ -107,7 +107,7 @@ describe('AccountLimitTracker', () => {
     );
     expect(service.atThreshold(98, [], at)).toBe(false);
     expect(service.atThreshold(98, ['seven_day_opus'], at)).toBe(true);
-    // ... but always once it is exhausted.
+    // ... and, for choosing a target, also once it is exhausted.
     service.updateFromRateLimit(
       claudeRateLimit({
         status: 'rejected',
@@ -116,7 +116,8 @@ describe('AccountLimitTracker', () => {
       }),
       now,
     );
-    expect(service.atThreshold(100, [], at)).toBe(true);
+    expect(service.atThreshold(100, [], at)).toBe(false);
+    expect(service.atThreshold(100, [], at, { anyExhausted: true })).toBe(true);
   });
 
   it('applies rate limit events (fraction, epoch seconds)', () => {
