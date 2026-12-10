@@ -52,6 +52,51 @@ describe('PermissionCard', () => {
     expect(answers).toEqual([{ decision: 'allow' }]);
   });
 
+  it('masks the text area for a secret where the browser can', async () => {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
+    Object.defineProperty(globalThis, 'CSS', {
+      configurable: true,
+      value: { supports: () => true },
+    });
+    try {
+      const element = await render(
+        permissionRequest({
+          toolName: 'mcp__crm__set_github_secret',
+          title: null,
+          input: { name: 'KEY', ask_user: true },
+          githubSecret: {
+            action: 'set_secret',
+            repository: 'alice/app',
+            store: 'actions',
+            environment: null,
+            name: 'KEY',
+            valueSource: 'dialog',
+            environmentVariable: null,
+            value: null,
+          },
+        }),
+      );
+      const field = () =>
+        element.querySelector('[data-testid="secret-value"]') as HTMLElement;
+      expect(field().tagName).toBe('TEXTAREA');
+      expect(field().classList.contains('secret-masked')).toBe(true);
+      (
+        element.querySelector(
+          '[data-testid="secret-show"] input',
+        ) as HTMLInputElement
+      ).click();
+      await fixture.whenStable();
+      expect(field().tagName).toBe('TEXTAREA');
+      expect(field().classList.contains('secret-masked')).toBe(false);
+    } finally {
+      if (saved) {
+        Object.defineProperty(globalThis, 'CSS', saved);
+      } else {
+        delete (globalThis as { CSS?: unknown }).CSS;
+      }
+    }
+  });
+
   it('asks for the value of a GitHub secret and sends it only with allow', async () => {
     const element = await render(
       permissionRequest({
@@ -89,7 +134,7 @@ describe('PermissionCard', () => {
     // Masked until shown: a masked text area, or a password field where
     // the browser cannot mask one.
     expect(
-      field.className.includes('[-webkit-text-security:disc]') ||
+      field.classList.contains('secret-masked') ||
         (field as unknown as HTMLInputElement).type === 'password',
     ).toBe(true);
     await type(element, 'secret-value', ' pa55 word ');

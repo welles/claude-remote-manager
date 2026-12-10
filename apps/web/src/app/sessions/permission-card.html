@@ -295,7 +295,7 @@
       <!-- Multi-line values (keys) fit; masked while not shown. -->
       <textarea
         matInput
-        [class.[-webkit-text-security:disc]]="!secretShown()"
+        [class.secret-masked]="!secretShown()"
         [value]="secretValue()"
         (input)="onSecretValue($event)"
         autocomplete="off"
