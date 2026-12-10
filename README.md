@@ -1055,9 +1055,11 @@ notification (`turn_finished`) reads "Usage limit: …" with how long until it c
   more, it switches the session to the next account in order that is below it (and has no
   exhausted per-model week), between turns: no continuation, an info notice
   names both accounts, the next message goes to the new account (the idle process restarts
-  with it, the conversation resumes). Only while the session waits for the user, without a
+  with it, the conversation resumes; it waits up to 10 seconds for the turn's context read, a
+  suggestion for the next message that comes later is lost with the old process). Only while the session waits for the user, without a
   limit wait, and with a process that can restart (no background tasks, no "work" wait of
-  Claude, no previews), and not from an account the user chose at the threshold in the
+  Claude, no previews), not to an account whose limit stopped a turn since one last got
+  through, and not from an account the user chose at the threshold in the
   session's settings (kept in memory until they change it, it falls below the threshold or
   the limit stops a turn); a turn that started meanwhile is looked at when it ends. With no
   account below the threshold, or at 100, it stays until the limit stops a turn (above). The

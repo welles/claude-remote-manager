@@ -1118,6 +1118,42 @@ describe('accounts', () => {
       expect(work.id).toBeTruthy();
     });
 
+    it('does not go back to an account whose limit stopped a turn', async () => {
+      await mainLoggedIn();
+      const work = await addAccount('Work', 'work@example.test');
+      app.runner.probeUsage = () => {
+        throw new Error('usage not available');
+      };
+      const session = await startOn('main');
+      // A limit the app cannot see (no window): on to Work.
+      app.runner.last.emit(
+        {
+          type: 'assistant',
+          parent_tool_use_id: null,
+          error: 'rate_limit',
+          message: {
+            id: 'limit',
+            content: [{ type: 'text', text: "You've hit your limit" }],
+          },
+        },
+        resultMessage(1, 0, {
+          is_error: true,
+          result: "You've hit your limit",
+        }),
+      );
+      await waitFor(() => app.runner.runs.length === 2);
+      expect((await get(session.id)).accountId).toBe(work.id);
+      // Work near its limit, and the turn did not get through: main stays
+      // excluded.
+      used(work.id, 96);
+      app.runner.last.emit(
+        resultMessage(1, 0, { is_error: true, result: 'Something failed' }),
+      );
+      await waitFor(async () => (await get(session.id)).status === 'waiting');
+      await settle();
+      expect((await get(session.id)).accountId).toBe(work.id);
+    });
+
     it('keeps the account while Claude goes on by itself', async () => {
       await mainLoggedIn();
       const work = await addAccount('Work', 'work@example.test');
