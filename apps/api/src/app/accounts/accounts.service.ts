@@ -721,10 +721,7 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
         : preferred;
     return (
       candidates.find(
-        (row) =>
-          !this.limits
-            .account(row.id)
-            .atThreshold(threshold, [], now, { anyExhausted: true }),
+        (row) => !this.limits.account(row.id).atThreshold(threshold, [], now),
       )?.id ??
       candidates.find(
         (row) => this.limits.account(row.id).exhaustedUntil([], now) === null,
@@ -960,16 +957,19 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
   /**
    * `blockedForNewSessions` depends on the time: a window that resets
    * frees its account without anything else changing. Publishes again
-   * just after the next reset of a window of an account the list blocks.
+   * just after the next reset of a window of an account at the threshold
+   * (it may free that account, or block another one once the first is
+   * below the threshold again).
    */
   private scheduleResetPublish(list: AccountDto[], now = Date.now()): void {
     if (this.resetPublishTimer) {
       clearTimeout(this.resetPublishTimer);
       this.resetPublishTimer = null;
     }
+    const { threshold } = this.switching();
     let next: number | null = null;
     for (const account of list) {
-      if (!account.blockedForNewSessions) {
+      if (!this.limits.account(account.id).atThreshold(threshold, [], now)) {
         continue;
       }
       for (const window of account.limits.windows) {

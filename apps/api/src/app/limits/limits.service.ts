@@ -14,6 +14,18 @@ export const PLAN_USAGE_REFRESH_INTERVAL_MS = 60_000;
  * read again through a probe process (no session needs to run).
  */
 export const LIMITS_STALE_MS = 5 * 60_000;
+
+/**
+ * A window of one model (a per-model week, `model:<name>` from the plan
+ * usage), not extra usage, apps or a window Claude Code did not name.
+ */
+export function isModelWindow(type: string): boolean {
+  return (
+    type === 'seven_day_opus' ||
+    type === 'seven_day_sonnet' ||
+    type.startsWith('model:')
+  );
+}
 /**
  * How much later a reset must be to mean a new window (not the same one
  * reported with a slightly different time).
@@ -124,7 +136,7 @@ export class AccountLimitTracker {
    * Whether a window among `types` (and the 5-hour and weekly window) is
    * known to be at `threshold` percent or more or exhausted, by the latest
    * known values; a window whose reset has passed does not count. With
-   * `anyExhausted`, any exhausted window (also a per-model one) counts too:
+   * `anyExhausted`, an exhausted per-model window (see isModelWindow) counts:
    * for choosing an account to switch to, so that the switch before the
    * limit does not go back to one whose per-model week stopped a turn.
    */
@@ -134,7 +146,9 @@ export class AccountLimitTracker {
     now = Date.now(),
     { anyExhausted = false }: { anyExhausted?: boolean } = {},
   ): boolean {
-    const exhausted = anyExhausted ? [...types, ...this.windows.keys()] : types;
+    const exhausted = anyExhausted
+      ? [...types, ...[...this.windows.keys()].filter(isModelWindow)]
+      : types;
     if (this.exhaustedUntil(exhausted, now) !== null) {
       return true;
     }
