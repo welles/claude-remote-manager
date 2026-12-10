@@ -538,11 +538,16 @@ export class SessionAgentSupportService extends SessionAgentSupport {
     return {
       CRM_API_URL: this.config.internalApiUrl,
       CRM_SESSION_TOKEN: token,
-      GIT_CONFIG_COUNT: '4',
+      GIT_CONFIG_COUNT: '6',
       // git reaches GitHub only through the API's git proxy, which holds
-      // the token and lets pushes update only the session's branches.
+      // the token and lets pushes update only the session's branches;
+      // SSH remotes too (the session has no key).
       GIT_CONFIG_KEY_0: `url.${proxy}${GIT_PROXY_HOST}/.insteadOf`,
       GIT_CONFIG_VALUE_0: 'https://github.com/',
+      GIT_CONFIG_KEY_4: `url.${proxy}${GIT_PROXY_HOST}/.insteadOf`,
+      GIT_CONFIG_VALUE_4: 'git@github.com:',
+      GIT_CONFIG_KEY_5: `url.${proxy}${GIT_PROXY_HOST}/.insteadOf`,
+      GIT_CONFIG_VALUE_5: 'ssh://git@github.com/',
       GIT_CONFIG_KEY_1: `http.${proxy}.extraHeader`,
       GIT_CONFIG_VALUE_1: `Authorization: Bearer ${token}`,
       // No credentials from other config files for GitHub or the proxy

@@ -2308,7 +2308,9 @@ Automerge works through autofix; turning it on turns autofix on, turning autofix
   in the run since the thread's last comment, and shows in the history. The
   session's `git` holds no token: its pushes go through the app's git proxy, which lets them
   update only the session's branches, so in the container the gate holds without branch
-  protection (see [GitHub tokens in the container](#github-tokens-in-the-container)). On the
+  protection, as long as no workflow that runs for a session branch (on `push` or a
+  same-repository `pull_request`) gets a `GITHUB_TOKEN` that can write: such workflows run
+  the session's code (see [GitHub tokens in the container](#github-tokens-in-the-container)). On the
   NixOS service sessions use the user's own credentials, which can merge and push anywhere:
   there it holds only together with branch protection on GitHub (required reviews and checks,
   no bypass).
@@ -2657,8 +2659,16 @@ short-lived read-only installation token
   the session's permission mode's decision; the approval dialog shows what it would update.
   Without a token the session cannot merge, delete branches, tag or create releases through
   the API either; that keeps the automerge gate (see [PR automation](#pr-automation)).
+  Precondition: workflows that run for session branches run the session's code (its
+  workflow files, scripts and tests) with the repository's secrets and `GITHUB_TOKEN`; keep
+  that token read-only (repository setting "Workflow permissions: Read repository contents",
+  no `permissions:` with write access in such workflows), or protect the default branch.
   A repository GitHub redirects (renamed, transferred) gets an error naming the new remote
-  instead of the redirect. Git LFS does not go through the proxy.
+  instead of the redirect. Git LFS does not go through the proxy. GitHub's SSH remotes
+  (`git@github.com:`, `ssh://git@github.com/`) are rewritten to the proxy as well (the session
+  has no key). A push must be uncompressed (git never compresses one), and git's probe before
+  a large push exactly a flush packet. The API's server has no overall request timeout (Node's
+  default is 5 minutes), so long pushes finish; headers must still arrive in time.
 - `gh`: `/usr/local/bin/gh` (`docker/gh`) gets a token from the helper and execs Debian's
   `/usr/bin/gh` with it as `GH_TOKEN`
   for all of the session's repositories in the installation of the working directory's

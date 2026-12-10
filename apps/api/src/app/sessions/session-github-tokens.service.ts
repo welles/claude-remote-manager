@@ -87,7 +87,9 @@ type GitHubRepository = RepositoryRecord & {
  *   repository (read to fetch; `contents: write`, plus `workflows: write`
  *   if the session branch changes workflow files, to push) and lets a
  *   push update only the session's branches: no other branches, no tags,
- *   no deletes, and no API calls (merging) with the token. Whether a
+ *   no deletes, and no API calls (merging) with the token (workflows that
+ *   run for the session branch still run the session's code with their
+ *   own token, see README "GitHub tokens in the container"). Whether a
  *   `git push` runs is decided by the session's permission mode like any
  *   command; the approval dialog shows what it would update.
  * - `gh`: a token through a wrapper (`assets/crm-github.cjs`), for all

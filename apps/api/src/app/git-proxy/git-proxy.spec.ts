@@ -5,7 +5,9 @@ import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import type { SessionGitHubTokensService } from '../sessions/session-github-tokens.service';
 import {
   commitFile,
@@ -47,13 +49,15 @@ describe('GitProxy', () => {
           env: {
             ...process.env,
             GIT_TERMINAL_PROMPT: '0',
-            GIT_CONFIG_COUNT: '3',
+            GIT_CONFIG_COUNT: '4',
             GIT_CONFIG_KEY_0: `url.${proxyUrl}github.com/.insteadOf`,
             GIT_CONFIG_VALUE_0: 'https://github.com/',
             GIT_CONFIG_KEY_1: `http.${proxyUrl}.extraHeader`,
             GIT_CONFIG_VALUE_1: `Authorization: Bearer ${token}`,
             GIT_CONFIG_KEY_2: `credential.${proxyUrl}.helper`,
             GIT_CONFIG_VALUE_2: '',
+            GIT_CONFIG_KEY_3: `url.${proxyUrl}github.com/.insteadOf`,
+            GIT_CONFIG_VALUE_3: 'git@github.com:',
           },
           maxBuffer: 16 * 1024 * 1024,
         },
@@ -295,6 +299,107 @@ describe('GitProxy', () => {
       'https://github.com/alice/old.git',
     ]);
     expect(result.code).not.toBe(0);
+  });
+
+  /** A raw request to the proxy, as a session process could send it. */
+  const raw = (
+    path: string,
+    body: Buffer,
+    headers: Record<string, string> = {},
+  ) =>
+    fetch(`${proxyUrl}github.com/alice/app.git/${path}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${SESSION_TOKEN}`,
+        'content-type': 'application/x-git-receive-pack-request',
+        ...headers,
+      },
+      body: new Uint8Array(body),
+    });
+  const command = (ref: string) => {
+    const line = `${'a'.repeat(40)} ${'b'.repeat(40)} ${ref}\0report-status\n`;
+    return Buffer.from(
+      `${(line.length + 4).toString(16).padStart(4, '0')}${line}0000`,
+    );
+  };
+
+  it('refuses compressed pushes and a probe with more after it', async () => {
+    const gzip = await raw(
+      'git-receive-pack',
+      gzipSync(command(`refs/heads/${BRANCH}`)),
+      {
+        'content-encoding': 'gzip',
+      },
+    );
+    expect(gzip.status).toBe(415);
+    const probe = await raw(
+      'git-receive-pack',
+      Buffer.concat([Buffer.from('0000'), Buffer.from('PACK')]),
+    );
+    expect(probe.status).toBe(400);
+    expect(pushes()).toEqual([]);
+  });
+
+  it('survives a refused push whose client goes away', async () => {
+    await new Promise<void>((resolve) => {
+      const url = new URL(
+        `${proxyUrl}github.com/alice/app.git/git-receive-pack`,
+      );
+      const request = httpRequest(url, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${SESSION_TOKEN}`,
+          'content-type': 'application/x-git-receive-pack-request',
+        },
+      });
+      request.on('error', () => resolve());
+      request.on('response', (response) => {
+        response.resume();
+        request.destroy();
+        resolve();
+      });
+      request.write(command('refs/heads/main'));
+      request.write(Buffer.from('PACK partial'));
+      setTimeout(() => {
+        request.destroy();
+        resolve();
+      }, 200);
+    });
+    // Still serving.
+    const work = await clone('alice/app', 'app');
+    expect(await git(work, 'log', '--format=%s')).toBe('Initial commit');
+  });
+
+  it('passes atomic pushes with push options and SSH remotes through', async () => {
+    const bare = join(sandbox.dir, 'github', 'alice/app.git');
+    await git(bare, 'config', 'receive.advertisePushOptions', 'true');
+    const result = await run(sandbox.dir, [
+      'clone',
+      '--quiet',
+      'git@github.com:alice/app',
+      'ssh-app',
+    ]);
+    expect(result).toMatchObject({ code: 0 });
+    const work = join(sandbox.dir, 'ssh-app');
+    await commitFile(work, 'd.txt', 'd');
+    const push = await run(work, [
+      'push',
+      '--quiet',
+      '--atomic',
+      '-o',
+      'ci.skip',
+      'origin',
+      `HEAD:${BRANCH}`,
+    ]);
+    expect(push).toMatchObject({ code: 0 });
+    expect(await git(bare, 'rev-parse', `refs/heads/${BRANCH}`)).toBe(
+      await git(work, 'rev-parse', 'HEAD'),
+    );
+    const listed = await run(sandbox.dir, [
+      'ls-remote',
+      'https://github.com/alice/app',
+    ]);
+    expect(listed.stdout).toContain(`refs/heads/${BRANCH}`);
   });
 
   describe('gitRequest', () => {

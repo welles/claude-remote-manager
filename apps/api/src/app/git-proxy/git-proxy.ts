@@ -1,7 +1,8 @@
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { Readable } from 'node:stream';
-import { createGunzip } from 'node:zlib';
+import http from 'node:http';
+import https from 'node:https';
+import { pipeline, Readable } from 'node:stream';
 import { SessionGitHubTokensService } from '../sessions/session-github-tokens.service';
 import {
   MAX_COMMANDS_BYTES,
@@ -150,49 +151,51 @@ export class GitProxy {
       return;
     }
     let body: Readable | null = null;
-    if (parsed.kind === 'rpc') {
-      const source =
-        request.headers['content-encoding'] === 'gzip' && push
-          ? request.pipe(createGunzip())
-          : request;
-      if (push) {
-        const head = await this.readPushHead(source, response);
-        if (!head) {
-          return;
-        }
-        const reasons = new Map<string, string>();
-        for (const command of head.head.commands) {
-          const reason = pushRefusal(command, access.branches);
-          if (reason) {
-            reasons.set(command.ref, reason);
-          }
-        }
-        if (reasons.size > 0) {
-          this.logger.warn(
-            `Refused a push of session ${access.sessionId} to ${parsed.fullName}: ${[...reasons].map(([ref, reason]) => `${ref} (${reason})`).join(', ')}`,
-          );
-          // The pack is not needed; read it to the end so git gets the
-          // answer instead of a broken connection.
-          head.rest.resume();
-          response.status(200);
-          response.setHeader(
-            'content-type',
-            'application/x-git-receive-pack-result',
-          );
-          response.setHeader('cache-control', 'no-cache');
-          response.end(
-            refusalReport(
-              head.head,
-              reasons,
-              `The session manager refused this push: ${[...new Set(reasons.values())].join('; ')}.`,
-            ),
-          );
-          return;
-        }
-        body = head.rest;
-      } else {
-        body = source;
+    if (parsed.kind === 'rpc' && push) {
+      // git never compresses a push; reading one compressed would mean
+      // inflating whatever a session sends.
+      if (request.headers['content-encoding'] !== undefined) {
+        request.resume();
+        this.plain(response, 415, 'Compressed pushes are not supported');
+        return;
       }
+      const head = await this.readPushHead(request, response);
+      if (!head) {
+        return;
+      }
+      const reasons = new Map<string, string>();
+      for (const command of head.head.commands) {
+        const reason = pushRefusal(command, access.branches);
+        if (reason) {
+          reasons.set(command.ref, reason);
+        }
+      }
+      if (reasons.size > 0) {
+        this.logger.warn(
+          `Refused a push of session ${access.sessionId} to ${parsed.fullName}: ${[...reasons].map(([ref, reason]) => `${ref} (${reason})`).join(', ')}`,
+        );
+        // The pack is not needed; read it to the end so git gets the
+        // answer instead of a broken connection.
+        head.rest.on('error', () => undefined);
+        head.rest.resume();
+        response.status(200);
+        response.setHeader(
+          'content-type',
+          'application/x-git-receive-pack-result',
+        );
+        response.setHeader('cache-control', 'no-cache');
+        response.end(
+          refusalReport(
+            head.head,
+            reasons,
+            `The session manager refused this push: ${[...new Set(reasons.values())].join('; ')}.`,
+          ),
+        );
+        return;
+      }
+      body = head.rest;
+    } else if (parsed.kind === 'rpc') {
+      body = request;
     }
     await this.forward(request, response, parsed, access.token, body, push);
   }
@@ -200,7 +203,8 @@ export class GitProxy {
   /**
    * Reads the command section of a push; `null` (and an answer sent) when
    * it is malformed, too large or the request ended early. `rest` is the
-   * whole request again, from its first byte.
+   * whole request again, from its first byte. A push without commands is
+   * only git's probe: exactly a flush packet, nothing after it.
    */
   private async readPushHead(
     source: Readable,
@@ -225,6 +229,17 @@ export class GitProxy {
           return null;
         }
       }
+      if (head.commands.length === 0) {
+        const more = size > head.length || !(await iterator.next()).done;
+        if (more) {
+          this.plain(
+            response,
+            400,
+            'Not a push this proxy understands: data after an empty command list',
+          );
+          return null;
+        }
+      }
     } catch (error) {
       this.plain(
         response,
@@ -236,6 +251,9 @@ export class GitProxy {
       return null;
     }
     const first = Buffer.concat(chunks);
+    if (head.commands.length === 0) {
+      return { head, rest: Readable.from([first]) };
+    }
     async function* all(): AsyncGenerator<Buffer> {
       yield first;
       while (true) {
@@ -249,7 +267,12 @@ export class GitProxy {
     return { head, rest: Readable.from(all()) };
   }
 
-  private async forward(
+  /**
+   * Passes the request on to GitHub and the answer back, streamed both
+   * ways (node's http client: no timeouts of its own, so large and slow
+   * pushes and fetches finish).
+   */
+  private forward(
     request: Request,
     response: Response,
     parsed: GitRequest,
@@ -267,8 +290,7 @@ export class GitProxy {
         headers[name] = value;
       }
     }
-    // A fetch's body is passed on as git compressed it; a push's was
-    // decompressed to read its commands.
+    // A fetch's body is passed on as git compressed it (pushes never are).
     const encoding = request.headers['content-encoding'];
     if (body && !push && typeof encoding === 'string') {
       headers['content-encoding'] = encoding;
@@ -277,85 +299,94 @@ export class GitProxy {
       headers['authorization'] =
         `Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
     }
-    const abort = new AbortController();
-    response.on('close', () => {
-      if (!response.writableFinished) {
-        abort.abort();
+    const target = new URL(
+      `${this.upstream}/${parsed.fullName}.git/${parsed.upstreamPath}`,
+    );
+    const client = target.protocol === 'https:' ? https : http;
+    return new Promise<void>((resolve) => {
+      const upstreamRequest = client.request(
+        target,
+        { method: parsed.kind === 'rpc' ? 'POST' : 'GET', headers },
+        (upstream) => {
+          const status = upstream.statusCode ?? 502;
+          const refused = this.refusedAnswer(
+            parsed,
+            status,
+            upstream.headers.location,
+            token,
+          );
+          if (refused) {
+            upstream.resume();
+            this.plain(response, 404, refused);
+            resolve();
+            return;
+          }
+          response.status(status);
+          for (const name of FORWARDED_RESPONSE_HEADERS) {
+            const value = upstream.headers[name];
+            if (value !== undefined) {
+              response.setHeader(name, value);
+            }
+          }
+          pipeline(upstream, response, () => resolve());
+          if (push && parsed.kind === 'rpc' && status < 300) {
+            this.logger.log(`Proxied a push to ${parsed.fullName}`);
+          }
+        },
+      );
+      upstreamRequest.on('error', (error) => {
+        this.logger.warn(
+          `GitHub could not be reached for ${parsed.fullName}: ${errorText(error)}`,
+        );
+        if (!response.headersSent) {
+          this.plain(response, 502, 'GitHub is not reachable');
+        } else {
+          response.destroy();
+        }
+        resolve();
+      });
+      response.on('close', () => {
+        if (!response.writableFinished) {
+          upstreamRequest.destroy();
+        }
+      });
+      if (body) {
+        pipeline(body, upstreamRequest, (error) => {
+          if (error) {
+            upstreamRequest.destroy(error);
+          }
+        });
+      } else {
+        upstreamRequest.end();
       }
     });
-    let upstream: globalThis.Response;
-    try {
-      upstream = await fetch(
-        `${this.upstream}/${parsed.fullName}.git/${parsed.upstreamPath}`,
-        {
-          method: parsed.kind === 'rpc' ? 'POST' : 'GET',
-          headers,
-          ...(body
-            ? {
-                body: Readable.toWeb(body) as ReadableStream<Uint8Array>,
-                duplex: 'half',
-              }
-            : {}),
-          redirect: 'manual',
-          signal: abort.signal,
-        } as RequestInit,
-      );
-    } catch (error) {
-      this.logger.warn(
-        `GitHub could not be reached for ${parsed.fullName}: ${errorText(error)}`,
-      );
-      if (!response.headersSent) {
-        this.plain(response, 502, 'GitHub is not reachable');
-      }
-      return;
-    }
-    if (upstream.status >= 300 && upstream.status < 400) {
-      // A renamed or moved repository: git would get a redirect it cannot
-      // follow here (the new name may not be the session's).
-      const location = upstream.headers.get('location') ?? '';
+  }
+
+  /**
+   * The message for answers git must not get as they are: a redirect
+   * (renamed or moved repository; the new name may not be the session's)
+   * or a request for credentials (git would prompt). `null` otherwise.
+   */
+  private refusedAnswer(
+    parsed: GitRequest,
+    status: number,
+    location: string | undefined,
+    token: string | null,
+  ): string | null {
+    if (status >= 300 && status < 400) {
       const moved = /^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?\//.exec(
-        location,
+        location ?? '',
       )?.[1];
-      await upstream.body?.cancel().catch(() => undefined);
-      this.plain(
-        response,
-        404,
-        moved
-          ? `GitHub moved ${parsed.fullName} to ${moved}; set the remote to https://github.com/${moved}.git`
-          : `GitHub redirects ${parsed.fullName} elsewhere; check the remote's URL`,
-      );
-      return;
+      return moved
+        ? `GitHub moved ${parsed.fullName} to ${moved}; set the remote to https://github.com/${moved}.git`
+        : `GitHub redirects ${parsed.fullName} elsewhere; check the remote's URL`;
     }
-    if (upstream.status === 401) {
-      // Without a token (not a repository of the session) GitHub asks for
-      // credentials; git must not.
-      await upstream.body?.cancel().catch(() => undefined);
-      this.plain(
-        response,
-        404,
-        `${parsed.fullName} was not found or is not public, and it is not a repository of this session`,
-      );
-      return;
+    if (status === 401) {
+      return token
+        ? `GitHub refused the session manager's token for ${parsed.fullName}; try again`
+        : `${parsed.fullName} was not found or is not public, and it is not a repository of this session`;
     }
-    response.status(upstream.status);
-    for (const name of FORWARDED_RESPONSE_HEADERS) {
-      const value = upstream.headers.get(name);
-      if (value !== null) {
-        response.setHeader(name, value);
-      }
-    }
-    if (!upstream.body) {
-      response.end();
-      return;
-    }
-    const stream = Readable.fromWeb(
-      upstream.body as import('node:stream/web').ReadableStream<Uint8Array>,
-    );
-    stream.on('error', () => response.destroy());
-    stream.pipe(response);
-    if (push && upstream.ok) {
-      this.logger.log(`Proxied a push to ${parsed.fullName}`);
-    }
+    return null;
   }
 
   private plain(response: Response, status: number, message: string): void {

@@ -125,9 +125,19 @@ export function configureApp(app: NestExpressApplication): void {
   // as JSON; the request policy applies as to every API request.
   const gitProxy = app.get(GitProxy);
   const policy = app.get(RequestPolicy);
+  // A push's body arrives at GitHub's pace: no limit on how long a request
+  // takes (Node's default is 5 minutes); its headers still must come in
+  // time (headersTimeout).
+  (app.getHttpServer() as import('node:http').Server).requestTimeout = 0;
   app.use(
     GIT_PROXY_PATH,
     (request: Request, response: Response, next: NextFunction) => {
+      // Express mounts case-insensitively; the authenticator's exemption
+      // is exact, and so is the proxy.
+      if (!request.originalUrl.startsWith(`${GIT_PROXY_PATH}/`)) {
+        response.status(404).json({ statusCode: 404, message: 'Not found' });
+        return;
+      }
       const verdict = policy.check(
         request.method,
         request.headers,

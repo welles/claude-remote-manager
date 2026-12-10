@@ -56,7 +56,7 @@ describe('GitHub token environment of session processes', () => {
     expect(env).toEqual({
       CRM_API_URL: 'http://127.0.0.1:8080',
       CRM_SESSION_TOKEN: expect.stringMatching(/^crm_/),
-      GIT_CONFIG_COUNT: '4',
+      GIT_CONFIG_COUNT: '6',
       // git reaches GitHub only through the proxy and holds no token.
       GIT_CONFIG_KEY_0: `url.${proxy}github.com/.insteadOf`,
       GIT_CONFIG_VALUE_0: 'https://github.com/',
@@ -66,6 +66,10 @@ describe('GitHub token environment of session processes', () => {
       GIT_CONFIG_VALUE_2: '',
       GIT_CONFIG_KEY_3: `credential.${proxy}.helper`,
       GIT_CONFIG_VALUE_3: '',
+      GIT_CONFIG_KEY_4: `url.${proxy}github.com/.insteadOf`,
+      GIT_CONFIG_VALUE_4: 'git@github.com:',
+      GIT_CONFIG_KEY_5: `url.${proxy}github.com/.insteadOf`,
+      GIT_CONFIG_VALUE_5: 'ssh://git@github.com/',
     });
     expect(processTokens.resolve(env['CRM_SESSION_TOKEN'])).toBe(SESSION);
     // A new process: the earlier process's token stops working.
