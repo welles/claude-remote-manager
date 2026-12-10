@@ -1,6 +1,7 @@
 import type {
   AutofixTrigger,
   PullRequestDto,
+  ReviewLoopPhase,
 } from '@claude-remote-manager/shared-types';
 import type { PullRequestRecord } from './session.repository';
 
@@ -37,6 +38,14 @@ export function pullRequestDto(pull: PullRequestRecord): PullRequestDto {
             ? pull.automergeFailure
             : null,
         waiting: pull.automergeWaiting,
+      },
+      reviewLoop: {
+        enabled: pull.reviewLoop,
+        phase: pull.reviewLoop
+          ? ((pull.reviewLoopState as ReviewLoopPhase | null) ?? 'review')
+          : null,
+        round: pull.reviewLoopRound,
+        paused: pull.reviewLoop ? pull.reviewLoopPaused : null,
       },
       running: pull.autofixRunning,
       lastRunAt: pull.autofixLastRunAt?.toISOString() ?? null,

@@ -300,6 +300,66 @@ describe('SessionGitPanel', () => {
       expect(all('automerge-failure')[0]).toContain('GitHub: Merge conflict');
     });
 
+    it('switches the review loop and shows where it stands', async () => {
+      const looping = (
+        state: Partial<PullRequestDto['automation']['reviewLoop']>,
+      ) =>
+        githubSession({
+          pullRequests: [
+            pull({
+              automation: automation({
+                autofix: true,
+                automerge: { ...pull().automation.automerge, enabled: true },
+                reviewLoop: { ...pull().automation.reviewLoop, ...state },
+              }),
+            }),
+          ],
+        });
+      const { fixture, element, all } = await render(
+        githubSession({ pullRequests: [pull()] }),
+      );
+      expect(all('review-loop-state')).toEqual([]);
+      (
+        element.querySelector(
+          '[data-testid="review-loop-toggle"] button',
+        ) as HTMLElement
+      ).click();
+      const toggle = http.expectOne({
+        method: 'PATCH',
+        url: '/api/sessions/s1/pull-requests/1/automation',
+      });
+      expect(toggle.request.body).toEqual({ reviewLoop: true });
+      toggle.flush(looping({ enabled: true, phase: 'review' }));
+
+      const show = (session: SessionDto) => {
+        fixture.componentRef.setInput('session', session);
+        fixture.detectChanges();
+      };
+      show(looping({ enabled: true, phase: 'review', round: 0 }));
+      expect(all('review-loop-state')).toEqual([
+        "Review loop round 1 starts once Claude's turn is over.",
+      ]);
+      show(looping({ enabled: true, phase: 'fix', round: 2 }));
+      expect(all('review-loop-state')[0]).toContain(
+        'Review loop round 2: Claude fixes the findings',
+      );
+      show(looping({ enabled: true, phase: 'done', round: 3 }));
+      expect(all('review-loop-state')[0]).toContain(
+        'Review loop satisfied after round 3',
+      );
+      show(
+        looping({
+          enabled: true,
+          phase: 'review',
+          paused: 'its review failed twice',
+        }),
+      );
+      expect(all('review-loop-state')).toEqual([]);
+      expect(all('review-loop-paused')).toEqual([
+        'Review loop paused: its review failed twice. Your next message lets it go on.',
+      ]);
+    });
+
     it('offers to delete clones autoclose kept', async () => {
       const { all } = await render(
         githubSession({

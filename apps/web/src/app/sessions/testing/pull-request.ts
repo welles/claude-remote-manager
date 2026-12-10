@@ -28,6 +28,7 @@ export const pullRequestDto = (
       failure: null,
       waiting: null,
     },
+    reviewLoop: { enabled: false, phase: null, round: 0, paused: null },
     running: false,
     lastRunAt: null,
     lastTrigger: null,

@@ -24,6 +24,7 @@ export const SEVERITY_LABELS: Record<ReviewSeverity, string> = {
   high: 'High',
   medium: 'Medium',
   low: 'Low',
+  nit: 'Nit',
 };
 
 /** Fable 5.2, the reviewer's default, also when Claude Code does not list it. */
@@ -131,9 +132,14 @@ export const MODE_LABELS: Record<ReviewMode, { label: string; hint: string }> =
  * names the session's agent ("Claude", "Codex").
  */
 export function triggerLabel(trigger: ReviewTrigger, agent = 'Claude'): string {
-  return trigger === 'auto'
-    ? 'Auto-review'
-    : trigger === 'claude'
-      ? `Review requested by ${agent}`
-      : 'Review';
+  switch (trigger) {
+    case 'auto':
+      return 'Auto-review';
+    case 'claude':
+      return `Review requested by ${agent}`;
+    case 'loop':
+      return 'Review loop';
+    default:
+      return 'Review';
+  }
 }

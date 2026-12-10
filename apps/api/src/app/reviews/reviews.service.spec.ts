@@ -25,6 +25,7 @@ import { WorkspaceHarness } from '../workspaces/testing/workspace-harness';
 import { REVIEW_TOOLS } from '../agent/sdk-agent-runner';
 import { ReviewDefaultsStore } from './review-defaults';
 import { ReviewsService } from './reviews.service';
+import type { NotificationsService } from '../notifications/notifications.service';
 
 const finding = {
   severity: 'high',
@@ -904,6 +905,215 @@ describe('ReviewsService', () => {
       });
       await waitFor(() => harness.runner.reviews.length === 2);
       expect(harness.runner.reviews[1].options.prompt).toContain('+two');
+    });
+  });
+
+  describe('review loop', () => {
+    const nit = { ...finding, severity: 'nit', title: 'A rare case' };
+
+    /** An open pull request of the session with the review loop on. */
+    const loopPull = (sessionId: string) => {
+      const now = new Date();
+      const pull = harness.sessions.savePullRequest({
+        sessionId,
+        repositoryId,
+        number: 7,
+        url: 'https://github.com/alice/app/pull/7',
+        title: 'Work',
+        state: 'open',
+        draft: false,
+        headBranch: 'claude/work',
+        baseBranch: 'main',
+        createdBy: 'claude',
+        openedAt: now,
+        closedAt: null,
+        mergedAt: null,
+        syncedAt: now,
+      });
+      harness.sessions.updatePullRequest(pull.id, {
+        autofix: true,
+        automerge: true,
+        reviewLoop: true,
+        reviewLoopState: 'review',
+      });
+      return pull.id;
+    };
+    const loopOf = (id: number) => {
+      const pull = harness.sessions.pullRequest(id);
+      return {
+        state: pull?.reviewLoopState,
+        round: pull?.reviewLoopRound,
+        paused: pull?.reviewLoopPaused ?? null,
+      };
+    };
+    const notices = (sessionId: string) =>
+      harness.events
+        .filter(
+          (envelope) =>
+            envelope.sessionId === sessionId &&
+            envelope.event.type === 'notice',
+        )
+        .map((envelope) => (envelope.event as { text: string }).text);
+
+    it('reviews until only nits are left, then lets Claude fix them without a further round', async () => {
+      const session = await idleSession();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      const id = loopPull(session.id);
+      let satisfied = 0;
+      harness.hooks.reviewLoopSatisfied = () => satisfied++;
+      // Turned on with the turn over: round 1 starts at once (also in the
+      // mode "when Claude asks").
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      expect(harness.service.get(session.id).review?.running?.trigger).toBe(
+        'loop',
+      );
+      harness.runner.reviews[0].finish({
+        output: { summary: null, findings: [finding, nit] },
+      });
+      await waitFor(() => findingMessages().length === 1);
+      expect(findingMessages()[0].text).toContain(
+        'round 1 of the review loop the user turned on for alice/app#7',
+      );
+      expect(loopOf(id)).toEqual({ state: 'fix', round: 1, paused: null });
+      expect(satisfied).toBeGreaterThan(0);
+
+      // The fixing turn changed the diff: round 2.
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      await commitFile(session.cwd, 'work.txt', 'two');
+      harness.runner.last.emit(resultMessage(10, 0.01));
+      await waitFor(() => harness.runner.reviews.length === 2);
+      expect(harness.service.get(session.id).review?.running?.trigger).toBe(
+        'loop',
+      );
+      harness.runner.reviews[1].finish({
+        output: { summary: null, findings: [nit] },
+      });
+      await waitFor(() => findingMessages().length === 2);
+      expect(findingMessages()[1].text).toContain(
+        'satisfies the review loop of alice/app#7 (round 2)',
+      );
+      expect(loopOf(id)).toEqual({ state: 'done', round: 2, paused: null });
+      expect(notices(session.id).join('\n')).toContain(
+        'is satisfied after round 2: only 1 nit',
+      );
+
+      // The nit fix changes the diff: no further round.
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      await commitFile(session.cwd, 'work.txt', 'three');
+      harness.runner.last.emit(resultMessage(10, 0.01));
+      await waitFor(() => harness.service.get(session.id).status === 'waiting');
+      await flush();
+      await waitFor(() => !harness.hooks.reviewBusy?.(session.id));
+      expect(harness.runner.reviews).toHaveLength(2);
+    });
+
+    it('is satisfied without a message when a round finds nothing', async () => {
+      const session = await idleSession();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      const id = loopPull(session.id);
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      harness.runner.reviews[0].finish({
+        output: { summary: 'Fine.', findings: [] },
+      });
+      await waitFor(() => loopOf(id).state === 'done');
+      expect(findingMessages()).toEqual([]);
+      expect(notices(session.id).join('\n')).toContain(
+        'satisfied after round 1: no findings',
+      );
+    });
+
+    it('pauses when Claude changed nothing after the findings', async () => {
+      const session = await idleSession();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      const id = loopPull(session.id);
+      const told: string[] = [];
+      const notify = jest.fn((...args: unknown[]) => {
+        told.push(String(args[3]));
+        return true;
+      });
+      reviews.onModuleDestroy();
+      reviews = new ReviewsService(
+        harness.service,
+        harness.sessions,
+        new SessionDiffService(harness.sessions),
+        usageRecords,
+        harness.runner,
+        harness.hooks,
+        defaults,
+        undefined,
+        undefined,
+        { notifyAutomerge: notify } as unknown as NotificationsService,
+      );
+      reviews.onModuleInit();
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      harness.runner.reviews[0].finish({
+        output: { summary: null, findings: [finding] },
+      });
+      await waitFor(() => findingMessages().length === 1);
+      // Claude's turn on the findings changes nothing.
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      harness.runner.last.emit(resultMessage(10, 0.01));
+      await waitFor(() => loopOf(id).paused !== null);
+      expect(loopOf(id).paused).toBe(
+        'Claude changed nothing after the findings of the last round',
+      );
+      expect(told).toEqual([loopOf(id).paused]);
+      expect(harness.runner.reviews).toHaveLength(1);
+
+      // Paused: a turn that changes the diff starts no round either.
+      await turn(session.id, () => commitFile(session.cwd, 'work.txt', 'two'));
+      await flush();
+      await waitFor(() => !harness.hooks.reviewBusy?.(session.id));
+      expect(harness.runner.reviews).toHaveLength(1);
+
+      // "Review now" counts as a round and ends the pause.
+      await reviews.start(session.id);
+      harness.runner.reviews[1].finish({
+        output: { summary: null, findings: [] },
+      });
+      await waitFor(() => loopOf(id).state === 'done');
+      expect(loopOf(id)).toEqual({ state: 'done', round: 2, paused: null });
+    });
+
+    it('retries a failed review once, then pauses', async () => {
+      const session = await idleSession();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      const id = loopPull(session.id);
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      harness.runner.reviews[0].finish({ error: 'Overloaded' });
+      await waitFor(() => harness.runner.reviews.length === 2);
+      expect(harness.sessions.pullRequest(id)?.reviewLoopFailures).toBe(1);
+      harness.runner.reviews[1].finish({ error: 'Overloaded' });
+      await waitFor(() => loopOf(id).paused !== null);
+      expect(loopOf(id).paused).toBe('its review failed twice (Overloaded)');
+      await flush();
+      expect(harness.runner.reviews).toHaveLength(2);
+      expect(findingMessages()).toEqual([]);
+    });
+
+    it('waits while Claude asks for the owner’s decision', async () => {
+      const session = await idleSession();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      const id = loopPull(session.id);
+      harness.sessions.updatePullRequest(id, {
+        automergeHeldAt: new Date(),
+        automergeHoldReason: 'Which way?',
+      });
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await flush();
+      await waitFor(() => !harness.hooks.reviewBusy?.(session.id));
+      expect(harness.runner.reviews).toHaveLength(0);
+      // The answer lifts the hold (the PR automation does that).
+      harness.sessions.updatePullRequest(id, {
+        automergeHeldAt: null,
+        automergeHoldReason: null,
+      });
+      await turn(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
     });
   });
 

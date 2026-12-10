@@ -32,7 +32,9 @@ autofix continues the session when CI fails, reviewers with write access comment
 request has merge conflicts (Claude rebases it onto the base branch and force-pushes with a lease),
 automerge merges once CI is green, nobody requests changes and no review thread is open
 (no approval needed; Claude can pause it for the owner's decision, or merge it itself with
-`merge_pull_request`; Claude turns the switches on when asked, with `set_pr_automation`), and
+`merge_pull_request`; Claude turns the switches on when asked, with `set_pr_automation`), the
+review loop repeats independent reviews and fixes until a review finds nothing above nits
+before automerge may merge, and
 autoclose ends the session and removes its clones when the pull request is merged or closed
 (see [PR automation](#pr-automation)). Dev servers Claude starts become previews on host names
 of their own, opened as links or embedded (see [Previews](#previews-of-dev-servers)).
@@ -1673,6 +1675,9 @@ its branches and tags, and points the existing session clones' `origin` there (s
   (`automerge_held_at`, `automerge_hold_reason`: Claude's question), the head commit GitHub
   refused to merge and why, what a ready head commit waits for
   (`automerge_waiting`), and the head commit the owner was told about stuck threads for;
+  for the review loop: `review_loop`, its phase (`review_loop_state`: `review`, `fix`,
+  `done`), the rounds finished, the diff fingerprint the last round reviewed, failed
+  reviews in a row and why it pauses (`review_loop_paused`);
   for merge queues: the head commit the app or Claude added (`merge_queued_sha`, when, place,
   GitHub's entry state, the merge group's commit) and a removal waiting to be handled (head
   commit and GitHub's reason);
@@ -2109,9 +2114,9 @@ repository on GitHub and attach it.
 
 ## PR automation
 
-Per open pull request of a session the session view (git panel) offers three switches, all
+Per open pull request of a session the session view (git panel) offers four switches, all
 off by default, with what started the last run,
-"Stop autofix" while a run goes on, and what automerge waits for
+"Stop autofix" while a run goes on, where the review loop stands and what automerge waits for
 (`apps/api/src/app/pr-automation`).
 
 - **Autofix**: a failed CI check of the pull request's current head commit, or new review
@@ -2132,6 +2137,25 @@ off by default, with what started the last run,
 - **Automerge** (turns autofix on with it; autofix off turns it off): the app merges the pull
   request itself once it is green, approved and without unresolved review threads; findings
   are worked off by autofix first (see [Automerge](#automerge)).
+- **Review loop** (turns automerge and autofix on with it; either off turns it off): for a
+  pull request the owner is content with. Independent reviews (see
+  [Independent review](#independent-review)) of the session's diff repeat, trigger `loop`:
+  the first round once the turn is over after switching on, the next one after each turn
+  that took up a round's findings and changed the diff. A round with findings above `nit`
+  (the reviewer's fourth, lowest severity: rare edge cases and cosmetics) goes to Claude as
+  usual with a note to fix and push and not to call `request_review`; a round with at most
+  nits satisfies the loop: Claude gets the nits to fix the fitting ones, no further round
+  follows, and automerge merges once the head commit is ready. Until then automerge waits
+  ("review loop round N"), no ready message goes out and `merge_pull_request` asks. Every
+  finished review counts as a round, whoever started it. While Claude waits for the owner's
+  decision (`request_owner_decision`) the loop starts nothing. It pauses (notification
+  "Automerge needs you", kind `loop`) when a turn after a round's findings left the diff
+  unchanged, when its review failed twice in a row (the first failure is retried at once),
+  or when its review was stopped; a finished review (e.g. "Review now") or the owner's next
+  message lets it go on. The owner's message also restarts a satisfied loop (it reviews
+  again after that turn). Only the owner switches it on (not `set_pr_automation`). Logic:
+  `ReviewsService.autoReview`/`loopRound` with `reviews/review-loop.ts`; automerge's
+  gate: `reviewLoopWaiting` in the PR automation.
 
 Claude switches them too, with the tool `set_pr_automation` (repository, pull request,
 `autofix`, `automerge`, `autoclose`; omitted switches stay): for the session's own open pull
