@@ -14,6 +14,11 @@ export const PLAN_USAGE_REFRESH_INTERVAL_MS = 60_000;
  * read again through a probe process (no session needs to run).
  */
 export const LIMITS_STALE_MS = 5 * 60_000;
+/**
+ * How much later a reset must be to mean a new window (not the same one
+ * reported with a slightly different time).
+ */
+const NEW_WINDOW_MIN_SHIFT_MS = 10 * 60_000;
 
 const LABELS: Record<string, string> = {
   five_hour: 'Session (5 hours)',
@@ -222,11 +227,21 @@ export class AccountLimitTracker {
 
   private merge(key: string, update: RateLimitWindow): void {
     const previous = this.windows.get(key);
+    // A later reset means a new window: what was used in the previous one
+    // (e.g. 97 % before it reset) does not carry over.
+    const previousReset = previous?.resetsAt
+      ? Date.parse(previous.resetsAt)
+      : NaN;
+    const updateReset = update.resetsAt ? Date.parse(update.resetsAt) : NaN;
+    const sameWindow = !(updateReset > previousReset + NEW_WINDOW_MIN_SHIFT_MS);
     this.windows.set(key, {
       ...update,
       label: update.label ?? previous?.label ?? null,
-      status: update.status ?? previous?.status ?? null,
-      utilization: update.utilization ?? previous?.utilization ?? null,
+      status: update.status ?? (sameWindow ? previous?.status : null) ?? null,
+      utilization:
+        update.utilization ??
+        (sameWindow ? previous?.utilization : null) ??
+        null,
       resetsAt: update.resetsAt ?? previous?.resetsAt ?? null,
     });
   }

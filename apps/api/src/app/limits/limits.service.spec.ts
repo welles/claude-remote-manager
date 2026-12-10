@@ -37,6 +37,41 @@ describe('AccountLimitTracker', () => {
     });
   });
 
+  it('does not carry the utilization over into the next window', () => {
+    const at = now.getTime();
+    const reset = (ms: number) => Math.floor((at + ms) / 1000);
+    service.updateFromRateLimit(
+      claudeRateLimit({
+        status: 'allowed_warning',
+        rateLimitType: 'five_hour',
+        utilization: 0.97,
+        resetsAt: reset(60_000),
+      }),
+      now,
+    );
+    // The same window reported again without its utilization keeps it.
+    service.updateFromRateLimit(
+      claudeRateLimit({
+        status: 'allowed_warning',
+        rateLimitType: 'five_hour',
+        resetsAt: reset(90_000),
+      }),
+      now,
+    );
+    expect(service.atThreshold(95, [], at)).toBe(true);
+    // After the reset: a new window without a known utilization.
+    service.updateFromRateLimit(
+      claudeRateLimit({
+        status: 'allowed',
+        rateLimitType: 'five_hour',
+        resetsAt: reset(5 * 3_600_000),
+      }),
+      now,
+    );
+    expect(service.get().windows[0].utilization).toBeNull();
+    expect(service.atThreshold(95, [], at + 120_000)).toBe(false);
+  });
+
   it('tells whether a window is at the switch threshold', () => {
     const at = now.getTime();
     const reset = (ms: number) => Math.floor((at + ms) / 1000);
