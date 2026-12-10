@@ -2676,7 +2676,9 @@ short-lived read-only installation token
   requests, issues, checks, statuses, Actions. It cannot comment, approve, merge, resolve
   review threads or change settings; replies on and resolving review threads of the session's
   own pull requests go through the app's tool `reply_to_review_thread` instead. Outside a
-  session it runs `gh` without a token. A `gh`
+  session it runs `gh` without a token. The wrapper runs `gh` without the proxy's
+  `GIT_CONFIG_*` (`git remote -v` would show the proxy's URL, where `gh` finds no GitHub
+  repository); `gh`'s own git calls use its read-only token. A `gh`
   from a Nix shell comes first on the PATH and gets no token; commands that need a user
   (`gh pr status`, `gh auth status`) do not work with installation tokens.
 - Tokens are minted for the session alone (never the API's cached ones), reused for at most

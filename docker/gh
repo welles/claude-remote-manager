@@ -8,4 +8,10 @@ if [ -n "$token" ]; then
   GH_TOKEN="$token"
   export GH_TOKEN
 fi
+# The session's git sends https://github.com/ through the API's git proxy
+# (url.*.insteadOf in GIT_CONFIG_*). gh reads the remotes with
+# `git remote -v`, which would show the proxy's URL, and finds no GitHub
+# repository; its own git calls use its read-only token instead. So gh and
+# the git it runs get the environment without that configuration.
+unset GIT_CONFIG_COUNT
 exec /usr/bin/gh "$@"
