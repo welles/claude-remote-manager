@@ -40,12 +40,14 @@ export function pullRequestDto(pull: PullRequestRecord): PullRequestDto {
         waiting: pull.automergeWaiting,
       },
       reviewLoop: {
-        enabled: pull.reviewLoop,
-        phase: pull.reviewLoop
-          ? ((pull.reviewLoopState as ReviewLoopPhase | null) ?? 'review')
-          : null,
+        enabled: pull.reviewLoop && pull.automerge,
+        phase:
+          pull.reviewLoop && pull.automerge
+            ? ((pull.reviewLoopState as ReviewLoopPhase | null) ?? 'review')
+            : null,
         round: pull.reviewLoopRound,
-        paused: pull.reviewLoop ? pull.reviewLoopPaused : null,
+        paused:
+          pull.reviewLoop && pull.automerge ? pull.reviewLoopPaused : null,
       },
       running: pull.autofixRunning,
       lastRunAt: pull.autofixLastRunAt?.toISOString() ?? null,

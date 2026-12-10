@@ -1499,6 +1499,70 @@ describe('PrAutomationService', () => {
         harness.hooks.reviewLoopChanged = null;
       });
 
+      it('waits for the reviewed state to be pushed before merging', async () => {
+        const { session, pull, clone } = await sessionWithPullRequest();
+        automation.update(session.id, pull.id, { reviewLoop: true });
+        harness.sessions.updatePullRequest(pull.id, {
+          reviewLoopState: 'done',
+          reviewLoopRound: 1,
+        });
+        const head = greenAndApproved(pull);
+        await writeFile(join(clone, 'work.txt'), 'not committed\n');
+        await automation.check(pull.id);
+        expect(harness.github.merges).toHaveLength(0);
+        expect(record(pull).automergeWaiting).toBe(
+          "the session's clone has uncommitted changes the review loop saw",
+        );
+        await expect(
+          automation.mayMergeUnasked(session.id, repositoryId, pull.number),
+        ).resolves.toBeNull();
+
+        // The ready message went to Claude; its turn ends without a push.
+        if (harness.service.get(session.id).status === 'running') {
+          harness.runner.last.emit(resultMessage(10, 0.01));
+          await waitFor(
+            () => harness.service.get(session.id).status === 'waiting',
+          );
+        }
+        // Committed but not pushed.
+        await commitFile(clone, 'work.txt', 'committed');
+        await automation.check(pull.id);
+        expect(harness.github.merges).toHaveLength(0);
+        expect(record(pull).automergeWaiting).toContain(
+          'is not what GitHub has',
+        );
+        expect(
+          harness
+            .eventsOfType(session.id, 'notice')
+            .filter((event) =>
+              event.text.includes('Tell the session to commit and push'),
+            ),
+        ).toHaveLength(1);
+        expect(head).toBeTruthy();
+      });
+
+      it('refuses to start while the pull request is in the merge queue, and stopping autofix ends it', async () => {
+        const { session, pull } = await sessionWithPullRequest();
+        const head = fakePull(pull.number).headSha;
+        harness.sessions.updatePullRequest(pull.id, {
+          headSha: head,
+          mergeQueuedSha: head,
+        });
+        expect(() =>
+          automation.update(session.id, pull.id, { reviewLoop: true }),
+        ).toThrow('is in the merge queue already');
+        harness.sessions.updatePullRequest(pull.id, { mergeQueuedSha: null });
+        automation.update(session.id, pull.id, { reviewLoop: true });
+        harness.sessions.updatePullRequest(pull.id, { autofixRunning: true });
+        await automation.stop(session.id);
+        expect(record(pull)).toMatchObject({
+          autofix: false,
+          automerge: false,
+          reviewLoop: false,
+          reviewLoopState: null,
+        });
+      });
+
       it('keeps automerge and Claude from merging until the loop is satisfied', async () => {
         const { session, pull } = await sessionWithPullRequest();
         automation.update(session.id, pull.id, { reviewLoop: true });

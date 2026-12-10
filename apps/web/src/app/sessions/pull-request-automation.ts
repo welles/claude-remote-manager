@@ -172,7 +172,7 @@ export class PullRequestAutomation {
       case 'fix':
         return `Review loop round ${loop.round}: ${this.agent()} fixes the findings; the next round follows its turn.`;
       default:
-        return `Review loop round ${loop.round + 1} starts once ${this.agent()}'s turn is over.`;
+        return `Review loop round ${loop.round + 1}: the review runs, or starts once ${this.agent()}'s turn is over.`;
     }
   });
   protected readonly trigger = computed(() => {

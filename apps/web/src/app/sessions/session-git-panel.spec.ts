@@ -337,7 +337,7 @@ describe('SessionGitPanel', () => {
       };
       show(looping({ enabled: true, phase: 'review', round: 0 }));
       expect(all('review-loop-state')).toEqual([
-        "Review loop round 1 starts once Claude's turn is over.",
+        "Review loop round 1: the review runs, or starts once Claude's turn is over.",
       ]);
       show(looping({ enabled: true, phase: 'fix', round: 2 }));
       expect(all('review-loop-state')[0]).toContain(

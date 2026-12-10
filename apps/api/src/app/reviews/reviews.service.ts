@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
   Optional,
+  type OnApplicationBootstrap,
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
@@ -121,7 +122,9 @@ function errorText(error: unknown): string {
  * diff.
  */
 @Injectable()
-export class ReviewsService implements OnModuleInit, OnModuleDestroy {
+export class ReviewsService
+  implements OnModuleInit, OnModuleDestroy, OnApplicationBootstrap
+{
   private readonly logger = new Logger('Reviews');
   /** Running reviews by session. */
   private readonly active = new Map<string, ActiveReview>();
@@ -130,10 +133,14 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
   /** Whether each session's turn was over at its last update. */
   private readonly turnOver = new Map<string, boolean>();
   /**
-   * Sessions that were sent the findings of a review loop's round and have
-   * not run a turn since: the loop does not take the diff as unchanged.
+   * Sessions that were sent the findings of a review loop's round (the
+   * message's ID) and have not run a turn with them since: the loop does
+   * not take the diff as unchanged meanwhile.
    */
-  private readonly findingsPending = new Set<string>();
+  private readonly findingsPending = new Map<string, string>();
+  private bootstrapTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Delay of the startup pass over review loops (tests shorten it). */
+  loopStartupDelayMs = 15_000;
   private readonly subscriptions: Subscription[] = [];
   /** A review taking longer is stopped and fails (tests shorten it). */
   timeoutMs = REVIEW_TIMEOUT_MS;
@@ -177,8 +184,50 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  /**
+   * After a restart nothing else starts a review loop's round of an idle
+   * session (no turn ends): a pass over the sessions with a loop does. A
+   * round whose findings were being fixed is reviewed again: whether the
+   * findings were taken up before the restart is not known.
+   */
+  onApplicationBootstrap(): void {
+    this.bootstrapTimer = setTimeout(() => {
+      this.bootstrapTimer = null;
+      this.resumeLoops();
+    }, this.loopStartupDelayMs);
+    this.bootstrapTimer.unref?.();
+  }
+
+  /** See {@link onApplicationBootstrap}. */
+  resumeLoops(): void {
+    if (this.stopped) {
+      return;
+    }
+    const sessions = new Set<string>();
+    for (const pull of this.records.automatedOpenPullRequests()) {
+      if (!pull.reviewLoop || !pull.automerge) {
+        continue;
+      }
+      if (pull.reviewLoopState === 'fix') {
+        this.records.updatePullRequest(pull.id, { reviewLoopState: 'review' });
+      }
+      sessions.add(pull.sessionId);
+    }
+    for (const sessionId of sessions) {
+      if (
+        this.records.get(sessionId) &&
+        this.isTurnOver(this.sessions.get(sessionId))
+      ) {
+        void this.autoReview(sessionId);
+      }
+    }
+  }
+
   onModuleDestroy(): void {
     this.stopped = true;
+    if (this.bootstrapTimer) {
+      clearTimeout(this.bootstrapTimer);
+    }
     for (const subscription of this.subscriptions) {
       subscription.unsubscribe();
     }
@@ -703,11 +752,12 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
           : loop?.kind === 'done'
             ? loopDoneNote(loop.names, loop.round)
             : null;
+      const findingsId = randomUUID();
       if (loop?.kind === 'fix') {
         // Before sending: the turn the message starts takes it up.
-        this.findingsPending.add(sessionId);
+        this.findingsPending.set(sessionId, findingsId);
       }
-      messageId = await this.deliver(current, dto, 'findings', {
+      messageId = await this.deliver(current, dto, 'findings', findingsId, {
         text: [
           findingsMessage(
             findings.length,
@@ -724,7 +774,7 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
       }
     } else if (dto.trigger === 'claude') {
       // Claude waits for the review it asked for: it learns the outcome.
-      messageId = await this.deliver(current, dto, 'result', {
+      messageId = await this.deliver(current, dto, 'result', randomUUID(), {
         text: reviewOutcomeMessage(outcome),
       });
     }
@@ -756,6 +806,7 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
     record: SessionRecord,
     dto: RunningReviewDto,
     what: 'findings' | 'result',
+    id: string,
     message: { text: string; untrusted?: UntrustedContext },
   ): Promise<string | null> {
     const sessionId = record.id;
@@ -770,7 +821,6 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
       });
       return null;
     }
-    const id = randomUUID();
     try {
       await this.sessions.sendMessage(sessionId, {
         id,
@@ -810,8 +860,13 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
       // Archiving ends the session and may remove its clones.
       this.active.get(session.id)?.abort.abort();
     }
-    if (session.status === 'running') {
-      // A turn runs: it takes up the findings sent before.
+    const pending = this.findingsPending.get(session.id);
+    if (
+      pending &&
+      session.status === 'running' &&
+      !this.sessions.messageWaiting(session.id, pending)
+    ) {
+      // A turn runs with the findings sent before.
       this.findingsPending.delete(session.id);
     }
     const over = this.isTurnOver(session);
@@ -876,8 +931,9 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
         if (loop === 'stall') {
           return 'stall';
         }
-        if (loop === 'wait') {
-          // A review now would count as a round of the paused loop.
+        if (loop !== null || loopPullRequests(record).length > 0) {
+          // The loop decides: a review now would count as one of its
+          // rounds (also once it is satisfied: no further round).
           return null;
         }
         return record.reviewMode === 'turn' &&
@@ -939,7 +995,8 @@ export class ReviewsService implements OnModuleInit, OnModuleDestroy {
     error: string | null,
   ): LoopRound | null {
     const pulls = loopPullRequests(record);
-    if (pulls.length === 0 || record.archivedAt !== null) {
+    if (pulls.length === 0 || record.archivedAt !== null || this.stopped) {
+      // Stopped by a shutdown: the round runs again after the restart.
       return null;
     }
     const names = loopNames(pulls);

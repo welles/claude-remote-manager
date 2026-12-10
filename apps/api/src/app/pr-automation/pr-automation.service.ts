@@ -278,7 +278,7 @@ const DECIDING_REVIEW_STATES = new Set([
  * when it does not (off, or satisfied).
  */
 export function reviewLoopWaiting(pull: PullRequestRecord): string | null {
-  if (!pull.reviewLoop || pull.reviewLoopState === 'done') {
+  if (!pull.reviewLoop || !pull.automerge || pull.reviewLoopState === 'done') {
     return null;
   }
   if (pull.reviewLoopPaused) {
@@ -482,6 +482,15 @@ export class PrAutomationService
         `${pull.repositoryName}#${pull.number} is ${pull.state}; the automation works on open pull requests`,
       );
     }
+    if (
+      reviewLoop === true &&
+      pull.mergeQueuedSha !== null &&
+      pull.mergeQueuedSha === pull.headSha
+    ) {
+      throw new ConflictException(
+        `${pull.repositoryName}#${pull.number} is in the merge queue already; remove it from the queue on GitHub first`,
+      );
+    }
     const repository = this.repositories.get(pull.repositoryId);
     if (
       (autofix || autoclose || automerge || reviewLoop) &&
@@ -539,6 +548,18 @@ export class PrAutomationService
       });
     }
     this.records.updatePullRequest(pull.id, patch);
+    if (wantsLoop === true) {
+      // One loop per session: starting it again lifts its pause for the
+      // session's other pull requests too.
+      for (const other of this.requireSession(sessionId).pullRequests) {
+        if (other.id !== pull.id && other.reviewLoop) {
+          this.records.updatePullRequest(other.id, {
+            reviewLoopPaused: null,
+            reviewLoopFailures: 0,
+          });
+        }
+      }
+    }
     this.sessions.publishUpdate(sessionId);
     if (wantsLoop === true) {
       // The first round starts now if the session's turn is over.
@@ -734,6 +755,74 @@ export class PrAutomationService
   }
 
   /**
+   * With a satisfied review loop, what keeps the pull request's head commit
+   * from being what the loop accepted: the session's clone of its branch
+   * has uncommitted changes, or a branch head GitHub does not have (the
+   * reviews saw the clone's working tree). `null` when it does not, or
+   * without a loop or a ready clone.
+   */
+  private async loopUnpushed(pull: PullRequestRecord): Promise<string | null> {
+    if (!pull.reviewLoop || !pull.automerge || !pull.headSha) {
+      return null;
+    }
+    const session = this.records.get(pull.sessionId);
+    const clone = session ? cloneOfPull(session.directories, pull) : undefined;
+    if (!clone || clone.state !== 'ready') {
+      return null;
+    }
+    try {
+      const loss = await this.git.cloneLoss(clone.path, {
+        knownRemoteCommits: [pull.headSha],
+        limit: 1,
+      });
+      if (loss.uncommittedCount > 0) {
+        return `the session's clone has uncommitted changes the review loop saw`;
+      }
+      const head = await this.git.localBranchCommit(
+        clone.path,
+        pull.headBranch,
+      );
+      if (head !== null && head !== pull.headSha) {
+        return `${pull.headBranch} in the session's clone is not what GitHub has (push it)`;
+      }
+      return null;
+    } catch (error) {
+      this.logger.warn(
+        `Could not compare the clone of ${pull.repositoryName}#${pull.number} with GitHub: ${errorText(error)}`,
+      );
+      return 'the session clone could not be read';
+    }
+  }
+
+  /**
+   * Automerge waits because the reviewed state is not on GitHub (see
+   * {@link loopUnpushed}); the owner learns it once per head commit.
+   */
+  private loopNotPushed(
+    pull: PullRequestRecord,
+    headSha: string,
+    reason: string,
+  ): void {
+    this.setWaiting(pull.id, reason);
+    const current = this.records.pullRequest(pull.id);
+    if (!current || current.automergeNotifiedSha === headSha) {
+      return;
+    }
+    this.records.updatePullRequest(pull.id, { automergeNotifiedSha: headSha });
+    this.sessions.recordEvent(pull.sessionId, {
+      type: 'notice',
+      level: 'warning',
+      text: `Automerge of ${pull.repositoryName}#${pull.number} waits: ${reason}. Tell the session to commit and push, or push it yourself.`,
+    });
+    this.notifications.notifyAutomerge(
+      pull.sessionId,
+      pullRequestDto(current),
+      'waiting',
+      reason,
+    );
+  }
+
+  /**
    * Review loops of the session's open pull requests start a round after
    * the turn the owner's message starts: also on an unchanged diff, and
    * when satisfied (new work may have come with the message).
@@ -770,6 +859,8 @@ export class PrAutomationService
       });
     }
     this.sessions.publishUpdate(session.id);
+    // What automerge waits for changed.
+    this.reviewLoopSatisfied(session.id);
   }
 
   /**
@@ -820,8 +911,11 @@ export class PrAutomationService
       this.records.updatePullRequest(pull.id, {
         autofix: false,
         autofixRunning: false,
-        // Automerge works only with autofix.
+        // Automerge works only with autofix, the review loop only with it.
         automerge: false,
+        reviewLoop: false,
+        reviewLoopState: null,
+        reviewLoopPaused: null,
         automergeHeldAt: null,
         automergeHoldReason: null,
         automergeWaiting: null,
@@ -1116,9 +1210,14 @@ export class PrAutomationService
           // the new commit's checks yet.
           this.setWaiting(pull.id, 'no checks reported for the head commit');
         } else {
-          merge = await this.automerge(pull, repository, triggers.headSha);
-          if (merge.kind === 'merged' || merge.kind === 'queued') {
-            return;
+          const unpushed = await this.loopUnpushed(pull);
+          if (unpushed) {
+            this.loopNotPushed(pull, triggers.headSha, unpushed);
+          } else {
+            merge = await this.automerge(pull, repository, triggers.headSha);
+            if (merge.kind === 'merged' || merge.kind === 'queued') {
+              return;
+            }
           }
         }
       } else {
@@ -1430,6 +1529,9 @@ export class PrAutomationService
     if (
       (await this.feedback.unresolvedThreads(repository, number)).length > 0
     ) {
+      return null;
+    }
+    if (await this.loopUnpushed(pull)) {
       return null;
     }
     const current = this.records.pullRequest(pull.id);
