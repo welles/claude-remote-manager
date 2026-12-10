@@ -1047,18 +1047,23 @@ notification (`turn_finished`) reads "Usage limit: …" with how long until it c
   exhausted one; each account is tried at most once until a turn gets through, the user waits,
   continues or changes the account, or the session ends. An account the user chose during the
   turn stands, and one switched to is tried even when its limits cannot be read.
-- **Before the limit:** at the end of a turn (after reading the plan usage again) the app looks
-  at the 5-hour and weekly window of the process's account: at the switch threshold
-  (`GET`/`PATCH /api/accounts/switching`, `{ threshold }`, 50–100, default 95, stored in
-  `app_settings` under `accounts`; Settings → Accounts, "Switch accounts at") or more, it
-  switches the session to the next account in order that is below it, between turns: no
-  continuation, an info notice names both accounts, the next message goes to the new account
-  (the idle process restarts with it, the conversation resumes). Only while the session waits
-  for the user, without a limit wait, and with a process that can restart (no background tasks
-  or previews); a turn that started meanwhile is looked at when it ends. With no account below
-  the threshold, or at 100, it stays until the limit stops a turn (above). The switch at the
-  limit and new sessions without a chosen account prefer accounts below the threshold too, then
-  any whose limits are not exhausted.
+- **Before the limit:** at the end of a turn the app looks at the 5-hour and weekly window of
+  the process's account, with the latest known values (the plan usage is read again after a
+  turn at most once a minute; otherwise the values the stream reported): at the switch
+  threshold (`GET`/`PATCH /api/accounts/switching`, `{ threshold }`, 50–100, default 95,
+  stored in `app_settings` under `accounts`; Settings → Accounts, "Switch accounts at") or
+  more, it switches the session to the next account in order that is below it (and has no
+  exhausted window, also no per-model one), between turns: no continuation, an info notice
+  names both accounts, the next message goes to the new account (the idle process restarts
+  with it, the conversation resumes). Only while the session waits for the user, without a
+  limit wait, and with a process that can restart (no background tasks, no "work" wait of
+  Claude, no previews); a turn that started meanwhile is looked at when it ends. With no
+  account below the threshold, or at 100, it stays until the limit stops a turn (above). The
+  switch at the limit and new sessions without a chosen account prefer accounts below the
+  threshold too, then any whose limits are not exhausted, then the one that resets first. A
+  new session cannot choose an account at the threshold while another account of the
+  provider is below it (409; `AccountDto.blockedForNewSessions`, the new-session form shows it
+  as "near limit" and disabled); when every account is at it, any can be chosen.
 - **When it continues:** at the reset plus a minute. It reads the plan usage first (the probe
   process, as for the limits display): a window of the session still at 100 % (5-hour, weekly,
   or the one that was rejected) means waiting for its new reset; otherwise it continues. A

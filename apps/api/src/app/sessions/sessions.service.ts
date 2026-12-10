@@ -1767,7 +1767,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * below it, the session switches to that one now, between turns, instead
    * of when the limit stops a turn. Only while the session waits for the
    * user with an idle process on that account that can restart (no
-   * background tasks, previews or limit wait); a turn that started
+   * background tasks, a "work" wait, previews or limit wait); a turn that started
    * meanwhile is looked at when it ends. Returns whether it switched.
    */
   private switchAccountNearLimit(live: LiveSession, from: string): boolean {
@@ -1787,8 +1787,10 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       live.starting ||
       live.accountId !== from ||
       this.accountOf(record) !== from ||
-      live.backgroundTasks.size > 0 ||
-      live.backgroundGrace !== null ||
+      // It could not restart with the new account: background tasks, a
+      // "work" wait of Claude (the wake would go to the old process) or
+      // previews keep it. The next turn end looks again.
+      this.keepsProcess(live) ||
       this.keptForPreviews(live.id)
     ) {
       return false;
@@ -1801,7 +1803,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     if (!to) {
       return false;
     }
-    this.changeAccount(live.id, to);
+    // Automatic: the accounts tried since a turn got through still count.
+    this.changeAccount(live.id, to, { automatic: true });
     this.append(live, {
       type: 'notice',
       level: 'info',
@@ -1819,9 +1822,15 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * Claude Code process (the running one closes as soon as it is free,
    * like after `switch_directory`; the conversation resumes).
    */
-  private changeAccount(sessionId: string, accountId: string): void {
-    // The user decides: every account counts again for the next switch.
-    this.limitChains.delete(sessionId);
+  private changeAccount(
+    sessionId: string,
+    accountId: string,
+    { automatic = false }: { automatic?: boolean } = {},
+  ): void {
+    if (!automatic) {
+      // The user decides: every account counts again for the next switch.
+      this.limitChains.delete(sessionId);
+    }
     const before = this.requireRecord(sessionId);
     let updated = this.sessions.update(sessionId, { accountId });
     const live = this.live.get(sessionId);

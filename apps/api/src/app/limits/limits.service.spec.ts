@@ -37,6 +37,53 @@ describe('AccountLimitTracker', () => {
     });
   });
 
+  it('tells whether a window is at the switch threshold', () => {
+    const at = now.getTime();
+    const reset = (ms: number) => Math.floor((at + ms) / 1000);
+    expect(service.atThreshold(95, [], at)).toBe(false);
+    // Unknown utilization does not count.
+    service.updateFromRateLimit(
+      claudeRateLimit({ status: 'allowed', rateLimitType: 'five_hour' }),
+      now,
+    );
+    expect(service.atThreshold(95, [], at)).toBe(false);
+    service.updateFromRateLimit(
+      claudeRateLimit({
+        status: 'allowed_warning',
+        rateLimitType: 'seven_day',
+        utilization: 0.95,
+        resetsAt: reset(86_400_000),
+      }),
+      now,
+    );
+    expect(service.atThreshold(95, [], at)).toBe(true);
+    expect(service.atThreshold(96, [], at)).toBe(false);
+    // A window whose reset passed no longer counts.
+    expect(service.atThreshold(95, [], at + 2 * 86_400_000)).toBe(false);
+    // A per-model window counts at the threshold only when asked for ...
+    service.updateFromRateLimit(
+      claudeRateLimit({
+        status: 'allowed_warning',
+        rateLimitType: 'seven_day_opus',
+        utilization: 0.99,
+        resetsAt: reset(86_400_000),
+      }),
+      now,
+    );
+    expect(service.atThreshold(98, [], at)).toBe(false);
+    expect(service.atThreshold(98, ['seven_day_opus'], at)).toBe(true);
+    // ... but always once it is exhausted.
+    service.updateFromRateLimit(
+      claudeRateLimit({
+        status: 'rejected',
+        rateLimitType: 'seven_day_opus',
+        resetsAt: reset(86_400_000),
+      }),
+      now,
+    );
+    expect(service.atThreshold(100, [], at)).toBe(true);
+  });
+
   it('applies rate limit events (fraction, epoch seconds)', () => {
     service.updateFromRateLimit(
       claudeRateLimit({

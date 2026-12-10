@@ -282,9 +282,16 @@
           '' }}</mat-option
         >
         } @for (account of accounts(); track account.id) {
-        <mat-option [value]="account.id"
+        <mat-option
+          [value]="account.id"
+          [disabled]="account.blockedForNewSessions && accountId !== account.id"
+          [title]="
+            account.blockedForNewSessions
+              ? 'Near its usage limit: new sessions start with another account'
+              : ''
+          "
           >{{ account.name }}{{ account.loggedIn === false ? ' (logged out)' :
-          '' }}</mat-option
+          account.blockedForNewSessions ? ' (near limit)' : '' }}</mat-option
         >
         }
       </mat-select>

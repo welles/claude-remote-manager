@@ -24,6 +24,7 @@ export function accountDto(overrides: Partial<AccountDto> = {}): AccountDto {
       subscriptionType: null,
       updatedAt: null,
     },
+    blockedForNewSessions: false,
     login: null,
     ...overrides,
   };

@@ -547,6 +547,34 @@ describe('NewSessionForm', () => {
     ...overrides,
   });
 
+  it('does not offer accounts near their limit for new sessions', async () => {
+    const { fixture, element } = await render([]);
+    TestBed.inject(AccountsStore).accounts.set([
+      accountDto({ blockedForNewSessions: true }),
+      accountDto({ id: 'a1', name: 'Work', isDefault: false, position: 1 }),
+    ]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    (
+      element.querySelector(
+        '[data-testid="account"] .mat-mdc-select-trigger',
+      ) as HTMLElement
+    ).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const options = [
+      ...document.querySelectorAll<HTMLElement>('mat-option'),
+    ].map((node) => ({
+      text: node.textContent?.trim(),
+      disabled: node.getAttribute('aria-disabled') === 'true',
+    }));
+    expect(options).toContainEqual({
+      text: 'Claude (near limit)',
+      disabled: true,
+    });
+    expect(options).toContainEqual({ text: 'Work', disabled: false });
+  });
+
   it('marks the fields whose values differ from their defaults', async () => {
     const { form, fixture, element } = await render(
       [repository('r1', 'acme/app')],
@@ -600,7 +628,7 @@ describe('NewSessionForm', () => {
     expect(changed()).toEqual([]);
   });
 
-  it("marks values an environment presets as changed, its account too", async () => {
+  it('marks values an environment presets as changed, its account too', async () => {
     const { form, fixture, element } = await render(
       [repository('r1', 'acme/app')],
       [
