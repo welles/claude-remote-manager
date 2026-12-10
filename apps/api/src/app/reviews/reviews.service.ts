@@ -98,7 +98,7 @@ export interface ReviewerChoice {
 /** What a finished review did to the session's review loop. */
 type LoopRound =
   | { kind: 'fix' | 'done'; names: string; round: number }
-  | { kind: 'retry' | 'paused' };
+  | { kind: 'retry' | 'paused' | 'outdated' };
 
 /** A review that runs. */
 interface ActiveReview {
@@ -737,13 +737,23 @@ export class ReviewsService
     if (outcome === 'finished') {
       this.records.update(sessionId, { reviewedDiff: diffFingerprint(diff) });
     }
+    // A round satisfies the loop only for what the session has now: its
+    // turn is over and the diff is still the one reviewed (a turn that ran
+    // meanwhile, e.g. on the owner's message, may have added work).
+    const unchanged =
+      outcome === 'finished' &&
+      satisfies(findings) &&
+      loopPullRequests(current).length > 0
+        ? await this.stillReviewed(sessionId, diffFingerprint(diff))
+        : true;
     const loop = this.loopRound(
-      current,
+      this.records.get(sessionId) ?? current,
       dto,
       outcome,
       findings,
       diffFingerprint(diff),
       error,
+      unchanged,
     );
     if (outcome === 'finished' && findings.length > 0) {
       const note =
@@ -771,6 +781,13 @@ export class ReviewsService
       });
       if (!messageId) {
         this.findingsPending.delete(sessionId);
+        if (loop?.kind === 'fix') {
+          // Claude did not get them: nothing to wait for.
+          this.pauseLoop(
+            this.records.get(sessionId) ?? current,
+            `the findings of round ${loop.round} could not be sent to Claude`,
+          );
+        }
       }
     } else if (dto.trigger === 'claude') {
       // Claude waits for the review it asked for: it learns the outcome.
@@ -993,6 +1010,7 @@ export class ReviewsService
     findings: ReviewFinding[],
     fingerprint: string,
     error: string | null,
+    unchanged = true,
   ): LoopRound | null {
     const pulls = loopPullRequests(record);
     if (pulls.length === 0 || record.archivedAt !== null || this.stopped) {
@@ -1003,6 +1021,26 @@ export class ReviewsService
     if (outcome === 'finished') {
       const round = Math.max(...pulls.map((pull) => pull.reviewLoopRound)) + 1;
       const done = satisfies(findings);
+      if (done && !unchanged) {
+        // Counted, but the loop reviews again once the turn is over.
+        for (const pull of pulls) {
+          this.records.updatePullRequest(pull.id, {
+            reviewLoopState: 'review',
+            reviewLoopRound: round,
+            reviewLoopDiff: fingerprint,
+            reviewLoopFailures: 0,
+            reviewLoopPaused: null,
+          });
+        }
+        this.sessions.recordEvent(record.id, {
+          type: 'notice',
+          level: 'info',
+          text: `Round ${round} of the review loop of ${names} found nothing above nits, but the session changed since it started: the loop reviews again once the turn is over.`,
+        });
+        this.sessions.publishUpdate(record.id);
+        this.hooks.reviewLoopSatisfied?.(record.id);
+        return { kind: 'outdated' };
+      }
       for (const pull of pulls) {
         // A round also ends a pause of the loop (not the owner's question).
         this.records.updatePullRequest(pull.id, {
@@ -1062,6 +1100,27 @@ export class ReviewsService
         : `its review failed twice${error ? ` (${error})` : ''}`,
     );
     return { kind: 'paused' };
+  }
+
+  /**
+   * Whether the session's turn is over and its diff is still the one with
+   * `fingerprint` (`false` when the diff cannot be read).
+   */
+  private async stillReviewed(
+    sessionId: string,
+    fingerprint: string,
+  ): Promise<boolean> {
+    if (!this.isTurnOver(this.sessions.get(sessionId))) {
+      return false;
+    }
+    try {
+      const now = diffFingerprint(await this.diffs.sessionDiff(sessionId));
+      return (
+        now === fingerprint && this.isTurnOver(this.sessions.get(sessionId))
+      );
+    } catch {
+      return false;
+    }
   }
 
   /**

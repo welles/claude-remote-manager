@@ -1008,6 +1008,48 @@ describe('ReviewsService', () => {
       expect(harness.runner.reviews).toHaveLength(2);
     });
 
+    it('is not satisfied by a round that ends while a turn adds work', async () => {
+      const session = await idleSession();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      const id = loopPull(session.id);
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      // The owner gives new work while round 1 runs.
+      await harness.service.sendMessage(session.id, { text: 'More work' });
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      await commitFile(session.cwd, 'work.txt', 'two');
+      harness.runner.reviews[0].finish({
+        output: { summary: null, findings: [] },
+      });
+      await waitFor(
+        () => reviewEvents(session.id, 'review.finished').length > 0,
+      );
+      await waitFor(() => loopOf(id).round === 1);
+      expect(loopOf(id)).toEqual({ state: 'review', round: 1, paused: null });
+      // Once the turn is over, round 2 reviews the new work.
+      harness.runner.last.emit(resultMessage(10, 0.01));
+      await waitFor(() => harness.runner.reviews.length === 2);
+      expect(harness.runner.reviews[1].options.prompt).toContain('+two');
+    });
+
+    it('pauses when the findings could not be sent to Claude', async () => {
+      const session = await idleSession();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      const id = loopPull(session.id);
+      jest
+        .spyOn(harness.service, 'sendMessage')
+        .mockRejectedValueOnce(new Error('not now'));
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      harness.runner.reviews[0].finish({
+        output: { summary: null, findings: [finding] },
+      });
+      await waitFor(() => loopOf(id).paused !== null);
+      expect(loopOf(id).paused).toBe(
+        'the findings of round 1 could not be sent to Claude',
+      );
+    });
+
     it('is satisfied without a message when a round finds nothing', async () => {
       const session = await idleSession();
       await commitFile(session.cwd, 'work.txt', 'one');
