@@ -84,14 +84,6 @@ export function deviceLabel(userAgent: string | undefined): string {
   return system ? `${browser} on ${system}` : browser;
 }
 
-/**
- * Sends notifications over the channels the preferences enable (Web Push,
- * ntfy) and withdraws them when they are no longer current. Nothing is
- * sent about a session that an active client shows (see ViewerPresence).
- *
- * Other parts of the app report their events here; the PR automation
- * (`pr-automation/`) calls {@link notifyAutomerge} and {@link notifyPullRequestClosed}.
- */
 /** Titles of {@link NotificationsService.notifyAutomerge} by kind. */
 const NOTIFY_AUTOMERGE_TITLES = {
   held: 'Automerge waits for your decision',
@@ -100,6 +92,14 @@ const NOTIFY_AUTOMERGE_TITLES = {
   loop: 'Review loop paused',
 } as const;
 
+/**
+ * Sends notifications over the channels the preferences enable (Web Push,
+ * ntfy) and withdraws them when they are no longer current. Nothing is
+ * sent about a session that an active client shows (see ViewerPresence).
+ *
+ * Other parts of the app report their events here; the PR automation
+ * (`pr-automation/`) calls {@link notifyAutomerge} and {@link notifyPullRequestClosed}.
+ */
 @Injectable()
 export class NotificationsService implements OnModuleDestroy {
   private readonly logger = new Logger('Notifications');

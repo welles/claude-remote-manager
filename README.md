@@ -2144,7 +2144,8 @@ off by default, with what started the last run,
   that took up a round's findings and changed the diff. A round with findings above `nit`
   (the reviewer's fourth, lowest severity: rare edge cases and cosmetics) goes to Claude as
   usual with a note to fix and push and not to call `request_review`; a round with at most
-  nits satisfies the loop: Claude gets the nits to fix the fitting ones, no further round
+  nits satisfies the loop (only if the turn is over and the diff is still the one reviewed
+  when it ends; else another round follows the turn): Claude gets the nits to fix the fitting ones, no further round
   follows, and automerge merges once the head commit is ready. Until then automerge waits
   ("review loop round N"), no ready message goes out and `merge_pull_request` asks. Every
   finished review counts as a round, whoever started it. While Claude waits for the owner's
