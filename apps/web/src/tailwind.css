@@ -430,6 +430,15 @@
   font-weight: var(--tw-font-weight, 400);
 }
 
+/*
+ * A text area masked like a password field (a secret's value typed into an
+ * approval). A plain rule, always in the build: it must never depend on a
+ * class name being found in a template.
+ */
+.secret-masked {
+  -webkit-text-security: disc;
+}
+
 /* A hint (`hint-text`): small, muted text without margins (under fields, in panels). */
 @utility hint-text {
   margin: 0;

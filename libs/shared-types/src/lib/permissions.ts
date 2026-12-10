@@ -142,6 +142,37 @@ export interface PullRequestAutomationCall {
   autoclose: boolean | null;
 }
 
+/**
+ * A call of the app's tools for GitHub secrets and variables
+ * (`set_github_secret`, `delete_github_secret`, `set_github_variable`,
+ * `delete_github_variable`) as the approval shows it. Never contains a
+ * secret's value.
+ */
+export interface GitHubSecretCall {
+  action: 'set_secret' | 'delete_secret' | 'set_variable' | 'delete_variable';
+  /** `owner/name`; filled in when Claude omitted it and it is unambiguous. */
+  repository: string | null;
+  /** Actions, a deployment environment, or Dependabot. */
+  store: 'actions' | 'environment' | 'dependabot';
+  /** The environment's name for `store: 'environment'`. */
+  environment: string | null;
+  name: string;
+  /**
+   * Where a secret's value comes from: Claude wrote it into the call
+   * (`claude`), a variable of the session's environment (`environment`),
+   * or the user types it into this dialog (`dialog`; the answer then needs
+   * `secretValue`). `null` for variables and deletions.
+   */
+  valueSource: 'claude' | 'environment' | 'dialog' | null;
+  /** For `valueSource: 'environment'`: the variable's name. */
+  environmentVariable: string | null;
+  /** For variables: the value (variables are not secret). */
+  value: string | null;
+}
+
+/** Longest value of a GitHub secret or variable (GitHub's limit, 48 KB). */
+export const MAX_GITHUB_SECRET_VALUE_LENGTH = 48 * 1024;
+
 /** Longest reply `reply_to_review_thread` takes. */
 export const MAX_REVIEW_REPLY_LENGTH = 65_536;
 
@@ -190,6 +221,7 @@ export type PlanApprovalMode = 'default' | 'acceptEdits';
  *   or `deny` (no answer) with an optional message.
  * - `plan`: `allow` with `mode` to continue in (default `default`), or
  *   `deny` to keep planning, with optional feedback.
+ * - a GitHub secret typed into the dialog: `allow` with `secretValue`.
  */
 export interface PermissionResponse {
   decision: 'allow' | 'deny';
@@ -197,6 +229,13 @@ export interface PermissionResponse {
   message?: string;
   answers?: Record<string, string>;
   mode?: PlanApprovalMode;
+  /**
+   * For a GitHub secret whose value the user types into the dialog
+   * (`githubSecret.valueSource === 'dialog'`): the value, needed to allow.
+   * It goes to GitHub encrypted and is never stored, logged or shown to
+   * Claude.
+   */
+  secretValue?: string;
 }
 
 /** Labels and explanations of the permission modes offered in the UI. */

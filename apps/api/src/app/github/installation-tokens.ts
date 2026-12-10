@@ -11,7 +11,11 @@ export type GitHubPermission =
   | 'issues'
   | 'checks'
   | 'statuses'
-  | 'actions';
+  | 'actions'
+  | 'secrets'
+  | 'environments'
+  | 'dependabot_secrets'
+  | 'actions_variables';
 
 export type GitHubPermissionSet = Partial<
   Record<GitHubPermission, 'read' | 'write'>

@@ -53,6 +53,22 @@ const REQUIRED: Record<
     access: 'read',
     usedFor: 'logs of failed GitHub Actions jobs (autofix)',
   },
+  secrets: {
+    access: 'write',
+    usedFor: "Claude's tools for Actions secrets",
+  },
+  environments: {
+    access: 'write',
+    usedFor: "Claude's tools for secrets and variables of environments",
+  },
+  dependabot_secrets: {
+    access: 'write',
+    usedFor: "Claude's tools for Dependabot secrets",
+  },
+  actions_variables: {
+    access: 'write',
+    usedFor: "Claude's tools for Actions variables",
+  },
 };
 
 export const REQUIRED_PERMISSIONS: readonly RequiredPermission[] =

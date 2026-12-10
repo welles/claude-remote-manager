@@ -1,3 +1,4 @@
+import sodium from 'libsodium-wrappers';
 import { execFileSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -105,6 +106,11 @@ describe('session integrations (tools, memory, pushes)', () => {
       'merge_pull_request',
       'set_pr_automation',
       'request_owner_decision',
+      'list_github_secrets',
+      'set_github_secret',
+      'delete_github_secret',
+      'set_github_variable',
+      'delete_github_variable',
       'set_session_title',
       'set_waiting_state',
       'add_repository',
@@ -317,6 +323,108 @@ describe('session integrations (tools, memory, pushes)', () => {
     expect(harness.service.get(session.id).pullRequests).toEqual([
       expect.objectContaining({ createdBy: 'claude', title: 'Add work' }),
     ]);
+  });
+
+  it('uses a typed secret value only for its own call, once', async () => {
+    const repository = await githubRepository();
+    const session = await start(repository.id);
+    await sodium.ready;
+    const keys = sodium.crypto_box_keypair();
+    const sent: string[] = [];
+    harness.github.intercept = (request) => {
+      if (/\/actions\/secrets\/public-key$/.test(request.path)) {
+        return new Response(
+          JSON.stringify({
+            key_id: 'k',
+            key: sodium.to_base64(
+              keys.publicKey,
+              sodium.base64_variants.ORIGINAL,
+            ),
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (
+        request.method === 'PUT' &&
+        /\/actions\/secrets\//.test(request.path)
+      ) {
+        const body = request.body as { encrypted_value: string };
+        sent.push(
+          sodium.to_string(
+            sodium.crypto_box_seal_open(
+              sodium.from_base64(
+                body.encrypted_value,
+                sodium.base64_variants.ORIGINAL,
+              ),
+              keys.publicKey,
+              keys.privateKey,
+            ),
+          ),
+        );
+        return new Response(null, { status: 201 });
+      }
+      return undefined;
+    };
+    const call = {
+      action: 'set_secret' as const,
+      repository: 'alice/app',
+      store: 'actions' as const,
+      environment: null,
+      name: 'TOKEN',
+      valueSource: 'dialog' as const,
+      environmentVariable: null,
+      value: null,
+    };
+    const input = { name: 'TOKEN', ask_user: true };
+    const set = (toolUseId: string | null) =>
+      tool('set_github_secret').handler(input, { toolUseId });
+
+    harness.support.grantSecretValue(session.id, 'tu-1', call, 'first');
+    // Another call does not get it.
+    expect(await set('tu-2')).toMatchObject({
+      isError: true,
+      text: expect.stringContaining('no value was entered'),
+    });
+    expect(await set('tu-1')).toMatchObject({
+      text: expect.stringContaining('Created the secret TOKEN'),
+    });
+    // Used once.
+    expect(await set('tu-1')).toMatchObject({ isError: true });
+    expect(sent).toEqual(['first']);
+
+    // Without a tool use: only the one value for exactly this secret.
+    harness.support.grantSecretValue(session.id, 'tu-3', call, 'second');
+    expect(await set(null)).toMatchObject({
+      text: expect.stringContaining('Created'),
+    });
+    harness.support.grantSecretValue(session.id, 'tu-4', call, 'a');
+    harness.support.grantSecretValue(session.id, 'tu-5', call, 'b');
+    expect(await set(null)).toMatchObject({ isError: true });
+    harness.support.grantSecretValue(
+      session.id,
+      'tu-6',
+      { ...call, name: 'OTHER' },
+      'c',
+    );
+    harness.support.toolFinished(session.id, 'tu-4');
+    harness.support.toolFinished(session.id, 'tu-5');
+    expect(await set(null)).toMatchObject({ isError: true });
+    expect(sent).toEqual(['first', 'second']);
+
+    // A finished call's value is gone, used or not.
+    harness.support.grantSecretValue(session.id, 'tu-7', call, 'late');
+    harness.support.toolFinished(session.id, 'tu-7');
+    expect(await set('tu-7')).toMatchObject({ isError: true });
+    // So is one of a call refused before it reached GitHub.
+    harness.support.grantSecretValue(session.id, 'tu-8', call, 'refused');
+    expect(
+      await tool('set_github_secret').handler(
+        { ...input, repository: 'bob/other' },
+        { toolUseId: 'tu-8' },
+      ),
+    ).toMatchObject({ isError: true });
+    expect(await set('tu-8')).toMatchObject({ isError: true });
+    expect(sent).toEqual(['first', 'second']);
   });
 
   describe('reply_to_review_thread', () => {

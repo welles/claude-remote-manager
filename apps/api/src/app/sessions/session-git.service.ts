@@ -184,6 +184,29 @@ export class SessionGitService {
     private readonly github: GitHubService,
   ) {}
 
+  /**
+   * The installation, GitHub ID and `owner/name` of a repository of the
+   * session (as `repositoryOf` of the app's tools found it); 409 when it
+   * is not registered from GitHub.
+   */
+  githubRepository(repositoryId: string): {
+    installationId: number;
+    repositoryId: number;
+    fullName: string;
+  } {
+    const repository = this.repositories.get(repositoryId);
+    if (!repository || !isGitHubRepository(repository)) {
+      throw new ConflictException(
+        'This needs a repository registered from GitHub',
+      );
+    }
+    return {
+      installationId: repository.githubInstallationId,
+      repositoryId: repository.githubRepositoryId,
+      fullName: `${repository.owner}/${repository.name}`,
+    };
+  }
+
   /** A session; 404 if it does not exist. */
   sessionRecord(sessionId: string): SessionRecord {
     const session = this.sessions.get(sessionId);

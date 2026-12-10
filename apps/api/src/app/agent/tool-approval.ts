@@ -4,6 +4,7 @@ import type {
 } from './agent-events';
 import type {
   FileDiff,
+  GitHubSecretCall,
   GitPushAnalysis,
   PermissionRequestEvent,
   PermissionResolutionCause,
@@ -53,6 +54,11 @@ export interface ToolApprovalRequest {
   pullRequestMerge?: PullRequestMergeCall | null;
   /** For the app's `set_pr_automation` tool: the switches it sets. */
   pullRequestAutomation?: PullRequestAutomationCall | null;
+  /**
+   * For the app's tools for GitHub secrets and variables: what would be
+   * set or deleted (never a secret's value).
+   */
+  githubSecret?: GitHubSecretCall | null;
   /** For the app's `add_repository` tool: what it would add (checked). */
   repositoryAddition?: RepositoryAdditionCall | null;
   /** For file changes: the change it would make. */
@@ -71,6 +77,12 @@ export interface ToolApprovalRequest {
 /** The answer for Claude Code plus how the request was resolved. */
 export type ToolApprovalDecision = AgentApprovalResult & {
   resolution: PermissionResolvedInput;
+  /**
+   * The value the user typed for a GitHub secret (`githubSecret.valueSource
+   * === 'dialog'`), only when allowed. Never part of `resolution` or the
+   * tool's input.
+   */
+  secretValue?: string;
 };
 
 /**

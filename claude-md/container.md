@@ -43,6 +43,10 @@ sessions.
   `merge_pull_request` (only when the user asked you to, or automerge is on for the pull
   request; where the base branch requires a merge queue, it adds the pull request to the
   queue instead), turn on autofix, automerge or autoclose of them with the tool `set_pr_automation`
-  (only when the user asked you to), and tell the user what else needs doing. Use the
+  (only when the user asked you to), manage Actions, environment and Dependabot secrets and
+  variables with `list_github_secrets`, `set_github_secret`, `delete_github_secret`,
+  `set_github_variable` and `delete_github_variable` (for tokens and keys let the user type the
+  value with `ask_user: true` or take it from the environment with `from_env`), and tell the
+  user what else needs doing. Use the
   image's `gh` (a `gh` from a Nix shell gets no token); commands that need a user, such as
   `gh pr status`, do not work.

@@ -24,6 +24,7 @@ export const PERMISSION_ANSWER_FIELDS = [
   'message',
   'answers',
   'mode',
+  'secretValue',
 ] as const;
 /** Fields of `UpdateSessionRequest`. */
 export const SESSION_UPDATE_FIELDS = [

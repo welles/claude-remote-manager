@@ -16,6 +16,7 @@ import type {
   PermissionResolvedInput,
   ToolApprovalRequest,
 } from '../agent/tool-approval';
+import { MAX_GITHUB_SECRET_VALUE_LENGTH } from '@claude-remote-manager/shared-types';
 import {
   optionalEnum,
   optionalString,
@@ -178,6 +179,7 @@ export function describeRequest(
     reviewThreadReply: request.reviewThreadReply ?? null,
     pullRequestMerge: request.pullRequestMerge ?? null,
     pullRequestAutomation: request.pullRequestAutomation ?? null,
+    githubSecret: request.githubSecret ?? null,
     sessionAllow: offer,
     questions: kind === 'question' ? parseQuestions(request.input) : null,
     plan: kind === 'plan' ? planText(request.input) : null,
@@ -266,7 +268,12 @@ export function resolveResponse(
   input: Record<string, unknown>,
   updates: AgentPermissionUpdate[],
   raw: unknown,
-): { result: AgentApprovalResult; resolution: PermissionResolvedInput } {
+): {
+  result: AgentApprovalResult;
+  resolution: PermissionResolvedInput;
+  /** See `ToolApprovalDecision.secretValue`. */
+  secretValue?: string;
+} {
   const body = requireObject(raw);
   const decision = optionalEnum(body, 'decision', ['allow', 'deny'] as const);
   if (!decision) {
@@ -343,7 +350,9 @@ export function resolveResponse(
     }
     default: {
       const session = scope === 'session';
+      const secretValue = dialogSecretValue(event, body['secretValue']);
       return {
+        ...(secretValue === undefined ? {} : { secretValue }),
         result: {
           behavior: 'allow',
           updatedInput: input,
@@ -359,6 +368,36 @@ export function resolveResponse(
       };
     }
   }
+}
+
+/**
+ * The value typed for a GitHub secret whose request asks for it (required
+ * to allow); refused for any other request. Kept as typed (no trimming:
+ * whitespace may belong to the secret).
+ */
+function dialogSecretValue(
+  event: PermissionRequestInput,
+  raw: unknown,
+): string | undefined {
+  const wanted = event.githubSecret?.valueSource === 'dialog';
+  if (!wanted) {
+    if (raw !== undefined) {
+      throw new BadRequestException('This request takes no secret value');
+    }
+    return undefined;
+  }
+  if (typeof raw !== 'string' || raw.length === 0) {
+    throw new BadRequestException(
+      'Enter the value of the secret to allow this request',
+    );
+  }
+  // GitHub's limit is in bytes.
+  if (Buffer.byteLength(raw, 'utf8') > MAX_GITHUB_SECRET_VALUE_LENGTH) {
+    throw new BadRequestException(
+      "The secret's value is larger than GitHub's limit of 48 KB",
+    );
+  }
+  return raw;
 }
 
 /**

@@ -24,6 +24,7 @@ import type {
   PermissionResponse,
   PullRequestCall,
   PullRequestAutomationCall,
+  GitHubSecretCall,
   PullRequestMergeCall,
   ReviewThreadReplyCall,
   SessionAllowOffer,
@@ -295,6 +296,12 @@ export interface PermissionRequestEvent extends SessionEventBase {
    * switches it sets (absent from older servers).
    */
   pullRequestAutomation?: PullRequestAutomationCall | null;
+  /**
+   * For the app's tools for GitHub secrets and variables: what would be
+   * set or deleted where, and where a secret's value comes from (never the
+   * value itself; absent from older servers).
+   */
+  githubSecret?: GitHubSecretCall | null;
   /**
    * For file changes (`Edit`, `Write`, `NotebookEdit`): the change it would
    * make, against the file's current content where it could be read

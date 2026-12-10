@@ -35,6 +35,12 @@ import {
   isGitPushCommand,
 } from './app-tools';
 import { SessionAutomationHooks } from './session-automation-hooks';
+import { GitHubSecrets } from '../github/github-secrets';
+import {
+  githubSecretTools,
+  type DialogValueMatch,
+} from './github-secret-tools';
+import type { GitHubSecretCall } from '@claude-remote-manager/shared-types';
 import { SessionGitService } from './session-git.service';
 import { SessionGitHubTokensService } from './session-github-tokens.service';
 import { workingDirectoryOf, type SessionRecord } from './session.repository';
@@ -88,6 +94,14 @@ interface MergeGrant {
   repositoryId: string;
   number: number;
   headSha: string;
+}
+
+/** A secret's value the user typed into an approval dialog, for one call. */
+interface SecretValueGrant {
+  toolUseId: string;
+  /** The call as the user approved it. */
+  call: GitHubSecretCall;
+  value: string;
 }
 
 /** What a process about to start needs of the app's tools. */
@@ -178,6 +192,23 @@ export abstract class SessionAgentSupport {
   dropMergeGrant(sessionId: string, toolUseId: string): void {
     void sessionId;
     void toolUseId;
+  }
+  /**
+   * The value the user typed into the approval dialog of a
+   * `set_github_secret` call (tool use `toolUseId`, as `call` showed it):
+   * kept in memory for that one call, never logged, dropped once the call
+   * finishes (or the process ends).
+   */
+  grantSecretValue(
+    sessionId: string,
+    toolUseId: string,
+    call: GitHubSecretCall,
+    value: string,
+  ): void {
+    void sessionId;
+    void toolUseId;
+    void call;
+    void value;
   }
 }
 
@@ -294,6 +325,8 @@ export class SessionAgentSupportService extends SessionAgentSupport {
   private readonly resolveGrants = new Map<string, ResolveGrant[]>();
   /** Merges allowed unasked (automerge), by session. */
   private readonly mergeGrants = new Map<string, MergeGrant[]>();
+  /** Secret values typed into approval dialogs, by session. */
+  private readonly secretValues = new Map<string, SecretValueGrant[]>();
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -310,6 +343,8 @@ export class SessionAgentSupportService extends SessionAgentSupport {
     private readonly environments?: EnvironmentsService,
     @Optional()
     private readonly environmentFiles?: EnvironmentFiles,
+    @Optional()
+    private readonly githubSecrets?: GitHubSecrets,
   ) {
     super();
   }
@@ -407,6 +442,23 @@ export class SessionAgentSupportService extends SessionAgentSupport {
       this.mergePullRequestTool(sessionId),
       this.setPrAutomationTool(sessionId),
       this.requestOwnerDecisionTool(sessionId),
+      ...githubSecretTools(sessionId, {
+        secrets: this.githubSecrets ?? null,
+        repositoryOf: (id, name) => this.repositoryOf(id, name),
+        githubRepository: (repositoryId) =>
+          this.sessionGit.githubRepository(repositoryId),
+        environmentVariable: (id, name) => {
+          const record = this.sessionGit.sessionRecord(id);
+          const variables = this.environments?.forLaunch(
+            record.environmentId,
+          )?.variables;
+          return variables && Object.hasOwn(variables, name)
+            ? variables[name]
+            : undefined;
+        },
+        takeDialogValue: (id, toolUseId, match) =>
+          this.takeSecretValue(id, toolUseId, match),
+      }),
     ];
     const previews = this.previews
       ? [
@@ -455,6 +507,8 @@ export class SessionAgentSupportService extends SessionAgentSupport {
   }
 
   toolFinished(sessionId: string, toolUseId: string): void {
+    // A typed secret value is for its one call, used or not.
+    this.dropSecretValue(sessionId, toolUseId);
     const pushes = this.pushes.get(sessionId);
     if (pushes?.delete(toolUseId)) {
       if (pushes.size === 0) {
@@ -468,6 +522,7 @@ export class SessionAgentSupportService extends SessionAgentSupport {
     this.pushes.delete(sessionId);
     this.resolveGrants.delete(sessionId);
     this.mergeGrants.delete(sessionId);
+    this.secretValues.delete(sessionId);
     this.githubTokens?.release(sessionId);
     this.releaseEnvironmentFiles(sessionId);
   }
@@ -1175,6 +1230,70 @@ export class SessionAgentSupportService extends SessionAgentSupport {
       if (grants.length === 0) {
         this.mergeGrants.delete(sessionId);
       }
+    }
+  }
+
+  override grantSecretValue(
+    sessionId: string,
+    toolUseId: string,
+    call: GitHubSecretCall,
+    value: string,
+  ): void {
+    let grants = this.secretValues.get(sessionId);
+    if (!grants) {
+      grants = [];
+      this.secretValues.set(sessionId, grants);
+    }
+    grants.push({ toolUseId, call, value });
+  }
+
+  /**
+   * The typed value for this call, taken out of the list: by its tool use;
+   * without one only when exactly one value waits for the same secret
+   * (name, repository and where), never a guess.
+   */
+  private takeSecretValue(
+    sessionId: string,
+    toolUseId: string | null,
+    match: DialogValueMatch | null,
+  ): string | undefined {
+    const grants = this.secretValues.get(sessionId) ?? [];
+    let index = -1;
+    if (toolUseId) {
+      index = grants.findIndex((grant) => grant.toolUseId === toolUseId);
+    } else if (match) {
+      const same = (a: string | null, b: string | null) =>
+        (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
+      const fits = grants.flatMap((grant, position) =>
+        same(grant.call.name.trim(), match.name) &&
+        same(grant.call.repository, match.fullName) &&
+        grant.call.store === match.target.store &&
+        (grant.call.environment ?? null) === match.target.environment
+          ? [position]
+          : [],
+      );
+      index = fits.length === 1 ? fits[0] : -1;
+    }
+    if (index < 0) {
+      return undefined;
+    }
+    const [grant] = grants.splice(index, 1);
+    if (grants.length === 0) {
+      this.secretValues.delete(sessionId);
+    }
+    return grant.value;
+  }
+
+  private dropSecretValue(sessionId: string, toolUseId: string): void {
+    const grants = this.secretValues.get(sessionId);
+    if (!grants) {
+      return;
+    }
+    const left = grants.filter((grant) => grant.toolUseId !== toolUseId);
+    if (left.length === 0) {
+      this.secretValues.delete(sessionId);
+    } else if (left.length !== grants.length) {
+      this.secretValues.set(sessionId, left);
     }
   }
 

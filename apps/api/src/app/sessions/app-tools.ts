@@ -29,6 +29,39 @@ export const MERGE_PULL_REQUEST_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${MERGE_PUL
 export const SET_PR_AUTOMATION_TOOL = 'set_pr_automation';
 export const SET_PR_AUTOMATION_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${SET_PR_AUTOMATION_TOOL}`;
 /**
+ * The app's tools for secrets and variables of the session's GitHub
+ * repositories (Actions, deployment environments, Dependabot), done by the
+ * backend with installation tokens (`gh` stays read-only). Listing and
+ * setting ask as the permission mode says; deleting, and a secret whose
+ * value the user types into the dialog, always ask (see
+ * `SessionsService`).
+ */
+export const LIST_GITHUB_SECRETS_TOOL = 'list_github_secrets';
+export const LIST_GITHUB_SECRETS_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${LIST_GITHUB_SECRETS_TOOL}`;
+export const SET_GITHUB_SECRET_TOOL = 'set_github_secret';
+export const SET_GITHUB_SECRET_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${SET_GITHUB_SECRET_TOOL}`;
+export const DELETE_GITHUB_SECRET_TOOL = 'delete_github_secret';
+export const DELETE_GITHUB_SECRET_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${DELETE_GITHUB_SECRET_TOOL}`;
+export const SET_GITHUB_VARIABLE_TOOL = 'set_github_variable';
+export const SET_GITHUB_VARIABLE_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${SET_GITHUB_VARIABLE_TOOL}`;
+export const DELETE_GITHUB_VARIABLE_TOOL = 'delete_github_variable';
+export const DELETE_GITHUB_VARIABLE_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${DELETE_GITHUB_VARIABLE_TOOL}`;
+/**
+ * What each changing tool for GitHub secrets and variables does, by the
+ * name Claude Code reports.
+ */
+export const GITHUB_SECRET_ACTIONS: Readonly<
+  Record<
+    string,
+    'set_secret' | 'delete_secret' | 'set_variable' | 'delete_variable'
+  >
+> = {
+  [SET_GITHUB_SECRET_TOOL_NAME]: 'set_secret',
+  [DELETE_GITHUB_SECRET_TOOL_NAME]: 'delete_secret',
+  [SET_GITHUB_VARIABLE_TOOL_NAME]: 'set_variable',
+  [DELETE_GITHUB_VARIABLE_TOOL_NAME]: 'delete_variable',
+};
+/**
  * The app's tool that adds a repository to the running session, see
  * `RepositoryAdditions`.
  */

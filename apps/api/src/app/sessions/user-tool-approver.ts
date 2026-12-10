@@ -80,13 +80,13 @@ export class UserToolApprover extends ToolApprover {
     if (!entry || entry.sessionId !== sessionId) {
       return null;
     }
-    const { result, resolution } = resolveResponse(
+    const { result, resolution, secretValue } = resolveResponse(
       entry.event,
       entry.input,
       entry.updates,
       response,
     );
-    this.finish(requestId, entry, result, resolution);
+    this.finish(requestId, entry, result, resolution, secretValue);
     return resolution;
   }
 
@@ -137,10 +137,15 @@ export class UserToolApprover extends ToolApprover {
     entry: PendingRequest,
     result: AgentApprovalResult,
     resolution: PermissionResolvedInput,
+    secretValue?: string,
   ): void {
     this.pending.delete(requestId);
     // The resolution is logged before Claude Code continues.
     entry.onResolve(resolution);
-    entry.settle({ ...result, resolution });
+    entry.settle({
+      ...result,
+      resolution,
+      ...(secretValue === undefined ? {} : { secretValue }),
+    });
   }
 }

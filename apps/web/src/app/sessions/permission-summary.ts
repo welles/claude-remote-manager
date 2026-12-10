@@ -123,6 +123,13 @@ export function requestSummary(
         action = 'Merge a pull request';
       } else if (request.pullRequestAutomation) {
         action = 'Switch the automation of a pull request';
+      } else if (request.githubSecret) {
+        action = {
+          set_secret: 'Set a GitHub secret',
+          delete_secret: 'Delete a GitHub secret',
+          set_variable: 'Set a GitHub variable',
+          delete_variable: 'Delete a GitHub variable',
+        }[request.githubSecret.action];
       } else if (request.reviewThreadReply) {
         const reply = request.reviewThreadReply;
         action =
@@ -140,6 +147,7 @@ export function requestSummary(
         !request.reviewThreadReply &&
         !request.pullRequestMerge &&
         !request.pullRequestAutomation &&
+        !request.githubSecret &&
         Object.keys(input).length > 0
       ) {
         add('Input', JSON.stringify(input, null, 2), true);

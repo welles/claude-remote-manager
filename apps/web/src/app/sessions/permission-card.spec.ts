@@ -52,6 +52,125 @@ describe('PermissionCard', () => {
     expect(answers).toEqual([{ decision: 'allow' }]);
   });
 
+  it('masks the text area for a secret where the browser can', async () => {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
+    Object.defineProperty(globalThis, 'CSS', {
+      configurable: true,
+      value: { supports: () => true },
+    });
+    try {
+      const element = await render(
+        permissionRequest({
+          toolName: 'mcp__crm__set_github_secret',
+          title: null,
+          input: { name: 'KEY', ask_user: true },
+          githubSecret: {
+            action: 'set_secret',
+            repository: 'alice/app',
+            store: 'actions',
+            environment: null,
+            name: 'KEY',
+            valueSource: 'dialog',
+            environmentVariable: null,
+            value: null,
+          },
+        }),
+      );
+      const field = () =>
+        element.querySelector('[data-testid="secret-value"]') as HTMLElement;
+      expect(field().tagName).toBe('TEXTAREA');
+      expect(field().classList.contains('secret-masked')).toBe(true);
+      (
+        element.querySelector(
+          '[data-testid="secret-show"] input',
+        ) as HTMLInputElement
+      ).click();
+      await fixture.whenStable();
+      expect(field().tagName).toBe('TEXTAREA');
+      expect(field().classList.contains('secret-masked')).toBe(false);
+    } finally {
+      if (saved) {
+        Object.defineProperty(globalThis, 'CSS', saved);
+      } else {
+        delete (globalThis as { CSS?: unknown }).CSS;
+      }
+    }
+  });
+
+  it('asks for the value of a GitHub secret and sends it only with allow', async () => {
+    const element = await render(
+      permissionRequest({
+        toolName: 'mcp__crm__set_github_secret',
+        title: null,
+        input: { name: 'API_TOKEN', ask_user: true },
+        githubSecret: {
+          action: 'set_secret',
+          repository: 'alice/app',
+          store: 'environment',
+          environment: 'production',
+          name: 'API_TOKEN',
+          valueSource: 'dialog',
+          environmentVariable: null,
+          value: null,
+        },
+      }),
+    );
+    expect(element.textContent).toContain('Set a GitHub secret');
+    expect(
+      element.querySelector('[data-testid="secret-store"]')?.textContent,
+    ).toContain('Environment "production"');
+    expect(
+      element.querySelector('[data-testid="secret-source"]')?.textContent,
+    ).toContain('you enter it below');
+    // The raw input is not shown.
+    expect(element.textContent).not.toContain('ask_user');
+    const allow = element.querySelector(
+      '[data-testid="allow"]',
+    ) as HTMLButtonElement;
+    expect(allow.disabled).toBe(true);
+    const field = element.querySelector('[data-testid="secret-value"]') as
+      | HTMLTextAreaElement
+      | HTMLInputElement;
+    // Masked until shown: a masked text area, or a password field where
+    // the browser cannot mask one.
+    expect(
+      field.classList.contains('secret-masked') ||
+        (field as unknown as HTMLInputElement).type === 'password',
+    ).toBe(true);
+    await type(element, 'secret-value', ' pa55 word ');
+    expect(allow.disabled).toBe(false);
+    await click(element, 'allow');
+    expect(answers).toEqual([
+      { decision: 'allow', secretValue: ' pa55 word ' },
+    ]);
+  });
+
+  it('shows where a secret value comes from and a variable value', async () => {
+    const element = await render(
+      permissionRequest({
+        toolName: 'mcp__crm__set_github_secret',
+        title: null,
+        input: { name: 'KEY', from_env: 'DEPLOY_KEY' },
+        githubSecret: {
+          action: 'set_secret',
+          repository: 'alice/app',
+          store: 'actions',
+          environment: null,
+          name: 'KEY',
+          valueSource: 'environment',
+          environmentVariable: 'DEPLOY_KEY',
+          value: null,
+        },
+      }),
+    );
+    expect(
+      element.querySelector('[data-testid="secret-source"]')?.textContent,
+    ).toContain('DEPLOY_KEY');
+    expect(element.querySelector('[data-testid="secret-value"]')).toBeNull();
+    await click(element, 'allow');
+    expect(answers).toEqual([{ decision: 'allow' }]);
+  });
+
   it('shows which repository Claude wants to add, from where and why, as plain text', async () => {
     const element = await render(
       permissionRequest({

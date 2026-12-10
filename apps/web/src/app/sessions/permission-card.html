@@ -251,7 +251,91 @@
       </div>
       } }
     </dl>
-    } @if (r.repositoryAddition; as add) {
+    } @if (r.githubSecret; as secret) {
+    <dl class="field-list" data-testid="github-secret">
+      <div>
+        <dt>Repository</dt>
+        <dd><code>{{ secret.repository ?? 'not named' }}</code></dd>
+      </div>
+      <div>
+        <dt>Where</dt>
+        <dd data-testid="secret-store">{{ secretStore(secret) }}</dd>
+      </div>
+      <div>
+        <dt>Name</dt>
+        <dd><code data-testid="secret-name">{{ secret.name }}</code></dd>
+      </div>
+      @if (secret.action === 'set_variable') {
+      <div>
+        <dt>Value</dt>
+        <dd><pre data-testid="variable-value">{{ secret.value }}</pre></dd>
+      </div>
+      } @else if (secret.action === 'set_secret') {
+      <div>
+        <dt>Value</dt>
+        <dd data-testid="secret-source">
+          @switch (secret.valueSource) { @case ('claude') { written by {{
+          agent() }} (in the conversation) } @case ('environment') { from the
+          environment variable
+          <code>{{ secret.environmentVariable }}</code> (not in the
+          conversation) } @case ('dialog') { you enter it below ({{ agent() }}
+          does not see it) } @default { not given } }
+        </dd>
+      </div>
+      }
+    </dl>
+    @if (secret.valueSource === 'dialog') {
+    <mat-form-field
+      appearance="outline"
+      class="w-full"
+      subscriptSizing="dynamic"
+    >
+      <mat-label>Value of {{ secret.name }}</mat-label>
+      @if (secretShown() || textMaskable) {
+      <!-- Multi-line values (keys) fit; masked while not shown. -->
+      <textarea
+        matInput
+        [class.secret-masked]="!secretShown()"
+        [value]="secretValue()"
+        (input)="onSecretValue($event)"
+        autocomplete="off"
+        spellcheck="false"
+        cdkTextareaAutosize
+        cdkAutosizeMinRows="1"
+        cdkAutosizeMaxRows="6"
+        data-testid="secret-value"
+      ></textarea>
+      } @else {
+      <!-- Browsers that cannot mask a text area: a password field. -->
+      <input
+        matInput
+        type="password"
+        [value]="secretValue()"
+        (input)="onSecretValue($event)"
+        autocomplete="off"
+        data-testid="secret-value"
+      />
+      }
+    </mat-form-field>
+    @if (!textMaskable) {
+    <p class="hint-text">
+      For a value of several lines (e.g. a key), show it to paste it.
+    </p>
+    }
+    <mat-checkbox
+      [checked]="secretShown()"
+      (change)="secretShown.set($event.checked)"
+      data-testid="secret-show"
+      >Show the value</mat-checkbox
+    >
+    <p class="hint-text">
+      Sent encrypted to GitHub; not stored, not logged and not shown to {{
+      agent() }}.
+    </p>
+    } @if (secret.action === 'delete_secret' || secret.action ===
+    'delete_variable') {
+    <p class="hint-text">Deleting cannot be undone.</p>
+    } } @if (r.repositoryAddition; as add) {
     <dl class="field-list" data-testid="repository-addition">
       <div>
         <dt>Repository</dt>
@@ -404,7 +488,7 @@
     <button
       matButton="filled"
       (click)="allow()"
-      [disabled]="!enabled()"
+      [disabled]="!enabled() || !secretReady()"
       data-testid="allow"
     >
       Allow once
