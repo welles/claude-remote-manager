@@ -604,6 +604,12 @@ export function limitThresholdNotice(
 /** Margin after a limit's reset before the session continues. */
 export const LIMIT_RESUME_MARGIN_MS = 60_000;
 
+/**
+ * How long the switch before the limit waits at the end of a turn for the
+ * context and limits read from the process before it may close it.
+ */
+export const NEAR_LIMIT_READ_TIMEOUT_MS = 10_000;
+
 /** When the limit's reset is unknown: how soon the app looks again. */
 export const LIMIT_UNKNOWN_RECHECK_MS = 5 * 60_000;
 
@@ -3025,11 +3031,24 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
     live.suggestionOpen = !queued && !interrupted;
     if (run) {
-      void this.refreshContext(live, run, { force: true });
       const accountId = live.accountId;
-      void this.limits
-        .account(accountId)
-        .refreshPlanUsage(() => run.planUsage())
+      // The switch closes the process: only after the turn's context and
+      // the limits have been read from it (at most a short while: a request
+      // that does not answer must not keep the switch off).
+      let timer: NodeJS.Timeout | undefined;
+      void Promise.race([
+        Promise.allSettled([
+          this.refreshContext(live, run, { force: true }),
+          this.limits
+            .account(accountId)
+            .refreshPlanUsage(() => run.planUsage()),
+        ]),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, NEAR_LIMIT_READ_TIMEOUT_MS);
+          timer.unref?.();
+        }),
+      ])
+        .finally(() => clearTimeout(timer))
         .then(() => this.switchAccountNearLimit(live, accountId))
         .catch((error: unknown) =>
           this.logger.error(
