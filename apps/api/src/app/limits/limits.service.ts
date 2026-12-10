@@ -115,6 +115,35 @@ export class AccountLimitTracker {
     return until === null ? null : new Date(until);
   }
 
+  /**
+   * Whether a window among `types` (and the 5-hour and weekly window) is
+   * known to be at `threshold` percent or more (or exhausted), by the
+   * latest known values; a window whose reset has passed does not count.
+   */
+  atThreshold(
+    threshold: number,
+    types: readonly string[] = [],
+    now = Date.now(),
+  ): boolean {
+    if (this.exhaustedUntil(types, now) !== null) {
+      return true;
+    }
+    for (const type of new Set(['five_hour', 'seven_day', ...types])) {
+      const window = this.windows.get(type);
+      if (!window || window.utilization === null) {
+        continue;
+      }
+      const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+      if (!Number.isNaN(reset) && reset <= now) {
+        continue;
+      }
+      if (window.utilization >= threshold) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   get(): AccountLimits {
     return {
       accountId: this.accountId,

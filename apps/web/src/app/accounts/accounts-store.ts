@@ -1,11 +1,12 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import type { Observable } from 'rxjs';
+import { tap, type Observable } from 'rxjs';
 import {
   MAIN_ACCOUNT_ID,
   type AccountDto,
   type AccountListResponse,
   type AccountProvider,
+  type AccountSwitchingSettings,
   type UpdateAccountRequest,
 } from '@claude-remote-manager/shared-types';
 import { SessionSocket } from '../sessions/session-socket';
@@ -124,5 +125,26 @@ export class AccountsStore {
 
   refresh(id: string): Observable<AccountDto> {
     return this.http.post<AccountDto>(`/api/accounts/${id}/refresh`, {});
+  }
+
+  /** The settings of the automatic switch; `null` until loaded. */
+  readonly switching = signal<AccountSwitchingSettings | null>(null);
+
+  loadSwitching(): void {
+    this.http
+      .get<AccountSwitchingSettings>('/api/accounts/switching')
+      .subscribe({
+        next: (settings) => this.switching.set(settings),
+        // The accounts' own error shows; the control stays hidden.
+        error: () => undefined,
+      });
+  }
+
+  updateSwitching(
+    request: Partial<AccountSwitchingSettings>,
+  ): Observable<AccountSwitchingSettings> {
+    return this.http
+      .patch<AccountSwitchingSettings>('/api/accounts/switching', request)
+      .pipe(tap((settings) => this.switching.set(settings)));
   }
 }

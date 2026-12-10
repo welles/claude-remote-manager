@@ -14,6 +14,7 @@ import { accountDto } from './testing/accounts';
 import { flushEngines } from '../engines/testing/engines';
 import type { AgentEngineId } from '@claude-remote-manager/shared-types';
 import { Toasts } from '../ui/toasts';
+import { choose, optionsOf } from '../testing/select';
 
 describe('AccountSettings', () => {
   let http: HttpTestingController;
@@ -48,6 +49,7 @@ describe('AccountSettings', () => {
     fixture.detectChanges();
     flushEngines(http, ...engines);
     http.expectOne('/api/accounts').flush({ accounts });
+    http.expectOne('/api/accounts/switching').flush({ threshold: 95 });
     http.expectOne('/api/limits').flush({ accounts: [] });
     fixture.detectChanges();
     return fixture;
@@ -64,6 +66,29 @@ describe('AccountSettings', () => {
     }
     return element;
   };
+
+  it('changes the threshold of the automatic switch', async () => {
+    const fixture = render();
+    await fixture.whenStable();
+    expect(await optionsOf(fixture, 'account-switch-threshold')).toEqual([
+      '80 %',
+      '85 %',
+      '90 %',
+      '95 %',
+      '98 %',
+      'Only at the limit',
+    ]);
+    await choose(fixture, 'account-switch-threshold', '90 %');
+    const request = http.expectOne('/api/accounts/switching');
+    expect(request.request.method).toBe('PATCH');
+    expect(request.request.body).toEqual({ threshold: 90 });
+    request.flush({ threshold: 90 });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(one(fixture, 'account-switch-threshold').textContent).toContain(
+      '90 %',
+    );
+  });
 
   it('lists the accounts with login, plan and default', () => {
     const fixture = render([

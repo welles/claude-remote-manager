@@ -1047,6 +1047,18 @@ notification (`turn_finished`) reads "Usage limit: …" with how long until it c
   exhausted one; each account is tried at most once until a turn gets through, the user waits,
   continues or changes the account, or the session ends. An account the user chose during the
   turn stands, and one switched to is tried even when its limits cannot be read.
+- **Before the limit:** at the end of a turn (after reading the plan usage again) the app looks
+  at the 5-hour and weekly window of the process's account: at the switch threshold
+  (`GET`/`PATCH /api/accounts/switching`, `{ threshold }`, 50–100, default 95, stored in
+  `app_settings` under `accounts`; Settings → Accounts, "Switch accounts at") or more, it
+  switches the session to the next account in order that is below it, between turns: no
+  continuation, an info notice names both accounts, the next message goes to the new account
+  (the idle process restarts with it, the conversation resumes). Only while the session waits
+  for the user, without a limit wait, and with a process that can restart (no background tasks
+  or previews); a turn that started meanwhile is looked at when it ends. With no account below
+  the threshold, or at 100, it stays until the limit stops a turn (above). The switch at the
+  limit and new sessions without a chosen account prefer accounts below the threshold too, then
+  any whose limits are not exhausted.
 - **When it continues:** at the reset plus a minute. It reads the plan usage first (the probe
   process, as for the limits display): a window of the session still at 100 % (5-hour, weekly,
   or the one that was rejected) means waiting for its new reset; otherwise it continues. A
@@ -1114,8 +1126,9 @@ default, move up/down (the order), remove (not the main account).
   (after 15 minutes it ends by itself), `POST /api/accounts/:id/logout` runs `claude auth logout`.
   Changes go to all clients as `accounts.changed` (all accounts, with their limits and logins).
 - **Sessions:** `CreateSessionRequest.accountId` chooses the account; without it the default
-  account, or, while its 5-hour or weekly window is exhausted, the first logged-in one in order
-  whose limits are not (the default when all are). `sessions.account_id` keeps it (`null` for
+  account, or, while its 5-hour or weekly window is at the switch threshold (see "Before the
+  limit" above), the first logged-in one in order below it, else the first
+  whose limits are not exhausted (the default when all are). `sessions.account_id` keeps it (`null` for
   older sessions: the default account). The session's settings switch it (`accountId` in
   `PATCH /api/sessions/:id` or `session.update`): stored at once, effective when the process
   is free (as after `switch_directory`), the conversation resumes from the shared transcript.
