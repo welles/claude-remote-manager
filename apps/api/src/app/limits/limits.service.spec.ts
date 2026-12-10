@@ -120,6 +120,34 @@ describe('AccountLimitTracker', () => {
     expect(service.atThreshold(100, [], at, { anyExhausted: true })).toBe(true);
   });
 
+  it('counts only per-model windows as exhausted for switch targets', () => {
+    const at = now.getTime();
+    const later = Math.floor((at + 7 * 86_400_000) / 1000);
+    // Extra usage and windows without a name are not about a model.
+    for (const rateLimitType of ['overage', undefined] as const) {
+      service.updateFromRateLimit(
+        claudeRateLimit({ status: 'rejected', rateLimitType, resetsAt: later }),
+        now,
+      );
+    }
+    expect(service.atThreshold(95, [], at, { anyExhausted: true })).toBe(false);
+    service.updateFromPlanUsage(
+      {
+        subscriptionType: 'max',
+        windows: [
+          {
+            window: 'model:Fable',
+            label: 'Week (Fable)',
+            utilization: 100,
+            resetsAt: new Date(at + 86_400_000).toISOString(),
+          },
+        ],
+      },
+      now,
+    );
+    expect(service.atThreshold(95, [], at, { anyExhausted: true })).toBe(true);
+  });
+
   it('applies rate limit events (fraction, epoch seconds)', () => {
     service.updateFromRateLimit(
       claudeRateLimit({

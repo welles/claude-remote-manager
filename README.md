@@ -1053,7 +1053,7 @@ notification (`turn_finished`) reads "Usage limit: …" with how long until it c
   threshold (`GET`/`PATCH /api/accounts/switching`, `{ threshold }`, 50–100, default 95,
   stored in `app_settings` under `accounts`; Settings → Accounts, "Switch accounts at") or
   more, it switches the session to the next account in order that is below it (and has no
-  exhausted window, also no per-model one), between turns: no continuation, an info notice
+  exhausted per-model week), between turns: no continuation, an info notice
   names both accounts, the next message goes to the new account (the idle process restarts
   with it, the conversation resumes). Only while the session waits for the user, without a
   limit wait, and with a process that can restart (no background tasks, no "work" wait of

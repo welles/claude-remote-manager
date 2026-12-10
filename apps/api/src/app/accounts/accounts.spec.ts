@@ -1100,6 +1100,10 @@ describe('accounts', () => {
             resetsAt: Math.floor((Date.now() + 86_400_000) / 1000),
           }),
         );
+      // The default for new sessions ...
+      expect(app.app.get(AccountsService).forNewSession(undefined)).toBe(
+        'main',
+      );
       // Not blocked for new sessions ...
       expect((await list()).map((a) => a.blockedForNewSessions)).toEqual([
         false,
