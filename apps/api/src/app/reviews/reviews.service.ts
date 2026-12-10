@@ -1110,14 +1110,17 @@ export class ReviewsService
     sessionId: string,
     fingerprint: string,
   ): Promise<boolean> {
-    if (!this.isTurnOver(this.sessions.get(sessionId))) {
+    const settled = () => {
+      const session = this.sessions.get(sessionId);
+      // An ended session runs no turn either (e.g. "Review now").
+      return session.status === 'finished' || this.isTurnOver(session);
+    };
+    if (!settled()) {
       return false;
     }
     try {
       const now = diffFingerprint(await this.diffs.sessionDiff(sessionId));
-      return (
-        now === fingerprint && this.isTurnOver(this.sessions.get(sessionId))
-      );
+      return now === fingerprint && settled();
     } catch {
       return false;
     }
