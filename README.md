@@ -1999,7 +1999,14 @@ backend does it with an installation token for that one repository (`gh` stays r
 
 Listing and setting ask as the permission mode says. Deleting and `ask_user` always ask, also
 in `bypassPermissions`, `auto` and during Autofix (the gate answers `ask`, for Codex too), never
-offer "Allow for this session", and a notification for `ask_user` offers only Deny.
+offer "Allow for this session", and a notification for `ask_user` offers only Deny. A typed
+value is kept for its one call only (matched by its tool use, or, without one, only when it is
+the one value waiting for exactly that secret) and dropped when the call ends, used or not.
+
+Limit: the app never hands a typed or `from_env` value to Claude, but a secret is meant to be
+used by workflows, and Claude can push workflows on its branch and read their logs with `gh`;
+a workflow that prints the secret (e.g. encoded, past GitHub's masking) reveals it. The
+approval dialog of the push shows what is pushed.
 
 If the installation of a repository changed (app reinstalled), the current one is looked up
 and stored. On the NixOS service sessions never get installation tokens: git and `gh` in a

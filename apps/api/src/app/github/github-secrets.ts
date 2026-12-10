@@ -41,7 +41,12 @@ export interface GitHubVariableEntry {
 
 /** One part of a listing, or why it could not be read. */
 export type GitHubListPart<T> =
-  | { ok: true; items: T[] }
+  | {
+      ok: true;
+      items: T[];
+      /** More exist than were read (see `MAX_PAGES`). */
+      truncated?: boolean;
+    }
   | { ok: false; error: string };
 
 export interface GitHubSecretListing {
@@ -59,7 +64,8 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MAX_NAME_LENGTH = 200;
 const MAX_ENVIRONMENT_LENGTH = 255;
 const PER_PAGE = 100;
-const MAX_PAGES = 10;
+/** Pages read at most per list (GitHub lists variables 30 per page). */
+const MAX_PAGES = 20;
 
 /** GitHub's rules for secret and variable names; throws when broken. */
 export function requireSecretName(name: string, kind: string): string {
@@ -175,10 +181,11 @@ export class GitHubSecrets {
     target: GitHubSecretTarget,
   ): Promise<GitHubSecretListing> {
     const part = async <T>(
-      run: () => Promise<T[]>,
+      run: () => Promise<{ items: T[]; truncated: boolean }>,
     ): Promise<GitHubListPart<T>> => {
       try {
-        return { ok: true, items: await run() };
+        const { items, truncated } = await run();
+        return { ok: true, items, ...(truncated ? { truncated } : {}) };
       } catch (error) {
         return { ok: false, error: errorText(error) };
       }
@@ -191,12 +198,13 @@ export class GitHubSecrets {
           this.secretPermission(target, 'read'),
           `${base}/secrets`,
           'secrets',
-        ).then((items) =>
-          items.map((item) => ({
+        ).then(({ items, truncated }) => ({
+          items: items.map((item) => ({
             name: item.name,
             updatedAt: item.updated_at ?? null,
           })),
-        ),
+          truncated,
+        })),
       ),
       target.store === 'dependabot'
         ? Promise.resolve(null)
@@ -206,13 +214,14 @@ export class GitHubSecrets {
               this.variablePermission(target, 'read'),
               `${base}/variables`,
               'variables',
-            ).then((items) =>
-              items.map((item) => ({
+            ).then(({ items, truncated }) => ({
+              items: items.map((item) => ({
                 name: item.name,
                 value: item.value,
                 updatedAt: item.updated_at ?? null,
               })),
-            ),
+              truncated,
+            })),
           ),
       target.store === 'actions'
         ? part(() =>
@@ -221,7 +230,10 @@ export class GitHubSecrets {
               { metadata: 'read', actions: 'read' },
               `/repos/${repoPath(repository.fullName)}/environments`,
               'environments',
-            ).then((items) => items.map((item) => item.name)),
+            ).then(({ items, truncated }) => ({
+              items: items.map((item) => item.name),
+              truncated,
+            })),
           )
         : Promise.resolve(null),
     ]);
@@ -357,7 +369,9 @@ export class GitHubSecrets {
       case 'dependabot':
         return { dependabot_secrets: level };
       case 'environment':
-        return { environments: level };
+        // Environment secrets need the environment, and maybe the
+        // repository's Secrets permission (GitHub's documentation differs).
+        return { environments: level, secrets: 'read' };
     }
   }
 
@@ -406,12 +420,16 @@ export class GitHubSecrets {
   }
 
   /** All pages of a list GitHub returns as `{ total_count, <key>: [] }`. */
+  /**
+   * Pages until `total_count` is reached or a page is empty: GitHub may
+   * return fewer per page than asked (variables: at most 30).
+   */
   private async paged<T>(
     repository: GitHubSecretRepository,
     permissions: GitHubPermissionSet,
     path: string,
     key: string,
-  ): Promise<T[]> {
+  ): Promise<{ items: T[]; truncated: boolean }> {
     const token = await this.token(repository, permissions);
     const items: T[] = [];
     for (let page = 1; page <= MAX_PAGES; page++) {
@@ -426,13 +444,14 @@ export class GitHubSecrets {
       items.push(...batch);
       const total = response.data['total_count'];
       if (
-        batch.length < PER_PAGE ||
-        (typeof total === 'number' && items.length >= total)
+        batch.length === 0 ||
+        typeof total !== 'number' ||
+        items.length >= total
       ) {
-        break;
+        return { items, truncated: false };
       }
     }
-    return items;
+    return { items, truncated: true };
   }
 }
 

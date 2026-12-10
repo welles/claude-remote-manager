@@ -262,6 +262,38 @@ describe('notification texts', () => {
     ).toEqual(['deny']);
     expect(approvalActions(request({ kind: 'question' }))).toEqual([]);
     expect(approvalActions(request({ kind: 'plan' }))).toEqual([]);
+    // A secret typed into the dialog needs the session.
+    const secret = {
+      action: 'set_secret' as const,
+      repository: 'alice/app',
+      store: 'environment' as const,
+      environment: 'production',
+      name: 'TOKEN',
+      valueSource: 'dialog' as const,
+      environmentVariable: null,
+      value: null,
+    };
+    const typed = request({
+      toolName: 'mcp__crm__set_github_secret',
+      githubSecret: secret,
+    });
+    expect(approvalActions(typed)).toEqual(['deny']);
+    expect(approvalSummary(typed, session)).toEqual({
+      action: 'Set a GitHub secret',
+      detail: 'TOKEN in alice/app (environment production)',
+    });
+    expect(
+      approvalActions(
+        request({
+          toolName: 'mcp__crm__delete_github_secret',
+          githubSecret: {
+            ...secret,
+            action: 'delete_secret',
+            valueSource: null,
+          },
+        }),
+      ),
+    ).toEqual(['allow', 'deny']);
   });
 
   it('shorten on one line', () => {

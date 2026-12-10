@@ -1629,7 +1629,14 @@ describe('SessionsService', () => {
         behavior: 'allow',
         updatedInput: input,
       });
-      expect(granted).toEqual([[session.id, 'tool-s', 'API_TOKEN', ' t0ken ']]);
+      expect(granted).toEqual([
+        [
+          session.id,
+          'tool-s',
+          expect.objectContaining({ name: 'API_TOKEN', valueSource: 'dialog' }),
+          ' t0ken ',
+        ],
+      ]);
       // The value is nowhere in the log or the answer.
       expect(JSON.stringify(answered)).not.toContain('t0ken');
       expect(JSON.stringify(events)).not.toContain('t0ken');

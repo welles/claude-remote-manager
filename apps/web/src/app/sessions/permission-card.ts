@@ -118,6 +118,14 @@ export class PermissionCard {
   protected readonly secretValue = signal('');
   /** The typed value is shown instead of masked. */
   protected readonly secretShown = signal(false);
+  /**
+   * Whether the browser can mask a text area (`-webkit-text-security`);
+   * otherwise the value is typed into a password field while hidden.
+   */
+  protected readonly textMaskable =
+    typeof CSS !== 'undefined' &&
+    typeof CSS.supports === 'function' &&
+    CSS.supports('-webkit-text-security', 'disc');
   /** Allowing needs a typed value when the request asks for one. */
   protected readonly secretReady = computed(
     () =>

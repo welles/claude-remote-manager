@@ -96,7 +96,12 @@ describe('GitHubSecrets', () => {
         const items = [...variables.entries()]
           .filter(([key]) => key.startsWith(`${path}/`))
           .map(([key, value]) => ({ name: key.slice(path.length + 1), value }));
-        return json(200, { total_count: items.length, variables: items });
+        // GitHub lists variables 30 per page, whatever per_page says.
+        const page = Number(request.query.get('page') ?? '1');
+        return json(200, {
+          total_count: items.length,
+          variables: items.slice((page - 1) * 30, page * 30),
+        });
       }
       if (/\/environments$/.test(path)) {
         return json(200, {
@@ -148,6 +153,7 @@ describe('GitHubSecrets', () => {
     ).toBe(true);
     expect(github.tokens.at(-1)?.permissions).toEqual({
       environments: 'write',
+      secrets: 'read',
     });
     await secrets.setSecret(
       repository,
@@ -187,6 +193,23 @@ describe('GitHubSecrets', () => {
     });
     await secrets.deleteVariable(repository, target, 'MODE');
     expect(variables.size).toBe(0);
+  });
+
+  it('reads every page, also when GitHub pages by 30', async () => {
+    for (let index = 0; index < 75; index++) {
+      variables.set(`/repos/alice/app/actions/variables/V${index}`, 'x');
+    }
+    const listing = await secrets.list(
+      repository,
+      secretTarget(undefined, undefined),
+    );
+    expect(listing.variables).toMatchObject({ ok: true });
+    expect(listing.variables?.ok ? listing.variables.items.length : 0).toBe(75);
+    expect(
+      github
+        .requestsTo('GET', /\/actions\/variables$/)
+        .map((request) => request.query.get('page')),
+    ).toEqual(['1', '2', '3']);
   });
 
   it('lists names, variables and environments', async () => {

@@ -36,7 +36,11 @@ import {
 } from './app-tools';
 import { SessionAutomationHooks } from './session-automation-hooks';
 import { GitHubSecrets } from '../github/github-secrets';
-import { githubSecretTools } from './github-secret-tools';
+import {
+  githubSecretTools,
+  type DialogValueMatch,
+} from './github-secret-tools';
+import type { GitHubSecretCall } from '@claude-remote-manager/shared-types';
 import { SessionGitService } from './session-git.service';
 import { SessionGitHubTokensService } from './session-github-tokens.service';
 import { workingDirectoryOf, type SessionRecord } from './session.repository';
@@ -95,7 +99,8 @@ interface MergeGrant {
 /** A secret's value the user typed into an approval dialog, for one call. */
 interface SecretValueGrant {
   toolUseId: string;
-  name: string;
+  /** The call as the user approved it. */
+  call: GitHubSecretCall;
   value: string;
 }
 
@@ -190,18 +195,19 @@ export abstract class SessionAgentSupport {
   }
   /**
    * The value the user typed into the approval dialog of a
-   * `set_github_secret` call (tool use `toolUseId`, secret `name`): kept in
-   * memory for that one call, never logged, dropped when the process ends.
+   * `set_github_secret` call (tool use `toolUseId`, as `call` showed it):
+   * kept in memory for that one call, never logged, dropped once the call
+   * finishes (or the process ends).
    */
   grantSecretValue(
     sessionId: string,
     toolUseId: string,
-    name: string,
+    call: GitHubSecretCall,
     value: string,
   ): void {
     void sessionId;
     void toolUseId;
-    void name;
+    void call;
     void value;
   }
 }
@@ -450,8 +456,8 @@ export class SessionAgentSupportService extends SessionAgentSupport {
             ? variables[name]
             : undefined;
         },
-        takeDialogValue: (id, toolUseId, name) =>
-          this.takeSecretValue(id, toolUseId, name),
+        takeDialogValue: (id, toolUseId, match) =>
+          this.takeSecretValue(id, toolUseId, match),
       }),
     ];
     const previews = this.previews
@@ -501,6 +507,8 @@ export class SessionAgentSupportService extends SessionAgentSupport {
   }
 
   toolFinished(sessionId: string, toolUseId: string): void {
+    // A typed secret value is for its one call, used or not.
+    this.dropSecretValue(sessionId, toolUseId);
     const pushes = this.pushes.get(sessionId);
     if (pushes?.delete(toolUseId)) {
       if (pushes.size === 0) {
@@ -1228,7 +1236,7 @@ export class SessionAgentSupportService extends SessionAgentSupport {
   override grantSecretValue(
     sessionId: string,
     toolUseId: string,
-    name: string,
+    call: GitHubSecretCall,
     value: string,
   ): void {
     let grants = this.secretValues.get(sessionId);
@@ -1236,22 +1244,36 @@ export class SessionAgentSupportService extends SessionAgentSupport {
       grants = [];
       this.secretValues.set(sessionId, grants);
     }
-    grants.push({ toolUseId, name, value });
+    grants.push({ toolUseId, call, value });
   }
 
   /**
-   * The typed value for this call (by its tool use, else the oldest for
-   * the secret's name), taken out of the list.
+   * The typed value for this call, taken out of the list: by its tool use;
+   * without one only when exactly one value waits for the same secret
+   * (name, repository and where), never a guess.
    */
   private takeSecretValue(
     sessionId: string,
     toolUseId: string | null,
-    name: string,
+    match: DialogValueMatch | null,
   ): string | undefined {
     const grants = this.secretValues.get(sessionId) ?? [];
-    const index = grants.findIndex((grant) =>
-      toolUseId ? grant.toolUseId === toolUseId : grant.name === name,
-    );
+    let index = -1;
+    if (toolUseId) {
+      index = grants.findIndex((grant) => grant.toolUseId === toolUseId);
+    } else if (match) {
+      const same = (a: string | null, b: string | null) =>
+        (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
+      const fits = grants.flatMap((grant, position) =>
+        same(grant.call.name.trim(), match.name) &&
+        same(grant.call.repository, match.fullName) &&
+        grant.call.store === match.target.store &&
+        (grant.call.environment ?? null) === match.target.environment
+          ? [position]
+          : [],
+      );
+      index = fits.length === 1 ? fits[0] : -1;
+    }
     if (index < 0) {
       return undefined;
     }
@@ -1260,6 +1282,19 @@ export class SessionAgentSupportService extends SessionAgentSupport {
       this.secretValues.delete(sessionId);
     }
     return grant.value;
+  }
+
+  private dropSecretValue(sessionId: string, toolUseId: string): void {
+    const grants = this.secretValues.get(sessionId);
+    if (!grants) {
+      return;
+    }
+    const left = grants.filter((grant) => grant.toolUseId !== toolUseId);
+    if (left.length === 0) {
+      this.secretValues.delete(sessionId);
+    } else if (left.length !== grants.length) {
+      this.secretValues.set(sessionId, left);
+    }
   }
 
   /**

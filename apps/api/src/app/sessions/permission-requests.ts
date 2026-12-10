@@ -391,7 +391,8 @@ function dialogSecretValue(
       'Enter the value of the secret to allow this request',
     );
   }
-  if (raw.length > MAX_GITHUB_SECRET_VALUE_LENGTH) {
+  // GitHub's limit is in bytes.
+  if (Buffer.byteLength(raw, 'utf8') > MAX_GITHUB_SECRET_VALUE_LENGTH) {
     throw new BadRequestException(
       "The secret's value is larger than GitHub's limit of 48 KB",
     );

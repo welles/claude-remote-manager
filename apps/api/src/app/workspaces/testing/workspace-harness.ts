@@ -1,4 +1,5 @@
 import { SINGLE_USER } from '../../common/process-isolation';
+import { GitHubSecrets } from '../../github/github-secrets';
 import { EnvironmentFiles } from '../../environments/environment-files';
 import { EnvironmentsService } from '../../environments/environments.service';
 import { SecretCipher } from '../../environments/secret-cipher';
@@ -163,6 +164,7 @@ export class WorkspaceHarness {
       undefined,
       this.environments,
       this.environmentFiles,
+      new GitHubSecrets(this.github.service, this.github.http),
     );
     this.service = new SessionsService(
       this.config,

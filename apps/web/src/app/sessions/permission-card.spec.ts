@@ -83,16 +83,20 @@ describe('PermissionCard', () => {
       '[data-testid="allow"]',
     ) as HTMLButtonElement;
     expect(allow.disabled).toBe(true);
-    const field = element.querySelector(
-      '[data-testid="secret-value"]',
-    ) as HTMLTextAreaElement;
-    // Masked until shown.
-    expect(field.className).toContain('[-webkit-text-security:disc]');
-    await type(element, 'secret-value', 'line1\nline2');
+    const field = element.querySelector('[data-testid="secret-value"]') as
+      | HTMLTextAreaElement
+      | HTMLInputElement;
+    // Masked until shown: a masked text area, or a password field where
+    // the browser cannot mask one.
+    expect(
+      field.className.includes('[-webkit-text-security:disc]') ||
+        (field as unknown as HTMLInputElement).type === 'password',
+    ).toBe(true);
+    await type(element, 'secret-value', ' pa55 word ');
     expect(allow.disabled).toBe(false);
     await click(element, 'allow');
     expect(answers).toEqual([
-      { decision: 'allow', secretValue: 'line1\nline2' },
+      { decision: 'allow', secretValue: ' pa55 word ' },
     ]);
   });
 

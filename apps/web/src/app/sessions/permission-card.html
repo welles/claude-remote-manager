@@ -291,6 +291,8 @@
       subscriptSizing="dynamic"
     >
       <mat-label>Value of {{ secret.name }}</mat-label>
+      @if (secretShown() || textMaskable) {
+      <!-- Multi-line values (keys) fit; masked while not shown. -->
       <textarea
         matInput
         [class.[-webkit-text-security:disc]]="!secretShown()"
@@ -303,7 +305,23 @@
         cdkAutosizeMaxRows="6"
         data-testid="secret-value"
       ></textarea>
+      } @else {
+      <!-- Browsers that cannot mask a text area: a password field. -->
+      <input
+        matInput
+        type="password"
+        [value]="secretValue()"
+        (input)="onSecretValue($event)"
+        autocomplete="off"
+        data-testid="secret-value"
+      />
+      }
     </mat-form-field>
+    @if (!textMaskable) {
+    <p class="hint-text">
+      For a value of several lines (e.g. a key), show it to paste it.
+    </p>
+    }
     <mat-checkbox
       [checked]="secretShown()"
       (change)="secretShown.set($event.checked)"

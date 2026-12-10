@@ -34,13 +34,22 @@ export interface GitHubSecretToolDeps {
   environmentVariable(sessionId: string, name: string): string | undefined;
   /**
    * The value the user typed into the dialog for this call (taken once),
-   * `undefined` if there is none.
+   * `undefined` if there is none. Without a tool use only the value for
+   * exactly this secret (`match`), if it is the only one.
    */
   takeDialogValue(
     sessionId: string,
     toolUseId: string | null,
-    name: string,
+    match: DialogValueMatch | null,
   ): string | undefined;
+}
+
+/** The secret a call without tool use sets, to find its typed value. */
+export interface DialogValueMatch {
+  name: string;
+  /** `owner/name`. */
+  fullName: string;
+  target: GitHubSecretTarget;
 }
 
 /** Where `set_github_secret` takes the value from; throws if unclear. */
@@ -147,9 +156,12 @@ function listingText(fullName: string, listing: GitHubSecretListing): string {
     if (!value.ok) {
       return `${label}: could not be read (${value.error})`;
     }
+    const more = value.truncated
+      ? `\n(only the first ${value.items.length} are listed; there are more)`
+      : '';
     return value.items.length === 0
       ? `${label}: none`
-      : `${label}:\n${value.items.map((item) => `- ${line(item)}`).join('\n')}`;
+      : `${label}:\n${value.items.map((item) => `- ${line(item)}`).join('\n')}${more}`;
   };
   return [
     `Secrets and variables of ${where} (GitHub never returns secret values):`,
@@ -299,8 +311,14 @@ export function githubSecretTools(
           .optional()
           .describe('true: the user types the value into the approval dialog'),
       }),
-      handler: (input, { toolUseId }) =>
-        run(
+      handler: (input, { toolUseId }) => {
+        // A typed value is taken first, so that it is gone whatever
+        // happens next (refused input, GitHub's errors).
+        const typed =
+          toolUseId && input['ask_user'] === true
+            ? deps.takeDialogValue(sessionId, toolUseId, null)
+            : undefined;
+        return run(
           input,
           async (secrets, repository, target) => {
             const name = String(input['name']);
@@ -320,7 +338,13 @@ export function githubSecretTools(
               }
               from = `from the environment variable ${variable}`;
             } else {
-              value = deps.takeDialogValue(sessionId, toolUseId, name);
+              value = toolUseId
+                ? typed
+                : deps.takeDialogValue(sessionId, null, {
+                    name: name.trim(),
+                    fullName: repository.fullName,
+                    target,
+                  });
               if (value === undefined) {
                 throw new Error(
                   "no value was entered: the user has to approve the call in the session manager's dialog and type the value there",
@@ -337,7 +361,8 @@ export function githubSecretTools(
             return `${outcome === 'created' ? 'Created' : 'Updated'} the secret ${name.trim()} in ${describeTarget(target)} of ${repository.fullName}, with the value ${from}.`;
           },
           'set_github_secret failed',
-        ),
+        );
+      },
     },
     {
       name: DELETE_GITHUB_SECRET_TOOL,

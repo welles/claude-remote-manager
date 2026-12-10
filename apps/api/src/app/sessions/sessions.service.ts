@@ -3602,7 +3602,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         this.support.grantSecretValue(
           live.id,
           call.toolUseId,
-          githubSecret.name,
+          githubSecret,
           secretValue,
         );
       }
