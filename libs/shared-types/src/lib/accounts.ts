@@ -62,6 +62,12 @@ export interface AccountDto {
   /** When the login must be renewed (ISO 8601), when known. */
   loginExpiresAt: string | null;
   limits: AccountLimits;
+  /**
+   * New sessions cannot choose it: a window is at the switch threshold
+   * (see `AccountSwitchingSettings`) and another account of the provider
+   * is below it.
+   */
+  blockedForNewSessions: boolean;
   /** A login in progress (or just ended) from the UI. */
   login: AccountLoginDto | null;
 }

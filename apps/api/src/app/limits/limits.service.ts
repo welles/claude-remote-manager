@@ -117,15 +117,18 @@ export class AccountLimitTracker {
 
   /**
    * Whether a window among `types` (and the 5-hour and weekly window) is
-   * known to be at `threshold` percent or more (or exhausted), by the
-   * latest known values; a window whose reset has passed does not count.
+   * known to be at `threshold` percent or more, or any window (also a
+   * per-model one) is exhausted, by the latest known values; a window
+   * whose reset has passed does not count. Counting every exhausted window
+   * keeps the switch before the limit from going back to an account whose
+   * per-model week stopped a turn.
    */
   atThreshold(
     threshold: number,
     types: readonly string[] = [],
     now = Date.now(),
   ): boolean {
-    if (this.exhaustedUntil(types, now) !== null) {
+    if (this.exhaustedUntil([...types, ...this.windows.keys()], now) !== null) {
       return true;
     }
     for (const type of new Set(['five_hour', 'seven_day', ...types])) {

@@ -1045,6 +1045,77 @@ describe('accounts', () => {
       expect((await get(session.id)).accountId).toBe('main');
     });
 
+    it('does not switch to an account whose per-model week is used up', async () => {
+      await mainLoggedIn();
+      const work = await addAccount('Work', 'work@example.test');
+      app.app
+        .get(LimitsService)
+        .account(work.id)
+        .updateFromRateLimit(
+          claudeRateLimit({
+            status: 'rejected',
+            rateLimitType: 'seven_day_opus',
+            resetsAt: Math.floor((Date.now() + 86_400_000) / 1000),
+          }),
+        );
+      const session = await startOn('main');
+      used('main', 96);
+      app.runner.last.emit(resultMessage(1, 0));
+      await waitFor(async () => (await get(session.id)).status === 'waiting');
+      await settle();
+      expect((await get(session.id)).accountId).toBe('main');
+    });
+
+    it('keeps the account while Claude goes on by itself', async () => {
+      await mainLoggedIn();
+      const work = await addAccount('Work', 'work@example.test');
+      const session = await startOn('main');
+      used('main', 96);
+      const tool = app.runner.last.options.tools?.find(
+        (entry) => entry.name === 'set_waiting_state',
+      );
+      if (!tool) {
+        throw new Error('set_waiting_state is missing');
+      }
+      await tool.handler(
+        { waiting_on: 'work', reason: 'CI of PR #1' },
+        { toolUseId: 'toolu_wait' },
+      );
+      app.runner.last.emit(resultMessage(1, 0));
+      await waitFor(async () => (await get(session.id)).status === 'waiting');
+      await settle();
+      // The process stays for the wake: switching would only be announced.
+      expect((await get(session.id)).accountId).toBe('main');
+      expect(work.id).toBeTruthy();
+    });
+
+    it('refuses new sessions on an account at the threshold while another is below', async () => {
+      await mainLoggedIn();
+      const work = await addAccount('Work', 'work@example.test');
+      used('main', 96);
+      const create = (accountId: string) =>
+        call('POST', '/api/sessions', {
+          prompt: 'Hi',
+          scratch: true,
+          accountId,
+        });
+      const blocked = await create('main');
+      expect(blocked.status).toBe(409);
+      expect(blocked.json<{ message: string }>().message).toMatch(/95 %/);
+      const accountsNow = await list();
+      expect(accountsNow.map((a) => [a.id, a.blockedForNewSessions])).toEqual([
+        ['main', true],
+        [work.id, false],
+      ]);
+      expect((await create(work.id)).status).toBe(201);
+      // Every account at it: the choice goes through.
+      used(work.id, 97);
+      expect((await list()).every((a) => !a.blockedForNewSessions)).toBe(true);
+      expect((await create('main')).status).toBe(201);
+      // Both started before the app closes.
+      await waitFor(() => app.runner.runs.length === 2);
+    });
+
     it('starts new sessions on an account below the threshold', async () => {
       await mainLoggedIn();
       const work = await addAccount('Work', 'work@example.test');

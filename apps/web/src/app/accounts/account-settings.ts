@@ -71,7 +71,7 @@ export function planLabel(account: AccountDto): string | null {
         <mat-select
           [value]="switching.threshold"
           (selectionChange)="saveThreshold($event.source, switching.threshold)"
-          [disabled]="busy()"
+          [disabled]="savingThreshold()"
           data-testid="account-switch-threshold"
         >
           @for (option of thresholdOptions(); track option) {
@@ -491,6 +491,8 @@ export class AccountSettings implements OnInit {
     ),
   );
   protected readonly busy = signal(false);
+  /** The threshold is being saved (apart from the account actions). */
+  protected readonly savingThreshold = signal(false);
   protected readonly maxThreshold = MAX_ACCOUNT_SWITCH_THRESHOLD;
   /** The offered thresholds, with a stored one that is not among them. */
   protected readonly thresholdOptions = computed(() => {
@@ -528,11 +530,11 @@ export class AccountSettings implements OnInit {
   /** Saves the switch threshold; the select goes back if that fails. */
   protected saveThreshold(select: MatSelect, previous: number): void {
     const threshold = select.value as number;
-    this.busy.set(true);
+    this.savingThreshold.set(true);
     this.store.updateSwitching({ threshold }).subscribe({
-      next: () => this.busy.set(false),
+      next: () => this.savingThreshold.set(false),
       error: (error: unknown) => {
-        this.busy.set(false);
+        this.savingThreshold.set(false);
         select.value = previous;
         this.toasts.show({
           title: errorMessage(error, 'The setting could not be saved'),

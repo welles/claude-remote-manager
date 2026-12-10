@@ -299,6 +299,8 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
         set: { value: next, updatedAt: now },
       })
       .run();
+    // Which accounts new sessions may use follows the threshold.
+    this.publish();
     return next;
   }
 
@@ -674,7 +676,9 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
    * provider) or the default, unless its limit is at the switch threshold
    * (see `AccountSwitchingSettings`), then the first one in order below it;
    * when none is, the first one whose limit is not exhausted; when all
-   * are, the preferred one or the default.
+   * are, the one that resets first, else the preferred one or the default.
+   * A requested account at the threshold is refused (409) while another
+   * account of the provider is below it.
    */
   forNewSession(
     requested: string | undefined,
@@ -682,10 +686,17 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
     preferredId: string | null = null,
     now = Date.now(),
   ): string {
+    const { threshold } = this.switching();
     if (requested !== undefined) {
-      if (this.row(requested)?.provider !== provider) {
+      const row = this.row(requested);
+      if (row?.provider !== provider) {
         throw new BadRequestException(
           "accountId is not a known account of the session's engine",
+        );
+      }
+      if (this.blockedForNewSessions(row, threshold, now)) {
+        throw new ConflictException(
+          `The account "${row.name}" has used ${threshold} % or more of a usage limit; start the session with another account`,
         );
       }
       return requested;
@@ -703,7 +714,6 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
       preferredId !== null && preferred.loggedIn === false
         ? this.defaultRow(provider)
         : preferred;
-    const { threshold } = this.switching();
     return (
       candidates.find(
         (row) => !this.limits.account(row.id).atThreshold(threshold, [], now),
@@ -711,7 +721,28 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
       candidates.find(
         (row) => this.limits.account(row.id).exhaustedUntil([], now) === null,
       )?.id ??
+      this.earliestReset([], now, provider)?.id ??
       fallback.id
+    );
+  }
+
+  /**
+   * Whether a new session may not start with the account: it is at the
+   * switch threshold and another account of its provider (logged in, not
+   * being removed) is below it. When all are at it, none is blocked.
+   */
+  private blockedForNewSessions(
+    row: AccountRow,
+    threshold = this.switching().threshold,
+    now = Date.now(),
+  ): boolean {
+    return (
+      this.limits.account(row.id).atThreshold(threshold, [], now) &&
+      this.switchable(row.provider).some(
+        (other) =>
+          other.id !== row.id &&
+          !this.limits.account(other.id).atThreshold(threshold, [], now),
+      )
     );
   }
 
@@ -895,6 +926,7 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
       subscriptionType: row.subscriptionType,
       loginExpiresAt: row.loginExpiresAt,
       limits: this.limits.get(row.id),
+      blockedForNewSessions: this.blockedForNewSessions(row),
       login: login
         ? {
             status: login.status,
