@@ -17,6 +17,7 @@ import {
   WEBHOOK_PATH,
 } from './pr-automation/webhook.controller';
 import { GuardedWsAdapter } from './security/guarded-ws-adapter';
+import { GitProxy, GIT_PROXY_PATH } from './git-proxy/git-proxy';
 import { RequestPolicy } from './security/request-policy';
 
 /**
@@ -120,6 +121,29 @@ export function configureApp(app: NestExpressApplication): void {
     }
     next();
   });
+  // git of session processes (see GitProxy): streamed as is, never parsed
+  // as JSON; the request policy applies as to every API request.
+  const gitProxy = app.get(GitProxy);
+  const policy = app.get(RequestPolicy);
+  app.use(
+    GIT_PROXY_PATH,
+    (request: Request, response: Response, next: NextFunction) => {
+      const verdict = policy.check(
+        request.method,
+        request.headers,
+        false,
+        true,
+      );
+      if (!verdict.ok) {
+        response.status(verdict.status).json({
+          statusCode: verdict.status,
+          message: verdict.reason,
+        });
+        return;
+      }
+      gitProxy.handle(request, response).catch(next);
+    },
+  );
   // The GitHub webhook's signature covers the raw body: read it as is
   // (JSON only, bounded) before the JSON parser would.
   app.use(

@@ -1,10 +1,7 @@
 import type { AppConfig } from '../config/app-config';
 import type { GitService } from '../git/git.service';
 import type { ShownFilesService } from '../shown-files/shown-files.service';
-import {
-  GITHUB_HELPER_SCRIPT,
-  SessionAgentSupportService,
-} from './session-agent-support';
+import { SessionAgentSupportService } from './session-agent-support';
 import type { SessionGitService } from './session-git.service';
 import type { SessionGitHubTokensService } from './session-github-tokens.service';
 import type { SessionRecord } from './session.repository';
@@ -52,20 +49,24 @@ describe('GitHub token environment of session processes', () => {
     return { service, processTokens, released };
   };
 
-  it('configures git and gh for the API’s tokens in the container', async () => {
+  it('sends git through the API’s proxy and gives gh the helper in the container', async () => {
     const { service, processTokens, released } = support(true);
     const { env } = await service.prepare(record(true));
-    expect(env).toMatchObject({
+    const proxy = 'http://127.0.0.1:8080/api/git/';
+    expect(env).toEqual({
       CRM_API_URL: 'http://127.0.0.1:8080',
-      GIT_CONFIG_COUNT: '3',
-      GIT_CONFIG_KEY_0: 'credential.https://github.com.helper',
-      GIT_CONFIG_VALUE_0: '',
-      GIT_CONFIG_KEY_1: 'credential.https://github.com.helper',
-      GIT_CONFIG_KEY_2: 'credential.https://github.com.useHttpPath',
-      GIT_CONFIG_VALUE_2: 'true',
+      CRM_SESSION_TOKEN: expect.stringMatching(/^crm_/),
+      GIT_CONFIG_COUNT: '4',
+      // git reaches GitHub only through the proxy and holds no token.
+      GIT_CONFIG_KEY_0: `url.${proxy}github.com/.insteadOf`,
+      GIT_CONFIG_VALUE_0: 'https://github.com/',
+      GIT_CONFIG_KEY_1: `http.${proxy}.extraHeader`,
+      GIT_CONFIG_VALUE_1: `Authorization: Bearer ${env['CRM_SESSION_TOKEN']}`,
+      GIT_CONFIG_KEY_2: 'credential.https://github.com.helper',
+      GIT_CONFIG_VALUE_2: '',
+      GIT_CONFIG_KEY_3: `credential.${proxy}.helper`,
+      GIT_CONFIG_VALUE_3: '',
     });
-    expect(env['GIT_CONFIG_VALUE_1']).toContain(GITHUB_HELPER_SCRIPT);
-    expect(env['GIT_CONFIG_VALUE_1']).toMatch(/ git-credential$/);
     expect(processTokens.resolve(env['CRM_SESSION_TOKEN'])).toBe(SESSION);
     // A new process: the earlier process's token stops working.
     const next = await service.prepare(record(true));

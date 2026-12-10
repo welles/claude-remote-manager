@@ -26,12 +26,6 @@ const REPO_APP = 'a1b2c3d4-0000-4000-8000-000000000001';
 const REPO_LIB = 'a1b2c3d4-0000-4000-8000-000000000002';
 const REPO_OTHER = 'a1b2c3d4-0000-4000-8000-000000000003';
 
-interface Result {
-  stdout: string;
-  stderr: string;
-  values: Record<string, string>;
-}
-
 function baseEnv(env: Record<string, string>): Record<string, string> {
   return {
     PATH: process.env['PATH'] ?? '',
@@ -41,38 +35,6 @@ function baseEnv(env: Record<string, string>): Record<string, string> {
     GIT_TERMINAL_PROMPT: '0',
     ...env,
   };
-}
-
-/** Runs `git credential fill` in `cwd` like git does before a request. */
-function fill(
-  cwd: string,
-  env: Record<string, string>,
-  path = 'alice/app.git',
-): Promise<Result> {
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      'git',
-      ['credential', 'fill'],
-      { cwd, env: baseEnv(env) },
-      (error, stdout, stderr) => {
-        const values = Object.fromEntries(
-          stdout
-            .split('\n')
-            .filter((line) => line.includes('='))
-            .map((line) => [
-              line.slice(0, line.indexOf('=')),
-              line.slice(line.indexOf('=') + 1),
-            ]),
-        );
-        if (error && !stderr) {
-          reject(error);
-        } else {
-          resolve({ stdout, stderr, values });
-        }
-      },
-    );
-    child.stdin?.end(`protocol=https\nhost=github.com\npath=${path}\n\n`);
-  });
 }
 
 /** Runs the helper's `gh-token` mode like the wrapper docker/gh. */
@@ -210,11 +172,6 @@ describe('GitHub tokens for session processes', () => {
     env = {
       CRM_API_URL: `http://127.0.0.1:${app.port}`,
       CRM_SESSION_TOKEN: app.app.get(SessionTokens).issue(SESSION),
-      GIT_CONFIG_COUNT: '2',
-      GIT_CONFIG_KEY_0: 'credential.https://github.com.helper',
-      GIT_CONFIG_VALUE_0: `${githubHelperCommand()} git-credential`,
-      GIT_CONFIG_KEY_1: 'credential.https://github.com.useHttpPath',
-      GIT_CONFIG_VALUE_1: 'true',
     };
   });
   afterEach(() => app.close());
@@ -222,19 +179,27 @@ describe('GitHub tokens for session processes', () => {
   const minted = (token: string | undefined) =>
     github.tokens.find((entry) => entry.token === token);
 
-  it('gives git a write token for exactly the remote’s repository', async () => {
-    const result = await fill(clone, env);
-    expect(result.values['username']).toBe('x-access-token');
-    expect(minted(result.values['password'])).toMatchObject({
+  const service = () => app.app.get(SessionGitHubTokensService);
+  const access = (fullName: string, push: boolean, token?: string) =>
+    service().gitAccess(
+      `Bearer ${token ?? env['CRM_SESSION_TOKEN']}`,
+      fullName,
+      push,
+    );
+
+  it('gives the git proxy a token for exactly the repository, never to git', async () => {
+    const push = await access('alice/app', true);
+    expect(push).toMatchObject({ sessionId: SESSION, branches: ['claude/s'] });
+    expect(minted(push.token ?? undefined)).toMatchObject({
       repositoryIds: [repoApp.id],
       permissions: { contents: 'write' },
     });
-    expect(Number(result.values['password_expiry_utc'])).toBeGreaterThan(
-      Date.now() / 1000,
-    );
     // Reused for the next request.
-    const again = await fill(clone, env);
-    expect(again.values['password']).toBe(result.values['password']);
+    expect((await access('ALICE/app', true)).token).toBe(push.token);
+    const fetch = await access('alice/app', false);
+    expect(minted(fetch.token ?? undefined)?.permissions).toEqual({
+      contents: 'read',
+    });
   });
 
   it('adds workflows: write when the session branch changes workflow files', async () => {
@@ -255,61 +220,53 @@ describe('GitHub tokens for session processes', () => {
       '-m',
       'ci',
     );
-    const result = await fill(clone, env);
-    expect(minted(result.values['password'])?.permissions).toEqual({
+    const result = await access('alice/app', true);
+    expect(minted(result.token ?? undefined)?.permissions).toEqual({
       contents: 'write',
       workflows: 'write',
     });
   });
 
-  it('refuses repositories of other sessions, unknown tokens and other hosts', async () => {
-    const foreign = await fill(clone, env, 'alice/other.git');
-    expect(foreign.values['password']).toBeUndefined();
-    expect(foreign.stderr).toContain('not a GitHub repository of this session');
-
-    const unknown = await fill(clone, {
-      ...env,
-      CRM_SESSION_TOKEN: 'crm_nope',
-    });
-    expect(unknown.values['password']).toBeUndefined();
-    expect(unknown.stderr).toContain('Unknown or expired session token');
-
-    const outside = await fill(clone, { ...env, CRM_SESSION_TOKEN: '' });
-    expect(outside.values['password']).toBeUndefined();
-    expect(outside.stderr).toContain('not running in a session');
-
-    const response = await fetch(
-      `http://127.0.0.1:${app.port}/api/session-tokens/git`,
-      {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${env['CRM_SESSION_TOKEN']}`,
-        },
-        body: JSON.stringify({
-          protocol: 'https',
-          host: 'evil.example',
-          path: 'alice/app',
-        }),
-      },
+  it('refuses pushes elsewhere and unknown tokens; reads others without a token', async () => {
+    await expect(access('alice/other', true)).rejects.toThrow(
+      'not a GitHub repository of this session',
     );
-    expect(response.status).toBe(404);
+    expect(await access('alice/other', false)).toEqual({
+      sessionId: SESSION,
+      token: null,
+      branches: [],
+    });
+    await expect(access('alice/app', true, 'crm_nope')).rejects.toThrow(
+      'Unknown or expired session token',
+    );
+    expect(github.tokens).toHaveLength(0);
   });
 
-  it('answers only session processes', async () => {
+  it('opens the git proxy to session processes with a process token only', async () => {
+    const url = `http://127.0.0.1:${app.port}/api/git/github.com/alice/app.git/info/refs?service=git-upload-pack`;
+    const unknown = await fetch(url, {
+      headers: { authorization: 'Bearer crm_nope' },
+    });
+    // 403, never 401: git would ask for credentials.
+    expect(unknown.status).toBe(403);
+    expect(await unknown.text()).toContain('Unknown or expired session token');
     peerUid = null;
-    const result = await fill(clone, env);
-    expect(result.values['password']).toBeUndefined();
-    expect(result.stderr).toContain('Only processes of sessions');
+    const outsider = await fetch(url, {
+      headers: { authorization: `Bearer ${env['CRM_SESSION_TOKEN']}` },
+    });
+    expect(outsider.status).toBe(403);
+    expect(await outsider.text()).toContain('Only processes of sessions');
+    expect(github.tokens).toHaveLength(0);
   });
 
   it('revokes the tokens when the session’s process ends', async () => {
-    const result = await fill(clone, env);
-    app.app.get(SessionGitHubTokensService).release(SESSION);
+    const result = await access('alice/app', true);
+    service().release(SESSION);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(minted(result.values['password'])?.revoked).toBe(true);
-    const after = await fill(clone, env);
-    expect(after.values['password']).toBeUndefined();
+    expect(minted(result.token ?? undefined)?.revoked).toBe(true);
+    await expect(access('alice/app', true)).rejects.toThrow(
+      'Unknown or expired session token',
+    );
   });
 
   it('gives gh a read-only token for the repositories of the working directory’s installation', async () => {
@@ -335,29 +292,26 @@ describe('GitHub tokens for session processes', () => {
   });
 
   it('revokes also tokens replaced after the reuse window', async () => {
-    const service = app.app.get(SessionGitHubTokensService);
     let now = Date.now();
-    service.now = () => now;
-    const first = await fill(clone, env);
+    service().now = () => now;
+    const first = await access('alice/app', true);
     now += 11 * 60_000;
-    const second = await fill(clone, env);
-    expect(second.values['password']).not.toBe(first.values['password']);
-    service.release(SESSION);
+    const second = await access('alice/app', true);
+    expect(second.token).not.toBe(first.token);
+    service().release(SESSION);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(minted(first.values['password'])?.revoked).toBe(true);
-    expect(minted(second.values['password'])?.revoked).toBe(true);
+    expect(minted(first.token ?? undefined)?.revoked).toBe(true);
+    expect(minted(second.token ?? undefined)?.revoked).toBe(true);
   });
 
   it('hands out nothing when the process ends while the request waits', async () => {
-    const service = app.app.get(SessionGitHubTokensService);
     const git = app.app.get(GitService);
     const original = git.localBranchCommit.bind(git);
     jest.spyOn(git, 'localBranchCommit').mockImplementation(async (...args) => {
-      service.release(SESSION);
+      service().release(SESSION);
       return original(...args);
     });
-    const result = await fill(clone, env);
-    expect(result.values['password']).toBeUndefined();
+    await expect(access('alice/app', true)).rejects.toThrow();
     expect(github.tokens).toHaveLength(0);
   });
 

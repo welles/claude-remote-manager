@@ -38,6 +38,7 @@ import { SessionAutomationHooks } from './session-automation-hooks';
 import { SessionGitService } from './session-git.service';
 import { SessionGitHubTokensService } from './session-github-tokens.service';
 import { workingDirectoryOf, type SessionRecord } from './session.repository';
+import { GIT_PROXY_HOST, GIT_PROXY_PATH } from '../git-proxy/git-proxy';
 import {
   EnvironmentFiles,
   type WrittenFiles,
@@ -532,17 +533,24 @@ export class SessionAgentSupportService extends SessionAgentSupport {
     if (!hasGitHubClones) {
       return {};
     }
+    const token = this.githubTokens.processTokens.issue(sessionId);
+    const proxy = `${this.config.internalApiUrl.replace(/\/+$/, '')}${GIT_PROXY_PATH}/`;
     return {
       CRM_API_URL: this.config.internalApiUrl,
-      CRM_SESSION_TOKEN: this.githubTokens.processTokens.issue(sessionId),
-      GIT_CONFIG_COUNT: '3',
-      // An empty value first resets helpers from other config files.
-      GIT_CONFIG_KEY_0: 'credential.https://github.com.helper',
-      GIT_CONFIG_VALUE_0: '',
-      GIT_CONFIG_KEY_1: 'credential.https://github.com.helper',
-      GIT_CONFIG_VALUE_1: `${githubHelperCommand()} git-credential`,
-      GIT_CONFIG_KEY_2: 'credential.https://github.com.useHttpPath',
-      GIT_CONFIG_VALUE_2: 'true',
+      CRM_SESSION_TOKEN: token,
+      GIT_CONFIG_COUNT: '4',
+      // git reaches GitHub only through the API's git proxy, which holds
+      // the token and lets pushes update only the session's branches.
+      GIT_CONFIG_KEY_0: `url.${proxy}${GIT_PROXY_HOST}/.insteadOf`,
+      GIT_CONFIG_VALUE_0: 'https://github.com/',
+      GIT_CONFIG_KEY_1: `http.${proxy}.extraHeader`,
+      GIT_CONFIG_VALUE_1: `Authorization: Bearer ${token}`,
+      // No credentials from other config files for GitHub or the proxy
+      // (the proxy never answers 401, so git does not prompt either).
+      GIT_CONFIG_KEY_2: 'credential.https://github.com.helper',
+      GIT_CONFIG_VALUE_2: '',
+      GIT_CONFIG_KEY_3: `credential.${proxy}.helper`,
+      GIT_CONFIG_VALUE_3: '',
     };
   }
 

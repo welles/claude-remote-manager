@@ -8,11 +8,10 @@
  * what the token covers (see session-github-tokens.service.ts). Nothing is
  * stored.
  *
- *   crm-github.cjs git-credential get   git's credential helper
- *                                       (gitcredentials(7)); `store` and
- *                                       `erase` are ignored
- *   crm-github.cjs gh-token             prints a read-only token for gh
- *                                       (used by the wrapper docker/gh)
+ *   crm-github.cjs gh-token   prints a read-only token for gh (used by
+ *                             the wrapper docker/gh)
+ *
+ * git gets no token: it reaches GitHub through the API's git proxy.
  *
  * Plain Node.js without dependencies.
  */
@@ -57,50 +56,6 @@ async function requestToken(kind, body) {
   return answer;
 }
 
-function readStdin() {
-  return new Promise((resolve) => {
-    let data = '';
-    process.stdin.setEncoding('utf8');
-    process.stdin.on('data', (chunk) => (data += chunk));
-    process.stdin.on('end', () => resolve(data));
-  });
-}
-
-function parseCredentialInput(text) {
-  const values = {};
-  for (const line of text.split('\n')) {
-    const index = line.indexOf('=');
-    if (index > 0) {
-      values[line.slice(0, index)] = line.slice(index + 1);
-    }
-  }
-  return values;
-}
-
-async function gitCredential(operation) {
-  if (operation !== 'get') {
-    return;
-  }
-  const input = parseCredentialInput(await readStdin());
-  try {
-    const answer = await requestToken('git', {
-      protocol: input.protocol ?? '',
-      host: input.host ?? '',
-      path: input.path ?? '',
-    });
-    const lines = [
-      `username=${answer.username}`,
-      `password=${answer.token}`,
-      `password_expiry_utc=${Math.floor(new Date(answer.expiresAt).getTime() / 1000)}`,
-    ];
-    process.stdout.write(`${lines.join('\n')}\n`);
-  } catch (error) {
-    process.stderr.write(`crm credential helper: ${error.message}\n`);
-    // Stop looking for credentials: no prompt, no other helper.
-    process.stdout.write('quit=1\n');
-  }
-}
-
 /** owner/name of the working directory's `origin` on GitHub, or null. */
 function originRepository() {
   const result = spawnSync('git', ['config', '--get', 'remote.origin.url'], {
@@ -132,15 +87,10 @@ async function ghToken() {
   }
 }
 
-const [mode, ...rest] = process.argv.slice(2);
-if (mode === 'git-credential') {
-  gitCredential(rest[0]).catch((error) => {
-    process.stderr.write(`crm credential helper: ${error.message}\n`);
-    process.stdout.write('quit=1\n');
-  });
-} else if (mode === 'gh-token') {
+const [mode] = process.argv.slice(2);
+if (mode === 'gh-token') {
   ghToken();
 } else {
-  process.stderr.write('usage: crm-github.cjs git-credential get | gh-token\n');
+  process.stderr.write('usage: crm-github.cjs gh-token\n');
   process.exit(2);
 }

@@ -30,21 +30,23 @@ export const AUTH_MODES = ['cloudflare-access', 'none'] as const;
  * - the GitHub webhook (signature over the body with the webhook secret;
  *   see `pr-automation/webhook.controller.ts`). Sessions may not call it:
  *   they have no reason to.
- * - the GitHub token helper of session processes (the session's process
- *   token; see `sessions/session-github-tokens.service.ts`). Only session
- *   processes may call it.
+ * - the GitHub token helper of session processes and their git proxy (the
+ *   session's process token; see `sessions/session-github-tokens.service.ts`
+ *   and `git-proxy/git-proxy.ts`). Only session processes may call them.
  * `sessions`: whether processes of sessions may call it (`'only'`: nobody
- * else may).
+ * else may). `prefix`: every path below `path` (all of git's requests).
  */
 export const AUTH_EXEMPT_ROUTES: readonly {
   method: string;
   path: string;
   sessions: boolean | 'only';
+  prefix?: boolean;
 }[] = [
   { method: 'GET', path: '/api/health', sessions: true },
   { method: 'POST', path: '/api/github/webhook', sessions: false },
-  { method: 'POST', path: '/api/session-tokens/git', sessions: 'only' },
   { method: 'POST', path: '/api/session-tokens/gh', sessions: 'only' },
+  { method: 'GET', path: '/api/git/', sessions: 'only', prefix: true },
+  { method: 'POST', path: '/api/git/', sessions: 'only', prefix: true },
 ];
 
 export type AuthVerdict =
@@ -171,8 +173,12 @@ export class Authenticator {
     const exempt = AUTH_EXEMPT_ROUTES.find(
       (route) =>
         route.method === method.toUpperCase() &&
-        // Express matches routes case-insensitively.
-        route.path.toLowerCase() === path.replace(/\/+$/, '').toLowerCase(),
+        (route.prefix
+          ? // The git proxy (mounted with app.use) matches case-sensitively.
+            path.startsWith(route.path)
+          : // Express matches routes case-insensitively.
+            route.path.toLowerCase() ===
+            path.replace(/\/+$/, '').toLowerCase()),
     );
     const fromSession = fromSessionProcess(
       this.isolation,

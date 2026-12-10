@@ -30,12 +30,13 @@ sessions.
 
 ## GitHub credentials
 
-- `git` and `gh` get short-lived tokens of the session manager's GitHub App for this
-  session's repositories, nothing else; you have no SSH key or token of your own.
-- `git push` to `https://github.com/...` works for this session's repositories. The token can
-  write the whole repository: push only the session branch unless the user asks for more, and
-  never merge pull requests or push to the default branch with it. Pushing workflow changes
-  works only on the session branch.
+- You have no SSH key or GitHub token of your own. `git` reaches `https://github.com/...`
+  through the session manager's git proxy, which uses the GitHub App for this session's
+  repositories (other repositories: fetching public ones only); `gh` gets a short-lived
+  read-only token.
+- `git push` works only for this session's branches (`claude/<session>`, `-2`, …), also
+  forced; the proxy refuses pushes to other branches, tags and deleting branches
+  (`[remote rejected]`). Pushing workflow changes works only on the session branch.
 - `gh` can read: pull requests, reviews and comments, issues, checks, Actions runs and logs.
   It cannot comment, approve, merge, resolve review threads or change settings; create pull
   requests with the tool `create_pull_request`, reply to and resolve review threads of this

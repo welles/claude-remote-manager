@@ -37,7 +37,13 @@ post_token() { # <user> [token]
   docker exec -u "$1" "$name" curl -s -X POST \
     -H 'content-type: application/json' \
     -H "authorization: Bearer ${2:-crm_unknown}" \
-    -d '{}' http://127.0.0.1:8080/api/session-tokens/git
+    -d '{}' http://127.0.0.1:8080/api/session-tokens/gh
+}
+
+git_proxy() { # <user>: discovery through the git proxy, without a valid token
+  docker exec -u "$1" "$name" curl -s \
+    -H 'authorization: Bearer crm_unknown' \
+    'http://127.0.0.1:8080/api/git/github.com/octocat/Hello-World.git/info/refs?service=git-upload-pack'
 }
 
 # The session user: refused by the management API, let through to the token
@@ -53,6 +59,13 @@ grep -q 'Unknown or expired session token' <<<"$answer" \
 answer="$(post_token crm)"
 grep -q session_process_only <<<"$answer" \
   || fail 'the API user reached the token route'
+# The git proxy likewise: only session processes, only with a process token.
+answer="$(git_proxy claude)"
+grep -q 'Unknown or expired session token' <<<"$answer" \
+  || fail 'the session user did not reach the git proxy'
+answer="$(git_proxy crm)"
+grep -q session_process_only <<<"$answer" \
+  || fail 'the API user reached the git proxy'
 # The session user cannot read the API's data.
 if docker exec -u claude "$name" ls /data/db >/dev/null 2>&1; then
   fail 'the session user can read /data/db'
