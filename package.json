@@ -88,7 +88,7 @@
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
-    "@nestjs/platform-ws": "^11.0.0",
+    "@nestjs/platform-ws": "^12.6.3",
     "@nestjs/serve-static": "^5.0.5",
     "@nestjs/websockets": "^11.0.0",
     "@openai/codex": "0.171.0",
