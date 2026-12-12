@@ -43,6 +43,19 @@ describe('applySuggestion', () => {
     ).toBeNull();
   });
 
+  it('keeps the suggestion when the app queues a message', () => {
+    expect(
+      applySuggestion('x', {
+        type: 'message.queued',
+        id: 'm',
+        text: 'findings',
+        origin: 'app',
+        seq: 2,
+        at,
+      }),
+    ).toBe('x');
+  });
+
   it('drops the suggestion when a turn starts on its own', () => {
     expect(
       applySuggestion('x', {

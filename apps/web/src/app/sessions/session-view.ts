@@ -233,11 +233,16 @@ export class SessionView implements OnInit {
    * turn ends they show as being sent (cleared again if refused).
    */
   protected readonly sendingNow = signal<ReadonlySet<string>>(new Set());
-  /** Messages waiting for the current turn to end. */
+  /**
+   * The user's messages waiting for the current turn to end (the app's own
+   * wait unseen).
+   */
   protected readonly queued = computed(() =>
     this.items().filter(
       (item): item is Extract<ConversationItem, { kind: 'queued' }> =>
-        item.kind === 'queued' && item.state === 'queued',
+        item.kind === 'queued' &&
+        item.state === 'queued' &&
+        item.origin === 'user',
     ),
   );
   /**

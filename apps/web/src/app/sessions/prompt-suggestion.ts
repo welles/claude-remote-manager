@@ -13,8 +13,10 @@ export function applySuggestion(
     case 'prompt.suggestion':
       return event.text;
     case 'user.message':
-    case 'message.queued':
       return null;
+    case 'message.queued':
+      // The app's own message (e.g. review findings) is not the user's.
+      return event.origin === 'app' ? current : null;
     case 'session.status':
       // A turn Claude Code started on its own makes the guess stale too.
       return event.status === 'running' ? null : current;

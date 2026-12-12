@@ -3,6 +3,7 @@ import type {
   SessionEventInput,
 } from '@claude-remote-manager/shared-types';
 import {
+  appMessageSource,
   applyDraft,
   applyEvent,
   buildConversation,
@@ -1069,5 +1070,29 @@ describe('independent reviews in the conversation', () => {
       model: 'claude-fable-5-2',
       effort: 'high',
     });
+  });
+});
+
+describe('appMessageSource', () => {
+  it('names what composed an app message', () => {
+    expect(appMessageSource('An independent review of this session')).toBe(
+      'Review',
+    );
+    expect(
+      appMessageSource(
+        'The usage limit of the Claude subscription stopped your last turn; it has reset now.',
+      ),
+    ).toBe('Usage limit');
+    expect(
+      appMessageSource(
+        'The usage limit of the account this session used stopped your last turn; the session continues with another account now.',
+      ),
+    ).toBe('Usage limit');
+    expect(
+      appMessageSource(
+        'The repository o/r is now available in this session at /w/o/r, on the session branch b.',
+      ),
+    ).toBe('Added repository');
+    expect(appMessageSource('A CI check failed.')).toBe('PR automation');
   });
 });

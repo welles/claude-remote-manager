@@ -1326,6 +1326,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           ...(message.references.length > 0
             ? { references: message.references }
             : {}),
+          ...(origin === 'app' ? { origin: 'app' as const } : {}),
         });
         return;
       }
@@ -6680,12 +6681,18 @@ function formatBytes(size: number): string {
 
 /**
  * A user message event with its references and context length from the
- * message context store.
+ * message context store; a queued one with its origin (events stored before
+ * `message.queued` carried it lack it).
  */
 function withContext(
   event: SessionEventInput,
   contexts: Map<string, MessageContextSummary>,
 ): SessionEventInput {
+  if (event.type === 'message.queued') {
+    return contexts.get(event.id)?.origin === 'app'
+      ? { ...event, origin: 'app' }
+      : event;
+  }
   if (event.type !== 'user.message') {
     return event;
   }
