@@ -11,6 +11,7 @@ import type {
   SessionDto,
   SessionEvent,
 } from '@claude-remote-manager/shared-types';
+import { appMessageSource } from '@claude-remote-manager/shared-types';
 import { claudePlanUsage } from '../agent/claude-events';
 import { type AppConfig, testAppConfig } from '../config/app-config';
 import { openDatabase, type AppDatabase } from '../db/database';
@@ -28,16 +29,21 @@ import { SetupScriptRunner } from '../workspaces/setup-script-runner';
 import { DENIED_STOP_MESSAGE } from './permission-requests';
 import { SessionEventRepository } from './session-event.repository';
 import { SlashCommandsService } from './slash-commands.service';
-import { SessionRepository } from './session.repository';
+import {
+  SessionRepository,
+  type SessionDirectoryRecord,
+} from './session.repository';
 import {
   BACKGROUND_TASKS_ENDED,
   FILES_ONLY_TEXT,
   LIMIT_CONTINUE_TEXT,
   LIMIT_NOTICE,
+  LIMIT_SWITCH_CONTINUE_TEXT,
   LIMIT_WAIT_CANCELLED,
   QUEUE_WITHDRAWN,
   RESTART_NOTICE,
   SessionsService,
+  continuationText,
   titleFromPrompt,
   type SessionEventEnvelope,
 } from './sessions.service';
@@ -3452,5 +3458,22 @@ describe('SessionsService', () => {
       list.find((session) => session.id === second.id)?.usage.inputTokens,
     ).toBe(0);
     expect(() => service.get('missing')).toThrow(NotFoundException);
+  });
+});
+
+describe('appMessageSource', () => {
+  it('labels the app’s continuation texts by their source', () => {
+    expect(appMessageSource(LIMIT_CONTINUE_TEXT)).toBe('Usage limit');
+    expect(appMessageSource(LIMIT_SWITCH_CONTINUE_TEXT)).toBe('Usage limit');
+    const directory = {
+      path: '/work/s/o/r',
+      repositoryName: 'o/r',
+      branch: 'claude/s',
+      baseBranch: 'main',
+    } as SessionDirectoryRecord;
+    expect(appMessageSource(continuationText(directory))).toBe(
+      'Added repository',
+    );
+    expect(appMessageSource('A CI check failed.')).toBe('PR automation');
   });
 });

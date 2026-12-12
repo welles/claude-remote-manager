@@ -6772,7 +6772,7 @@ export function additionResult(
  * The app's message that continues the session after a restart for an
  * added repository. App text may contain no `@` (see `sendMessage`).
  */
-function continuationText(directory: SessionDirectoryRecord): string {
+export function continuationText(directory: SessionDirectoryRecord): string {
   const path = directory.path.includes('@') ? null : directory.path;
   return (
     `The repository ${directory.repositoryName} is now available in this session` +

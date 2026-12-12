@@ -2,6 +2,7 @@ import { DecimalPipe, KeyValuePipe, NgTemplateOutlet } from '@angular/common';
 import { Component, computed, input, output } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { appMessageSource } from '@claude-remote-manager/shared-types';
 import type {
   PreviewDto,
   SessionDto,
@@ -20,7 +21,6 @@ import { ShownFileCard } from '../shown-files/shown-file-card';
 import { AppBanner } from '../ui/banner';
 import { AppIcon, type IconName } from '../ui/icon';
 import {
-  appMessageSource,
   progressText,
   questionCard,
   resolutionText,
