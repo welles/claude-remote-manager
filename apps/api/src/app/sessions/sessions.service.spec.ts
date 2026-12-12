@@ -1121,6 +1121,30 @@ describe('SessionsService', () => {
       ).toHaveLength(1);
     });
 
+    it('marks queued messages of the app stored without their origin as the app’s', async () => {
+      const session = await startSession();
+      runner.last.emit(resultMessage(1, 0));
+      await flush();
+      // Stored by an earlier version, without the origin.
+      new SessionEventRepository(db).add(
+        session.id,
+        { type: 'message.queued', id: MSG_2, text: 'findings' },
+        { uuid: null, userId: null },
+      );
+      new MessageContextRepository(db).save({
+        messageId: MSG_2,
+        sessionId: session.id,
+        origin: 'app',
+        references: [],
+        contextId: null,
+        context: null,
+      });
+      const history = await (await createService()).subscribe(session.id);
+      expect(
+        history.events.find((event) => event.type === 'message.queued'),
+      ).toMatchObject({ id: MSG_2, origin: 'app' });
+    });
+
     it('cancels requests on shutdown', async () => {
       const session = await startSession();
       const decision = ask('Bash', { command: 'ls /' });
@@ -2061,6 +2085,28 @@ describe('SessionsService', () => {
       ]);
       expect(lastEvent('user.message')).toMatchObject({ id: MSG_3 });
       expect(service.get(session.id).status).toBe('running');
+    });
+
+    it('marks a queued message of the app as the app’s', async () => {
+      const session = await startSession();
+      await service.send(session.id, { id: MSG_2, text: 'Mine' });
+      expect(lastEvent('message.queued')).not.toHaveProperty('origin');
+      await service.sendMessage(session.id, {
+        id: MSG_3,
+        text: 'Review findings',
+        origin: 'app',
+      });
+      expect(lastEvent('message.queued')).toMatchObject({
+        id: MSG_3,
+        origin: 'app',
+      });
+
+      runner.last.emit(resultMessage(1, 0));
+      await flush();
+      expect(lastEvent('user.message')).toMatchObject({
+        id: MSG_3,
+        origin: 'app',
+      });
     });
 
     it('records the time of a queued message when it is sent, not queued', async () => {

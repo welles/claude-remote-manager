@@ -1233,6 +1233,57 @@ describe('SessionView', () => {
     expect(new EditorDriver(element).value).toBe('Stopped one');
   });
 
+  it('shows no queue while only messages of the app wait', async () => {
+    const { harness, socket, element } = await open();
+    history(socket, sessionDto({ status: 'running', waitingFor: null }), [
+      event({
+        type: 'message.queued',
+        id: 'a1',
+        text: 'An independent review found issues',
+        origin: 'app',
+      }),
+    ]);
+    await harness.fixture.whenStable();
+    expect(element.querySelector('[data-testid="queued-toggle"]')).toBeNull();
+    expect(element.textContent).not.toContain('An independent review');
+  });
+
+  it('keeps queued messages of the app out of the queue and marks them when withdrawn', async () => {
+    const { harness, socket, element, text } = await open();
+    history(socket, sessionDto({ status: 'running', waitingFor: null }), [
+      event({ type: 'message.queued', id: 'q1', text: 'Mine' }),
+      event({
+        type: 'message.queued',
+        id: 'a1',
+        text: 'An independent review found issues',
+        origin: 'app',
+      }),
+      event({
+        type: 'message.queued',
+        id: 'a2',
+        text: 'A CI check failed',
+        origin: 'app',
+      }),
+      event({
+        type: 'message.dequeued',
+        id: 'a2',
+        outcome: 'withdrawn',
+        reason: 'The turn was stopped.',
+      }),
+    ]);
+    await harness.fixture.whenStable();
+    const queued = element.querySelectorAll('[data-testid="queued-message"]');
+    expect([...queued].map((item) => item.textContent?.trim())).toEqual([
+      'Mine',
+    ]);
+    expect(text('queued-toggle')).toContain('1 queued');
+    const withdrawn = element.querySelector('[data-testid="withdrawn"]');
+    expect(withdrawn?.getAttribute('data-origin')).toBe('app');
+    expect(withdrawn?.textContent).toContain('Not sent by the app');
+    expect(withdrawn?.textContent).toContain('Not sent: The turn was stopped.');
+    expect(element.querySelector('[data-testid="edit-withdrawn"]')).toBeNull();
+  });
+
   it('sends all queued messages right away', async () => {
     const { harness, socket, element, text } = await open();
     history(socket, sessionDto({ status: 'running', waitingFor: null }), [

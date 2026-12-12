@@ -324,9 +324,9 @@ export interface PermissionResolvedEvent extends SessionEventBase {
 }
 
 /**
- * A message the user sent while Claude was working; it waits in the
- * app's queue and goes to Claude when the current turn ends (see
- * `message.dequeued`). Stored.
+ * A message sent while Claude was working; it waits in the app's queue and
+ * goes to Claude when the current turn ends (see `message.dequeued`).
+ * Stored.
  */
 export interface MessageQueuedEvent extends SessionEventBase {
   type: 'message.queued';
@@ -335,6 +335,12 @@ export interface MessageQueuedEvent extends SessionEventBase {
   text: string;
   attachments?: AttachmentDto[];
   references?: MessageReference[];
+  /**
+   * `app`: the app composed the message (review findings, PR automation,
+   * a continuation); the interface keeps it out of the user's queue.
+   * Absent for the user's own messages.
+   */
+  origin?: 'app';
 }
 
 /**

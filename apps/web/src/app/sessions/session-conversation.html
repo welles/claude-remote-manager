@@ -146,7 +146,26 @@
   [ngTemplateOutlet]="toolExtras"
   [ngTemplateOutletContext]="{ $implicit: tool }"
 />
-} } @case ('queued') { @if (item.state === 'withdrawn') {
+} } @case ('queued') { @if (item.state === 'withdrawn' && item.origin === 'app')
+{
+<div
+  class="self-stretch border-l-2 border-dashed border-outline-variant py-0.5 pl-2.5 type-body-medium text-on-surface-variant wrap-anywhere"
+  data-testid="withdrawn"
+  data-origin="app"
+>
+  <span class="block type-label-small whitespace-normal"
+    >Not sent by the app · {{ appMessageSource(item.text) }}</span
+  >
+  <app-message-text
+    [text]="item.text"
+    [references]="item.references"
+    [showRepository]="multiRepository()"
+  />
+  <span class="block type-body-small text-error"
+    >Not sent{{ item.reason ? ': ' + item.reason : '' }}</span
+  >
+</div>
+} @else if (item.state === 'withdrawn') {
 <div
   class="flex max-w-[86%] flex-col items-end self-end rounded-[10px_10px_2px_10px] border border-dashed border-outline px-3 py-1.5 wrap-anywhere"
   data-testid="withdrawn"

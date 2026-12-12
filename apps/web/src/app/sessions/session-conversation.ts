@@ -7,7 +7,6 @@ import type {
   SessionDto,
   ShownFileDto,
 } from '@claude-remote-manager/shared-types';
-import { REVIEW_MESSAGE_PREFIX } from '@claude-remote-manager/shared-types';
 import { ReviewCard } from '../reviews/review-card';
 import { MessageImages } from '../attachments/message-images';
 import { CommitsCard } from '../diffs/commits-card';
@@ -21,6 +20,7 @@ import { ShownFileCard } from '../shown-files/shown-file-card';
 import { AppBanner } from '../ui/banner';
 import { AppIcon, type IconName } from '../ui/icon';
 import {
+  appMessageSource,
   progressText,
   questionCard,
   resolutionText,
@@ -108,10 +108,7 @@ export class SessionConversation {
   /** The items with each run of tool calls folded into a group. */
   protected readonly entries = computed(() => groupTools(this.items()));
 
-  /** What composed an app message: an independent review or the PR automation. */
-  protected appMessageSource(text: string): string {
-    return text.startsWith(REVIEW_MESSAGE_PREFIX) ? 'Review' : 'PR automation';
-  }
+  protected readonly appMessageSource = appMessageSource;
 
   protected readonly resolutionText = resolutionText;
   protected readonly questionCard = questionCard;

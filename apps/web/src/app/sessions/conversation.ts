@@ -1,6 +1,7 @@
 import {
   DEFAULT_ENGINE,
   PERMISSION_MODE_INFO,
+  REVIEW_MESSAGE_PREFIX,
   SET_SESSION_TITLE_TOOL_NAME,
   SET_WAITING_STATE_TOOL_NAME,
   type AgentEngineId,
@@ -111,6 +112,11 @@ export type ConversationItem =
       text: string;
       attachments: AttachmentDto[];
       references: MessageReference[];
+      /**
+       * `app`: composed by the app; not shown in the user's queue, and
+       * marked as the app's when withdrawn.
+       */
+      origin: 'user' | 'app';
       state: 'queued' | 'withdrawn';
       reason: string | null;
     }
@@ -555,6 +561,7 @@ export function applyEvent(
           text: event.text,
           attachments: event.attachments ?? [],
           references: event.references ?? [],
+          origin: event.origin ?? 'user',
           state: 'queued',
           reason: null,
         },
@@ -999,4 +1006,22 @@ export function resolutionText(permission: ToolPermission): string {
         ? 'Allowed for this session'
         : 'Allowed once';
   }
+}
+
+/**
+ * What composed an app message, for its label: an independent review, the
+ * continuation after the usage limit or after a repository was added, or
+ * else the PR automation.
+ */
+export function appMessageSource(text: string): string {
+  if (text.startsWith(REVIEW_MESSAGE_PREFIX)) {
+    return 'Review';
+  }
+  if (/^The usage limit of .* stopped your last turn/.test(text)) {
+    return 'Usage limit';
+  }
+  if (/^The repository .+ is now available in this session/.test(text)) {
+    return 'Added repository';
+  }
+  return 'PR automation';
 }
