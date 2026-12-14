@@ -41,6 +41,7 @@ import {
   type SessionRecord,
 } from './session.repository';
 import { pullRequestDto } from './pull-request-dto';
+import { withoutAttribution } from '../common/attribution';
 
 /** GitHub's limits for pull request titles and bodies. */
 const MAX_TITLE_LENGTH = 256;
@@ -364,7 +365,8 @@ export class SessionGitService {
       `${repository.owner}/${repository.name}`,
       {
         title: title || session.title || directory.branch,
-        body: text ?? '',
+        // No Claude or Codex attribution (the owner's decision).
+        body: withoutAttribution(text ?? ''),
         head: directory.branch,
         base,
         draft: draft === true,

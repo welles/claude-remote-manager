@@ -4513,8 +4513,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         'Add another repository to this session when the task needs changes (or reading) in a ' +
         'repository that is not one of your directories yet, so that you can continue in this ' +
         'conversation. Name a repository the session manager knows ' +
-        '(owner/name: a registered repository, a local project local/PROJECT, or one its GitHub ' +
-        'App can access) or give a remote clone URL (https or ssh; no local paths). The repository ' +
+        "(owner/name: a registered repository, a local project local/PROJECT, or one the user's " +
+        'GitHub account can access) or give a remote clone URL (https or ssh; no local paths). The repository ' +
         "gets its own clone on the session branch, like the session's other repositories, and its " +
         'setup script runs; this can take a while. The result says where the clone is. Do not use ' +
         'it for repositories you only want to look up on the web.',

@@ -442,8 +442,11 @@ browser ──REST /api/sessions──▶ SessionsController ─┐
   set), as in a terminal: login, `CLAUDE.md` files of the working directory and the
   user's, skills, plugins, hooks, memory; the managed policy `/etc/claude-code/CLAUDE.md` is
   always loaded. `SESSION_INSTRUCTIONS_FILE` (the NixOS module's description of the machine) is
-  appended to the system prompt. On top, every process gets `useAutoModeDuringPlan: false` and
-  `dialogExpiry: never` (approval requests wait for the user) as flag settings.
+  appended to the system prompt. On top, every process gets `useAutoModeDuringPlan: false`,
+  `dialogExpiry: never` (approval requests wait for the user) and no attribution
+  (`attribution: { commit: "", pr: "", sessionUrl: false }`, `includeCoAuthoredBy: false`:
+  commits and pull requests carry no hint at Claude; the user answers for the code) as flag
+  settings.
 - MCP servers: as in a terminal (no `strictMcpConfig`): the user's MCP servers, a repository's
   `.mcp.json` as approved in the user's configuration, plugins and the Claude account's
   claude.ai connectors, plus the app's own tools (in-process server `crm`). The app's
@@ -1168,7 +1171,12 @@ it.
   safe), `on-request` (full access, the model decides when to ask and rarely does; not marked
   dangerous, the owner's decision), `never` (never asks; dangerous, like `bypassPermissions`).
   The session instructions go in as developer instructions; the repository's `CLAUDE.md` is
-  read like an `AGENTS.md` where it has none (`project_doc_fallback_filenames`). Claude Code's
+  read like an `AGENTS.md` where it has none (`project_doc_fallback_filenames`). Codex has no
+  setting the app could use against its commit and pull request attribution (0.171 adds it
+  when the ChatGPT workspace asks for it): the session rules forbid it, and the app removes
+  `Co-authored-by: Claude|Codex` and "Generated with Claude Code|Codex" lines from the
+  descriptions of pull requests it creates (`create_pull_request`, the Create PR button).
+  Claude Code's
   repository memory and settings do not apply to Codex. The app's tools (`show_file`,
   `create_pull_request`, …) are dynamic tools that Codex calls back (`item/tool/call`); they
   show as `mcp__crm__<tool>` like Claude Code's. Codex fixes a thread's dynamic tools at

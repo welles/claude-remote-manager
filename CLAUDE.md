@@ -30,10 +30,9 @@ Instructions for Claude sessions working on this repository. What the app is and
 
 - Database migrations under `apps/api/src/app/db/migrations` are published: never change one,
   only add.
-- Never read, print or copy the GitHub App's private key or any secret (sops, age keys, tofu
-  state); never put the owner's name or email into files.
-- Real GitHub actions (pushes, PRs, issues) for testing only on `welles/crm-playground`; do not
-  change the GitHub App's settings.
+- Never read, print or copy a secret (GitHub tokens, sops, age keys, tofu state); never put
+  the owner's name or email into files.
+- Real GitHub actions (pushes, PRs, issues) for testing only on `welles/crm-playground`.
 - Real Claude requests for testing sparingly, with the smallest model, a minimal environment
   (`env -i`) and never this repository as working directory.
 - Never use or delete the default data locations (`data/db`, `~/.local/share/claude-remote-manager`)
@@ -63,8 +62,9 @@ Instructions for Claude sessions working on this repository. What the app is and
   in its read-only sandbox, which needs user namespaces, else Claude Code).
 - Since 2026-12-14: back to the devbox; the CRM is a web GUI for plain Claude Code and Codex
   there and restricts neither (SSH, `sudo`, `gh` with the owner's rights). The container path
-  is removed; next: replace the GitHub App with the owner's `gh` login (polling, no webhooks),
-  no Claude/Codex attribution in commits and PRs, looser session rules in `claude-md/`.
+  is removed; the GitHub App is replaced by the owner's `gh` login (polling, no webhooks; the
+  app's own comments carry a marker, the owner's comments during a turn do not count); no
+  Claude/Codex attribution in commits and PRs; looser session rules in `claude-md/`.
 - Deferred by the owner: **Rewind** (undo a turn with its file changes).
 - Open: previews of dev servers are built but off on the devbox (no preview domain yet; a
   wildcard two labels below the app's domain needs Cloudflare's Advanced Certificate, or a
