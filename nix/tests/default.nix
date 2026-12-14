@@ -1,6 +1,5 @@
-# Flake checks: the package, NixOS VM tests of the module (a new install,
-# and an upgrade from the data directory of an earlier version), and
-# evaluation checks of the module's assertions.
+# Flake checks: the package, a NixOS VM test of the module, and evaluation
+# checks of the module's assertions.
 {
   self,
   nixpkgs,
@@ -98,15 +97,7 @@ in
 {
   package = self.packages.${system}.default;
 
-  vm-install = vmTest {
-    name = "install";
-    upgrade = false;
-  };
-
-  vm-upgrade = vmTest {
-    name = "upgrade";
-    upgrade = true;
-  };
+  vm-install = vmTest { name = "install"; };
 
   eval-valid-configuration = accepted;
 
@@ -140,11 +131,6 @@ in
     user = "nobody-defined";
   } "needs users.users.nobody-defined defined";
 
-  eval-removed-session-user = expectFailure "removed-session-user" {
-    auth.mode = "none";
-    sessionUser.create = false;
-  } "no longer has any effect";
-
   eval-github-off =
     let
       result = failedAssertions {
@@ -158,11 +144,6 @@ in
       else
         throw "github.enable = false did not set GITHUB=off: ${builtins.toJSON result.environment}"
     );
-
-  eval-removed-github-app = expectFailure "removed-github-app" {
-    auth.mode = "none";
-    github.appId = 123456;
-  } "The GitHub App was removed";
 
   eval-root = expectFailure "root" {
     auth.mode = "none";

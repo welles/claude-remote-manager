@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -14,7 +13,6 @@ import {
 } from '@claude-remote-manager/shared-types';
 import type { AgentTool } from '../agent/agent-runner';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
-import { GitService } from '../git/git.service';
 import { FileAccessError } from '../files/session-file-access';
 import { ShownFilesService } from '../shown-files/shown-files.service';
 import { PreviewsService } from '../previews/previews.service';
@@ -133,15 +131,6 @@ export abstract class SessionAgentSupport {
   abstract toolFinished(sessionId: string, toolUseId: string): void;
   /** The session's process ended. */
   abstract released(sessionId: string): void;
-  /**
-   * Removes the credential helper earlier versions put into session clones
-   * (it hid the user's own credentials), once at startup for all sessions,
-   * so also a push from a terminal in an old clone works.
-   */
-  cleanUpClones(records: SessionRecord[]): Promise<void> {
-    void records;
-    return Promise.resolve();
-  }
   /**
    * Whether a `reply_to_review_thread` call that resolves may run unasked
    * during an Autofix run that started at `runStartedAt`: only after a
@@ -275,7 +264,6 @@ export class SessionAgentSupportService extends SessionAgentSupport {
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly sessionGit: SessionGitService,
-    private readonly git: GitService,
     private readonly shownFiles: ShownFilesService,
     @Optional()
     private readonly previews?: PreviewsService,
@@ -289,39 +277,6 @@ export class SessionAgentSupportService extends SessionAgentSupport {
     super();
   }
 
-  override async cleanUpClones(records: SessionRecord[]): Promise<void> {
-    await this.removeOldCredentialHelpers(
-      records.flatMap((record) =>
-        record.directories.filter(
-          (directory) =>
-            directory.kind === 'clone' && directory.state === 'ready',
-        ),
-      ),
-    );
-  }
-
-  private async removeOldCredentialHelpers(
-    clones: SessionRecord['directories'],
-  ): Promise<void> {
-    for (const directory of clones) {
-      if (!existsSync(join(directory.path, '.git'))) {
-        // Removed from disk meanwhile: nothing to clean up.
-        continue;
-      }
-      try {
-        if (await this.git.removeAppCredentialHelper(directory.path)) {
-          this.logger.log(
-            `Removed the old credential helper of ${directory.path}`,
-          );
-        }
-      } catch (error) {
-        this.logger.warn(
-          `Could not remove the old credential helper of ${directory.path}: ${errorText(error)}`,
-        );
-      }
-    }
-  }
-
   async prepare(
     record: SessionRecord,
     options: PrepareOptions = {},
@@ -329,9 +284,6 @@ export class SessionAgentSupportService extends SessionAgentSupport {
     const clones = record.directories.filter(
       (directory) => directory.kind === 'clone' && directory.state === 'ready',
     );
-    // Clones made by earlier versions still name the app's credential
-    // helper, which hid the user's own (also removed at startup).
-    await this.removeOldCredentialHelpers(clones);
     const githubClones = clones.filter(
       (directory) => directory.repositoryGitHub,
     );

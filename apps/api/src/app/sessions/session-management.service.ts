@@ -336,17 +336,11 @@ export class SessionManagementService {
           record.engine === 'claude-code' ? record.sdkSessionId : null,
         ].filter(Boolean),
       );
-      // Also the copy in an earlier version's configuration directory.
-      const configDirs = [
-        claudeConfigDir(),
-        ...(this.config.legacyClaudeConfigDir
-          ? [this.config.legacyClaudeConfigDir]
-          : []),
-      ];
       for (const id of ids) {
-        for (const configDir of configDirs) {
-          await this.entries.removeClaudeSessionData(configDir, id as string);
-        }
+        await this.entries.removeClaudeSessionData(
+          claudeConfigDir(),
+          id as string,
+        );
       }
       // What the session's engine keeps elsewhere (Codex's rollouts).
       // (Not when this server no longer has the engine.)

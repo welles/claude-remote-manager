@@ -97,7 +97,6 @@ export const APP_CONFIG_VARIABLES: ReadonlySet<string> = new Set([
   'VAPID_SUBJECT',
   'CLAUDE_CODE_EXECUTABLE',
   'API_GIT_CONFIG_GLOBAL',
-  'LEGACY_CLAUDE_CONFIG_DIR',
   'CREDENTIALS_DIRECTORY',
   // Pointers to the app's secrets (the secrets themselves are filtered).
   'NTFY_TOKEN_FILE',

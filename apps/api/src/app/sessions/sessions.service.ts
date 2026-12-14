@@ -927,8 +927,6 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       });
       this.logger.warn(`The preparation of ${record.id} was interrupted`);
     }
-    // Before anything starts (no session's git races it; failures only log).
-    await this.support.cleanUpClones(this.sessions.list());
     const updated = await this.workspaces.applyIdentity();
     if (updated > 0) {
       this.logger.log(`Set the commit identity in ${updated} session clone(s)`);

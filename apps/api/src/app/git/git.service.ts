@@ -52,12 +52,6 @@ export interface CloneConfiguration {
   identity: GitIdentity | null;
 }
 
-/**
- * Marks the credential helper earlier versions configured in session clones
- * (a script of the app that handed out GitHub App tokens).
- */
-const APP_CREDENTIAL_HELPER = 'git-credential-crm';
-
 /** Commit message of the first commit of a local project. */
 export const INITIAL_COMMIT_MESSAGE = 'Initial commit';
 
@@ -491,39 +485,6 @@ export class GitService {
     configuration: CloneConfiguration,
   ): Promise<void> {
     await this.setIdentity(path, configuration.identity);
-  }
-
-  /**
-   * Removes the app's credential helper that earlier versions put into a
-   * clone (it reset the helper list, hiding the user's own helpers, and
-   * its script no longer exists), so the user's credentials apply.
-   * Returns whether there was one; other helpers are left alone.
-   */
-  async removeAppCredentialHelper(path: string): Promise<boolean> {
-    const inClone = (args: string[]) => this.inClone(path, args);
-    let helpers: string;
-    try {
-      helpers = await inClone([
-        'config',
-        '--local',
-        '--get-all',
-        'credential.helper',
-      ]);
-    } catch {
-      // none configured
-      return false;
-    }
-    if (!helpers.includes(APP_CREDENTIAL_HELPER)) {
-      return false;
-    }
-    await inClone(['config', '--local', '--unset-all', 'credential.helper']);
-    await inClone([
-      'config',
-      '--local',
-      '--unset-all',
-      'credential.useHttpPath',
-    ]).catch(() => undefined);
-    return true;
   }
 
   /**
