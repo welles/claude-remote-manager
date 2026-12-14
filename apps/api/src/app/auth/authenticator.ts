@@ -1,7 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import type { Socket } from 'node:net';
 import { Logger } from '@nestjs/common';
-import type { ProcessIsolation } from '../common/process-isolation';
 import {
   AccessJwtVerifier,
   AccessTokenError,
@@ -26,25 +25,19 @@ export const AUTH_MODES = ['cloudflare-access', 'none'] as const;
 
 /**
  * Routes without Access token, each with its own protection:
- * - the health check (container health probe, no data);
+ * - the health check (no data);
  * - the GitHub webhook (signature over the body with the webhook secret;
  *   see `pr-automation/webhook.controller.ts`). Sessions may not call it:
  *   they have no reason to.
- * - the GitHub token helper of session processes (the session's process
- *   token; see `sessions/session-github-tokens.service.ts`). Only session
- *   processes may call it.
- * `sessions`: whether processes of sessions may call it (`'only'`: nobody
- * else may).
+ * `sessions`: whether processes of sessions may call it.
  */
 export const AUTH_EXEMPT_ROUTES: readonly {
   method: string;
   path: string;
-  sessions: boolean | 'only';
+  sessions: boolean;
 }[] = [
   { method: 'GET', path: '/api/health', sessions: true },
   { method: 'POST', path: '/api/github/webhook', sessions: false },
-  { method: 'POST', path: '/api/session-tokens/git', sessions: 'only' },
-  { method: 'POST', path: '/api/session-tokens/gh', sessions: 'only' },
 ];
 
 export type AuthVerdict =
@@ -52,10 +45,7 @@ export type AuthVerdict =
   | {
       ok: false;
       status: 401 | 403;
-      reason:
-        | AccessFailure
-        | 'session_process_refused'
-        | 'session_process_only';
+      reason: AccessFailure | 'session_process_refused';
       message: string;
     };
 
@@ -93,18 +83,14 @@ export type SessionSocketCheck = (inode: number) => boolean;
 
 /**
  * Whether a connection comes from a session process. Only connections
- * made on this machine (inside the container) can: loopback or one of its
- * own addresses (its `eth0` address reaches the API's port too);
- * connections from elsewhere (a tunnel on another host, Docker's port
- * publishing) have no client socket in its tables.
- * - `separate-users`: the client socket belongs to the session user.
- * - `single-user`: sessions run as the API's user, so the client socket
- *   must belong to that user and to a process the API started (see
- *   {@link heldByApiChild}); the user's other programs on this machine
- *   (a browser, the dev server's proxy) are not refused.
+ * made on this machine can: loopback or one of its own addresses;
+ * connections from elsewhere (a tunnel on another host) have no client
+ * socket in its tables. Sessions run as the API's user, so the client
+ * socket must belong to that user and to a process the API started (see
+ * {@link heldByApiChild}); the user's other programs on this machine (a
+ * browser, the dev server's proxy) are not refused.
  */
 export function fromSessionProcess(
-  isolation: ProcessIsolation,
   socket: PeerSocket,
   peer: PeerLookup = loopbackPeer,
   startedByApi: SessionSocketCheck = heldByApiChild,
@@ -123,9 +109,6 @@ export function fromSessionProcess(
   if (!entry) {
     return false;
   }
-  if (isolation.mode === 'separate-users') {
-    return entry.uid === isolation.sessionUser.uid;
-  }
   return entry.uid === apiUid && startedByApi(entry.inode);
 }
 
@@ -142,8 +125,7 @@ export function accessToken(headers: IncomingHttpHeaders): string | null {
  *
  * 1. Connections from session processes (see {@link fromSessionProcess})
  *    are refused, except for the routes sessions may use (the health
- *    check, the GitHub token helper); the token helper's routes refuse
- *    everyone else. Sessions do not call the management API, e.g. to answer
+ *    check). Sessions do not call the management API, e.g. to answer
  *    their own approval requests, whatever the auth mode.
  * 2. Exempt routes need no Access token.
  * 3. `cloudflare-access`: a valid Access token is required.
@@ -153,7 +135,6 @@ export class Authenticator {
 
   constructor(
     readonly config: AuthConfig,
-    private readonly isolation: ProcessIsolation,
     readonly verifier: AccessJwtVerifier | null = config.mode ===
     'cloudflare-access'
       ? new AccessJwtVerifier(config.access)
@@ -175,20 +156,10 @@ export class Authenticator {
         route.path.toLowerCase() === path.replace(/\/+$/, '').toLowerCase(),
     );
     const fromSession = fromSessionProcess(
-      this.isolation,
       socket,
       this.peer,
       this.startedByApi,
     );
-    if (exempt?.sessions === 'only' && !fromSession) {
-      this.logger.warn(`Refused ${method} ${path}: not a session process`);
-      return {
-        ok: false,
-        status: 403,
-        reason: 'session_process_only',
-        message: 'Only processes of sessions may call this route',
-      };
-    }
     if (!exempt?.sessions && fromSession) {
       this.logger.warn(`Refused ${method} ${path} from a session process`);
       return {

@@ -1,5 +1,4 @@
-import { join, relative } from 'node:path';
-import { handOverToSession } from '../common/ownership';
+import { join } from 'node:path';
 import { ProcessLauncher, type ProcessRole } from '../common/process-isolation';
 import { GitService } from './git.service';
 import {
@@ -10,13 +9,13 @@ import {
 } from './testing/git-fixtures';
 
 /**
- * A launcher that runs everything as the current user (tests cannot switch
- * users) but records who would run which git command.
+ * A launcher that runs everything as the current user
+ * but records in which role each git command runs.
  */
 class RecordingLauncher extends ProcessLauncher {
   readonly calls: { role: ProcessRole; args: string[] }[] = [];
   constructor() {
-    super({ mode: 'single-user' });
+    super({});
   }
   override command(
     role: ProcessRole,
@@ -56,7 +55,7 @@ describe('who runs which git command', () => {
   });
   afterEach(() => sandbox.cleanup());
 
-  it('clones as the API (hardlinks), works in the clone as the session user', async () => {
+  it('clones as the API (hardlinks), works in the clone in the session role', async () => {
     launcher.calls.length = 0;
     const path = join(sandbox.dir, 'sessions', 's', 'acme', 'app');
     await service.createSessionClone({
@@ -78,7 +77,7 @@ describe('who runs which git command', () => {
     );
   });
 
-  it('pushes from the mirror as the API after the session user bundled the branch', async () => {
+  it('pushes from the mirror as the API after the session role bundled the branch', async () => {
     const path = join(sandbox.dir, 'sessions', 's', 'acme', 'app');
     await service.createSessionClone({
       mirrorPath: mirror,
@@ -107,59 +106,5 @@ describe('who runs which git command', () => {
     expect(
       fetches.flatMap((call) => call.args).some((arg) => arg.startsWith(path)),
     ).toBe(false);
-  });
-});
-
-describe('handOverToSession', () => {
-  it('hands everything to the session user except hardlinked objects', async () => {
-    const sandbox = gitSandbox();
-    try {
-      const service = new GitService();
-      const origin = join(sandbox.dir, 'origin');
-      await createOrigin(origin);
-      const mirror = join(sandbox.dir, 'mirror');
-      await service.updateMirror(mirror, origin);
-      const clone = join(sandbox.dir, 'clone');
-      await git(
-        sandbox.dir,
-        'clone',
-        '--local',
-        '--quiet',
-        '--',
-        mirror,
-        clone,
-      );
-      const chowned: string[] = [];
-      const launcher = new ProcessLauncher({
-        mode: 'separate-users',
-        sessionUser: { name: 's', uid: 4242, gid: 4242, home: '/tmp' },
-      });
-      await handOverToSession(clone, launcher, async (path, uid) => {
-        expect(uid).toBe(4242);
-        chowned.push(relative(clone, path));
-      });
-      expect(chowned).toContain('');
-      expect(chowned).toContain('README.md');
-      expect(chowned).toContain('.git/objects');
-      expect(chowned).toContain('.git/config');
-      const objectFiles = chowned.filter(
-        (path) =>
-          path.startsWith('.git/objects/') &&
-          /[0-9a-f]{38}$|\.pack$/.test(path),
-      );
-      expect(objectFiles).toEqual([]);
-      // Single-user mode changes nothing.
-      const none: string[] = [];
-      await handOverToSession(
-        clone,
-        new ProcessLauncher({ mode: 'single-user' }),
-        async (path) => {
-          none.push(path);
-        },
-      );
-      expect(none).toEqual([]);
-    } finally {
-      sandbox.cleanup();
-    }
   });
 });

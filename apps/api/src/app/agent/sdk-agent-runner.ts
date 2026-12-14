@@ -2,7 +2,6 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type * as Sdk from '@anthropic-ai/claude-agent-sdk';
 import type * as Zod from 'zod';
 import { APP_MCP_SERVER } from '../sessions/app-tools';
-import { spawn, type ChildProcess } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { CLAUDE_CODE_SECRETS } from '../common/child-environment';
 import {
@@ -213,34 +212,6 @@ export function accountEnvironment(
 const STDERR_LINES = 5;
 
 /**
- * Starts Claude Code as the session user (separate-users mode): the SDK's
- * command goes through `setpriv`, with the environment the SDK built from
- * the allowlist. stderr is forwarded like the SDK's own spawn does.
- */
-export function spawnAsSession(
-  launcher: ProcessLauncher,
-  options: Sdk.SpawnOptions,
-  stderr: (data: string) => void,
-): Sdk.SpawnedProcess {
-  const command = launcher.command('session', options.command, options.args);
-  const env: Record<string, string> = {};
-  for (const [name, value] of Object.entries(options.env)) {
-    if (value !== undefined) {
-      env[name] = value;
-    }
-  }
-  const child = spawn(command.command, command.args, {
-    cwd: options.cwd,
-    env,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    signal: options.signal,
-  });
-  child.stderr?.on('data', (chunk: Buffer) => stderr(chunk.toString('utf8')));
-  // With stdio "pipe" the streams exist.
-  return child as ChildProcess & Sdk.SpawnedProcess;
-}
-
-/**
  * Content of a user message: the text, or with images Messages API image
  * blocks (base64) followed by the text block. Claude Code expands `@path`
  * file mentions in the text either way.
@@ -378,19 +349,11 @@ export function buildQueryOptions(
   launcher: ProcessLauncher = SINGLE_USER,
 ): Sdk.Options {
   return {
-    ...(launcher.separated
-      ? {
-          spawnClaudeCodeProcess: (spawnOptions: Sdk.SpawnOptions) =>
-            spawnAsSession(launcher, spawnOptions, stderr),
-        }
-      : {}),
     ...(mcpServers && Object.keys(mcpServers).length > 0 ? { mcpServers } : {}),
     strictMcpConfig: STRICT_MCP_CONFIG,
     ...(options.settings ? { settings: options.settings } : {}),
     // Replaces the inherited environment: the API's environment (the
-    // user's, where sessions run as the API's user) without the app's own
-    // secrets, except Claude Code's login (with separate users: only
-    // allowlisted variables).
+    // user's) without the app's own secrets, except Claude Code's login.
     env: accountEnvironment(
       launcher,
       options.env ?? {},
@@ -461,12 +424,6 @@ export function buildReviewQueryOptions(
     });
   }
   return {
-    ...(launcher.separated
-      ? {
-          spawnClaudeCodeProcess: (spawnOptions: Sdk.SpawnOptions) =>
-            spawnAsSession(launcher, spawnOptions, stderr),
-        }
-      : {}),
     strictMcpConfig: true,
     // No connectors, and no hooks: the user's, the project's (which the
     // reviewed changes may have written) and plugins' would run commands.
@@ -668,14 +625,8 @@ export class SdkAgentRunner implements AgentRunner {
     const query = sdk.query({
       prompt: input,
       options: {
-        ...(this.launcher.separated
-          ? {
-              spawnClaudeCodeProcess: (spawnOptions: Sdk.SpawnOptions) =>
-                spawnAsSession(this.launcher, spawnOptions, () => undefined),
-            }
-          : {}),
         env: accountEnvironment(this.launcher, {}, account, process.env),
-        // Readable for the session user; nothing is written there.
+        // Nothing is written there.
         cwd: tmpdir(),
         settingSources: ['user'],
         ...PROBE_SETTINGS,

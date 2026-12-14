@@ -26,7 +26,7 @@ import { PreviewsService } from './previews.service';
       inject: [APP_CONFIG],
       useFactory: (config: AppConfig) =>
         config.previews
-          ? new PreviewAccess(config.auth, config.previews, config.isolation)
+          ? new PreviewAccess(config.auth, config.previews)
           : null,
     },
   ],

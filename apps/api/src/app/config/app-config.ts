@@ -1,11 +1,7 @@
 import { homedir, tmpdir } from 'node:os';
 import { normalizeTeamDomain } from '../auth/access-jwt';
 import { AUTH_MODES, type AuthConfig } from '../auth/authenticator';
-import {
-  ISOLATION_MODES,
-  lookupUser,
-  type ProcessIsolation,
-} from '../common/process-isolation';
+import type { ProcessIsolation } from '../common/process-isolation';
 import { join, resolve } from 'node:path';
 import { resolveCodexExecutable } from '../agent/codex/codex-home';
 import type { GitIdentity } from '../git/git-auth';
@@ -104,7 +100,7 @@ export interface AppConfig {
   gitIdentity: GitIdentity | null;
   /** GitHub App; `null` when not configured. */
   github: GitHubAppConfig | null;
-  /** Who runs the session processes, see ProcessIsolation. */
+  /** How session processes are started, see ProcessIsolation. */
   isolation: ProcessIsolation;
   /** How requests are authenticated, see Authenticator. */
   auth: AuthConfig;
@@ -235,16 +231,13 @@ export const APP_CONFIG = Symbol('APP_CONFIG');
 type Env = Record<string, string | undefined>;
 
 /**
- * Reads the configuration. Inside the image all directories come from the
- * environment (see Dockerfile). For local development the defaults keep the
+ * Reads the configuration. The NixOS module sets the directories through
+ * the environment. For local development the defaults keep the
  * database in the gitignored `data/` directory of this repository and the
  * session workspace (mirrors, session clones, scratch directories) outside
  * of it, so Claude never works inside this repository.
  */
-export function loadAppConfig(
-  env: Env = process.env,
-  passwd?: string,
-): AppConfig {
+export function loadAppConfig(env: Env = process.env): AppConfig {
   const value = (name: string) => env[name]?.trim() || undefined;
   const devDataDir = join(homedir(), '.local/share/claude-remote-manager');
   const dir = (name: string, fallback: string) =>
@@ -321,12 +314,9 @@ export function loadAppConfig(
             : null,
         }
       : null,
-    isolation: loadIsolation(
-      value('PROCESS_ISOLATION'),
-      value('SESSION_USER'),
-      value('SESSION_PATH'),
-      passwd,
-    ),
+    isolation: value('SESSION_PATH')
+      ? { sessionPath: value('SESSION_PATH') }
+      : {},
     auth,
     notifications: loadNotifications(value, minutes),
     prAutomation: loadPrAutomation(value),
@@ -615,32 +605,6 @@ function loadAuth(value: (name: string) => string | undefined): AuthConfig {
   );
 }
 
-/**
- * `PROCESS_ISOLATION` has no default: the image sets `separate-users`, the
- * NixOS module `single-user`, local development has to choose
- * `single-user` explicitly.
- */
-function loadIsolation(
-  mode: string | undefined,
-  sessionUser: string | undefined,
-  sessionPath: string | undefined,
-  passwd?: string,
-): ProcessIsolation {
-  if (mode === 'single-user') {
-    return { mode, ...(sessionPath ? { sessionPath } : {}) };
-  }
-  if (mode === 'separate-users') {
-    return {
-      mode,
-      sessionUser: lookupUser(sessionUser ?? 'claude', passwd),
-      ...(sessionPath ? { sessionPath } : {}),
-    };
-  }
-  throw new Error(
-    `PROCESS_ISOLATION must be set to ${ISOLATION_MODES.join(' or ')}`,
-  );
-}
-
 /** Configuration for tests: everything below `dir`, no GitHub App. */
 export function testAppConfig(
   dir: string,
@@ -666,7 +630,7 @@ export function testAppConfig(
     environmentFilesDir: join(dir, 'environment-files'),
     gitIdentity: null,
     github: null,
-    isolation: { mode: 'single-user' },
+    isolation: {},
     auth: { mode: 'none' },
     notifications: {
       publicUrl: null,

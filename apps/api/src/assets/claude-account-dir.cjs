@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 // Prepares and removes the Claude Code configuration directory of a further
-// account for the session manager. Runs as the session user (separate-users
-// mode), who owns these directories, so the API never writes into them
-// with its own privileges.
+// account for the session manager. Runs as a session process.
 //
 //   claude-account-dir.cjs prepare <mainDir> <mainStateFile> <id>
 //     Creates <mainDir>/crm-accounts/<id> (and the shared directories in

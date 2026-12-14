@@ -10,10 +10,6 @@ import {
   ENVIRONMENT_KEY_VARIABLE,
   type AppConfig,
 } from '../config/app-config';
-import {
-  PROCESS_LAUNCHER,
-  type ProcessLauncher,
-} from '../common/process-isolation';
 import { EnvironmentFiles } from './environment-files';
 import { EnvironmentsController } from './environments.controller';
 import { EnvironmentsService, SECRET_CIPHER } from './environments.service';
@@ -34,9 +30,9 @@ import { SecretCipher } from './secret-cipher';
     },
     {
       provide: EnvironmentFiles,
-      inject: [APP_CONFIG, PROCESS_LAUNCHER],
-      useFactory: (config: AppConfig, launcher: ProcessLauncher) =>
-        new EnvironmentFiles(config.environmentFilesDir, launcher),
+      inject: [APP_CONFIG],
+      useFactory: (config: AppConfig) =>
+        new EnvironmentFiles(config.environmentFilesDir),
     },
     EnvironmentsService,
   ],

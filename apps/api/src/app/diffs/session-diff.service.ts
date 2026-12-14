@@ -82,9 +82,8 @@ class Budget {
  * the commit the clone started at (`base_commit`), committed or not,
  * including untracked files that are not ignored, with renames.
  *
- * git runs in the clone as the session user (in `separate-users` mode):
- * the clone's content and configuration are the session's, so git never
- * runs there as the API. Untracked files are included without touching the
+ * git runs in the clone as a session process (the clone's content and
+ * configuration are the session's). Untracked files are included without touching the
  * clone's index or objects: a temporary index in the clone's git directory
  * (from the real one, so git can skip unchanged files) gets the untracked
  * files as intent-to-add entries, and `git diff <base>` compares the

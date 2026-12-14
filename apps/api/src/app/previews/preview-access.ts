@@ -10,7 +10,6 @@ import {
 } from '../auth/authenticator';
 import { loopbackPeer } from '../auth/peer-credentials';
 import { heldByApiChild } from '../auth/session-processes';
-import type { ProcessIsolation } from '../common/process-isolation';
 import type { PreviewConfig } from '../config/app-config';
 
 export type PreviewAccessVerdict =
@@ -34,7 +33,6 @@ export class PreviewAccess {
   constructor(
     auth: AuthConfig,
     previews: PreviewConfig,
-    private readonly isolation: ProcessIsolation,
     verifier?: AccessJwtVerifier | null,
     private readonly peer: PeerLookup = loopbackPeer,
     private readonly startedByApi: SessionSocketCheck = heldByApiChild,
@@ -54,9 +52,7 @@ export class PreviewAccess {
     headers: IncomingHttpHeaders,
     socket: PeerSocket,
   ): Promise<PreviewAccessVerdict> {
-    if (
-      fromSessionProcess(this.isolation, socket, this.peer, this.startedByApi)
-    ) {
+    if (fromSessionProcess(socket, this.peer, this.startedByApi)) {
       return {
         ok: false,
         status: 403,

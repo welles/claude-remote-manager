@@ -6,9 +6,8 @@ cleanup. It is not a sandbox: on a NixOS machine (see
 [Running as a NixOS service](#running-as-a-nixos-service)) it runs as the owner's user, and a
 session can do everything Claude Code started by that user in a terminal can do, with the
 user's own `~/.claude`, git and GitHub credentials and rights; the app adds session management,
-per-session clones, PR automation, notifications, previews and the mobile UI on top. It also
-runs in one Docker container. See [docs/specification.md](docs/specification.md) (German) for the
-full specification.
+per-session clones, PR automation, notifications, previews and the mobile UI on top. See
+[docs/specification.md](docs/specification.md) (German) for the full specification.
 
 Current state: repositories are chosen from GitHub through the app's GitHub App (or registered
 by clone URL), local projects by name; sessions run through the Claude Agent SDK in their own
@@ -48,16 +47,13 @@ API cost are charted per day, week and month (see [Managing sessions](#managing-
 
 Nx monorepo with npm:
 
-| Path                 | Contents                                                                     |
-| -------------------- | ---------------------------------------------------------------------------- |
-| `apps/web`           | Angular app (standalone components, Angular Material, SCSS, Vitest)          |
-| `apps/api`           | NestJS backend (Jest); serves the built web app and the API under `/api`     |
-| `libs/shared-types`  | Types shared by both apps, imported as `@claude-remote-manager/shared-types` |
-| `docker/`            | Files for the image: entrypoint, Nix config                                  |
-| `claude-md/`         | The global `CLAUDE.md` for sessions: shared part, container and NixOS parts  |
-| `Dockerfile`         | Multi-stage image build                                                      |
-| `docker-compose.yml` | Local container setup with all volumes                                       |
-| `flake.nix`, `nix/`  | Nix package, NixOS module, VM tests (see the NixOS section)                  |
+| Path                | Contents                                                                     |
+| ------------------- | ---------------------------------------------------------------------------- |
+| `apps/web`          | Angular app (standalone components, Angular Material, SCSS, Vitest)          |
+| `apps/api`          | NestJS backend (Jest); serves the built web app and the API under `/api`     |
+| `libs/shared-types` | Types shared by both apps, imported as `@claude-remote-manager/shared-types` |
+| `claude-md/`        | The global `CLAUDE.md` for sessions: shared part and NixOS part              |
+| `flake.nix`, `nix/` | Nix package, NixOS module, VM tests (see the NixOS section)                  |
 
 ## Development
 
@@ -67,7 +63,7 @@ Requires Node.js 24 and npm.
 npm ci
 npm start              # web app on http://localhost:4200, starts the API (port 3000) too
 npm run start:api      # API only
-# both set AUTH_MODE=none and PROCESS_ISOLATION=single-user (local development)
+# both set AUTH_MODE=none (local development)
 npm run check          # lint, test and build all projects, as in CI
 npm run lint           # or: npm test, npm run build
 npm run format         # Prettier
@@ -100,7 +96,7 @@ database lives in `data/db` of this repository (gitignored).
 
 For GitHub, start it with `GITHUB_APP_ID=… GITHUB_APP_PRIVATE_KEY_FILE=/path/to/key.pem`.
 
-In development (`PROCESS_ISOLATION=single-user`) the API and the sessions run as you, with
+In development the API and the sessions run as you, with
 your `~/.claude` and your global git configuration: credentials, and settings such as commit
 signing, apply in session clones too, as on the NixOS service. `API_GIT_CONFIG_GLOBAL` gives
 the API's own git commands on mirrors a configuration of their own; `GIT_CONFIG_GLOBAL` would
@@ -114,43 +110,41 @@ session's `CLAUDE_*`/`ANTHROPIC_*` variables and passes them on to the sessions 
 
 | Variable                            | Default (development)                                                                            | Purpose                                                                                                  |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `PORT`                              | `3000` (image: `8080`)                                                                           | HTTP and WebSocket port                                                                                  |
-| `DB_DIR`                            | `data/db` in the working directory (image: `/data/db`)                                           | SQLite database `claude-remote-manager.sqlite`                                                           |
+| `PORT`                              | `3000`                                                                                           | HTTP and WebSocket port                                                                                  |
+| `DB_DIR`                            | `data/db` in the working directory                                                               | SQLite database `claude-remote-manager.sqlite`                                                           |
 | `FILES_DIR`                         | `$DB_DIR/files`                                                                                  | The API's own files: attachments, snapshots of shown files (not for sessions)                            |
 | `WORKSPACE_DIR`                     | `~/.local/share/claude-remote-manager/workspace`                                                 | `repos/`, `sessions/`, `scratch/` on one filesystem; `attachments/` (attached files for sessions)        |
 | `SETUP_SCRIPT_TIMEOUT_MINUTES`      | `15`                                                                                             | Setup scripts are stopped after this long                                                                |
 | `SESSION_IDLE_TIMEOUT_MINUTES`      | `60`                                                                                             | Close Claude Code processes idle this long (never while the session has previews); `0` keeps them        |
 | `CLAUDE_CODE_EXECUTABLE`            | the binary bundled with the Agent SDK                                                            | Other Claude Code executable for the sessions                                                            |
-| `CLAUDE_CONFIG_DIR`                 | `~/.claude` (image: `/data/claude`)                                                              | Read by Claude Code: login, settings, skills, plugins, MCP servers, transcripts                          |
+| `CLAUDE_CONFIG_DIR`                 | `~/.claude`                                                                                      | Read by Claude Code: login, settings, skills, plugins, MCP servers, transcripts                          |
 | `CODEX_EXECUTABLE`                  | the binary of the pinned `@openai/codex`, else `codex` on the PATH                               | Other Codex executable for Codex sessions (see [Codex](#codex))                                          |
-| `CODEX_HOME`                        | `~/.codex` of the session user (image: `/data/claude/codex`)                                     | Codex home the ChatGPT accounts share; their own homes are below it                                      |
-| `CODEX_INSTRUCTIONS_FILE`           | none (image: `/etc/claude-code/CLAUDE.md`)                                                       | Rules for all sessions that Codex gets first in its developer instructions                               |
+| `CODEX_HOME`                        | `~/.codex`                                                                                       | Codex home the ChatGPT accounts share; their own homes are below it                                      |
+| `CODEX_INSTRUCTIONS_FILE`           | none                                                                                             | Rules for all sessions that Codex gets first in its developer instructions                               |
 | `MEMORY_DIR`                        | `$CLAUDE_CONFIG_DIR/repository-memory`, without it `~/.local/share/claude-remote-manager/memory` | Claude Code's auto-memory per repository (NixOS module: `<dataDir>/memory`)                              |
 | `CRM_GIT_AUTHOR_NAME`               | none (sessions with repositories are refused)                                                    | Author name of the commits in session clones (with `CRM_GIT_AUTHOR_EMAIL`)                               |
 | `CRM_GIT_AUTHOR_EMAIL`              | none                                                                                             | Author email of the commits in session clones                                                            |
 | `GITHUB_APP_ID`                     | none (GitHub not configured)                                                                     | App ID of the GitHub App (plain configuration)                                                           |
-| `GITHUB_APP_PRIVATE_KEY_FILE`       | none                                                                                             | File with the app's private key (PEM), e.g. a Docker secret                                              |
+| `GITHUB_APP_PRIVATE_KEY_FILE`       | none                                                                                             | File with the app's private key (PEM), e.g. a sops-nix secret                                            |
 | `CRM_SECRET_GITHUB_APP_PRIVATE_KEY` | none                                                                                             | The private key itself, instead of the file                                                              |
 | `AUTH_MODE`                         | none, required                                                                                   | `cloudflare-access` or `none`, see [Authentication](#authentication)                                     |
 | `CF_ACCESS_TEAM_DOMAIN`             | none                                                                                             | Team domain (`<team>.cloudflareaccess.com`) for `cloudflare-access`                                      |
 | `CF_ACCESS_AUD`                     | none                                                                                             | Application Audience (AUD) tag(s), comma-separated                                                       |
 | `CF_ACCESS_ALLOWED_EMAILS`          | none (everyone Access lets in)                                                                   | Optional comma-separated email allowlist                                                                 |
-| `PROCESS_ISOLATION`                 | none, required (image: `separate-users`, NixOS: `single-user`)                                   | `single-user` or `separate-users`, see [Users](#users-and-what-sessions-can-reach)                       |
-| `SESSION_USER`                      | `claude`                                                                                         | OS user of session processes with `separate-users`                                                       |
 | `SESSION_PATH`                      | the API's `PATH`                                                                                 | `PATH` of session processes (the user's profiles; may hold directories sessions can write)               |
 | `LISTEN_ADDRESS`                    | all interfaces                                                                                   | Address the server listens on                                                                            |
 | `INTERNAL_API_URL`                  | `http://127.0.0.1:$PORT`                                                                         | How processes on this machine reach the API; its port is never exposed as a preview                      |
 | `SESSION_INSTRUCTIONS_FILE`         | none                                                                                             | Markdown appended to Claude Code's system prompt in every session (the NixOS module's instructions)      |
 | `API_GIT_CONFIG_GLOBAL`             | none (the environment's `GIT_CONFIG_GLOBAL`)                                                     | `GIT_CONFIG_GLOBAL` of the API's own git commands on mirrors only                                        |
 | `LEGACY_CLAUDE_CONFIG_DIR`          | none                                                                                             | Old configuration directory: its transcripts are copied to Claude Code's current one once, at startup    |
-| `WEB_ROOT`                          | `public` next to the bundle (image: `/app/public`)                                               | Built web app served by the API                                                                          |
+| `WEB_ROOT`                          | `public` next to the bundle                                                                      | Built web app served by the API                                                                          |
 | `ALLOWED_HOSTS`                     | none (loopback names are always allowed)                                                         | Comma-separated host names the server answers to                                                         |
 | `ALLOWED_ORIGINS`                   | `http://localhost:4200` outside production                                                       | Comma-separated origins besides the server's own                                                         |
 | `PUBLIC_URL`                        | none                                                                                             | Public URL of the app, e.g. `https://crm.example.com`: ntfy links open sessions there                    |
 | `SESSION_STALL_MINUTES`             | `15`                                                                                             | A running turn without any event this long "hangs" (notification); `0` never                             |
 | `NTFY_URL`                          | none (ntfy off)                                                                                  | ntfy server, e.g. `https://ntfy.example.com`                                                             |
 | `NTFY_TOPIC`                        | none                                                                                             | ntfy topic (letters, digits, `_`, `-`)                                                                   |
-| `NTFY_TOKEN_FILE`                   | none                                                                                             | File with the ntfy access token (required with `NTFY_URL`), e.g. a Docker secret                         |
+| `NTFY_TOKEN_FILE`                   | none                                                                                             | File with the ntfy access token (required with `NTFY_URL`), e.g. a sops-nix secret                       |
 | `CRM_SECRET_NTFY_TOKEN`             | none                                                                                             | The ntfy access token itself, instead of the file                                                        |
 | `VAPID_PRIVATE_KEY_FILE`            | none (keys generated into `DB_DIR`)                                                              | File with the VAPID private key (base64url), to use own keys                                             |
 | `CRM_SECRET_VAPID_PRIVATE_KEY`      | none                                                                                             | The VAPID private key itself, instead of the file                                                        |
@@ -159,7 +153,7 @@ session's `CLAUDE_*`/`ANTHROPIC_*` variables and passes them on to the sessions 
 | `ENVIRONMENT_FILES_DIR`             | `$TMPDIR/crm-environment-files`                                                                  | Files of environments per session process; emptied at startup                                            |
 | `VAPID_PUBLIC_KEY`                  | derived from the private key                                                                     | Optional; checked against the private key                                                                |
 | `VAPID_SUBJECT`                     | `PUBLIC_URL` if https, else a placeholder `mailto:`                                              | Contact for the push services (`mailto:` or `https:`)                                                    |
-| `GITHUB_WEBHOOK_SECRET_FILE`        | none (webhook refuses everything)                                                                | File with the GitHub App's webhook secret (at least 16 characters), e.g. a Docker secret                 |
+| `GITHUB_WEBHOOK_SECRET_FILE`        | none (webhook refuses everything)                                                                | File with the GitHub App's webhook secret (at least 16 characters), e.g. a sops-nix secret               |
 | `CRM_SECRET_GITHUB_WEBHOOK_SECRET`  | none                                                                                             | The webhook secret itself, instead of the file                                                           |
 | `PR_TRUSTED_BOTS`                   | none                                                                                             | Bot logins (`name[bot]`, comma-separated) that count like write access (autofix)                         |
 | `PR_POLL_INTERVAL_SECONDS`          | `120` without webhook secret, `900` with one                                                     | How often open pull requests with automation are read from GitHub; `0` off, else >= 30                   |
@@ -192,34 +186,27 @@ The GitHub App's private key is read once at startup and kept only in the API's 
   an expired Access session from other errors.
 - `none` (local development only): no authentication; the API logs a warning at startup.
 
-Why the API checks the token although Access sits in front: anything that reaches the
-container's port without going through Cloudflare (another process in the container, the host,
-the local network) would otherwise drive the API, e.g. push a session branch without the
-user's approval.
+Why the API checks the token although Access sits in front: anything that reaches the API's
+port without going through Cloudflare (another process on the machine, the local network) would
+otherwise drive the API, e.g. push a session branch without the user's approval.
 
 Exempt, each with its own protection (`AUTH_EXEMPT_ROUTES` in
 `apps/api/src/app/auth/authenticator.ts`): `GET /api/health` (no data),
 `POST /api/github/webhook` (signature, see [PR automation](#pr-automation); session processes
-are refused there too) and `POST /api/session-tokens/git|gh` (the session's process token; open
-to session processes only, everyone else gets `403` `session_process_only`; see
-[GitHub tokens in the container](#github-tokens-in-the-container)).
+are refused there too).
 The notification routes (settings, devices, tests, the approval buttons) are not exempt.
 
 **Session processes do not call the API.** Connections from a session process are refused
-with `403` (`session_process_refused`) except on the health check and the token helper's
-routes, in either auth mode, so a
+with `403` (`session_process_refused`) except on the health check, in either auth mode, so a
 session cannot, for example, answer its own approval requests. The client socket is looked up
 in the kernel's socket table (`/proc/net/tcp*`, by ports and addresses: over loopback and to
-the machine's or container's own addresses alike); connections from elsewhere (the tunnel on
-another host, Docker's port publishing) have none there and are never refused.
-
-- `separate-users` (the image): the client socket belongs to the session user.
-- `single-user` (NixOS service, development): sessions run as the API's user, so the socket
-  must also be held by a process the API started (`apps/api/src/app/auth/session-processes.ts`):
-  one that descends from the API's process, or, when the API runs in a systemd service, one in
-  the service's cgroup (that covers processes that detached with `setsid` or a double fork).
-  The user's other programs on the machine (a browser, a terminal's `curl`, the Angular dev
-  server's proxy in development) are not refused.
+the machine's own addresses alike); connections from elsewhere (the tunnel on another host)
+have none there and are never refused. Sessions run as the API's user, so the socket must
+belong to that user and be held by a process the API started
+(`apps/api/src/app/auth/session-processes.ts`): one that descends from the API's process, or,
+when the API runs in a systemd service, one in the service's cgroup (that covers processes
+that detached with `setsid` or a double fork). The user's other programs on the machine (a
+browser, a terminal's `curl`, the Angular dev server's proxy in development) are not refused.
 
 This is a guard against a session using the API by accident or on a whim, not a boundary: with
 the user's rights a session can leave the cgroup (`systemd-run --user`), call the API as
@@ -252,7 +239,7 @@ WebSocket upgrade passes a guard (`apps/api/src/app/security`):
   ever having an effect. Origins in `ALLOWED_ORIGINS` are other sites on purpose and exempt.
   Outside `/api` (the web app's pages, which Cloudflare Access redirects back to cross-site)
   only POSTs and other state-changing requests are refused this way. Non-browser clients such
-  as curl or the container health check send no such header and work unchanged. One edge
+  as curl or a health check send no such header and work unchanged. One edge
   case: an API URL opened in a tab while the Access session had expired comes back from the
   Access login as a cross-site redirect and is refused; open it again from the app.
 - Request bodies must be `application/json` (415 otherwise), so HTML forms on other sites
@@ -451,14 +438,14 @@ browser ──REST /api/sessions──▶ SessionsController ─┐
   server `crm`), and the auto-memory directory of its main repository. No credentials: git uses
   the user's own (see [Push and pull requests](#push-and-pull-requests)).
 - Session files are read by the API only through `apps/api/src/assets/session-files.cjs`, run
-  as the session user: it opens the file, checks the real path of what it opened
+  as a session process: it opens the file, checks the real path of what it opened
   (`/proc/self/fd`) against the session's directories and refuses everything else (symlinks
   or `..` out, absolute paths elsewhere, directories, FIFOs, devices). Approval diffs, `@`
-  listings of scratch directories and `show_file` use it; git in clones runs as the session
-  user as well.
+  listings of scratch directories and `show_file` use it; git in clones runs as a session
+  process as well.
 - Settings: sessions get Claude Code's own system prompt and the user, project and local
-  settings of the user's configuration directory (`~/.claude`, or `CLAUDE_CONFIG_DIR` where set,
-  as in the image), as in a terminal: login, `CLAUDE.md` files of the working directory and the
+  settings of the user's configuration directory (`~/.claude`, or `CLAUDE_CONFIG_DIR` where
+  set), as in a terminal: login, `CLAUDE.md` files of the working directory and the
   user's, skills, plugins, hooks, memory; the managed policy `/etc/claude-code/CLAUDE.md` is
   always loaded. `SESSION_INSTRUCTIONS_FILE` (the NixOS module's description of the machine) is
   appended to the system prompt. On top, every process gets `useAutoModeDuringPlan: false` and
@@ -515,7 +502,7 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
   tool's input, marked approximate (line numbers count from the changed text). Changes made
   through Bash are not diffed per call; the session diff covers them.
 - In approvals: a request for a file change carries the change against the file's current
-  content (read as the session user, up to 1 MB, only inside the session's directories;
+  content (read as a session process, up to 1 MB, only inside the session's directories;
   otherwise from the input).
 - Whole session: `GET /api/sessions/:id/diff` compares every clone, like a pull request, with
   the merge base of `HEAD` and `origin/<base branch>`: the base branch as the clone knows it,
@@ -526,7 +513,7 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
   at (`startCommit`); the response says what it compared with (`comparison`: commit, basis,
   ref, reason of a fallback) and the changes page shows it. Included: commits of the session,
   uncommitted and staged changes and untracked files that are not ignored, renames, binary
-  files. git runs in the clone as the session user, with external diff tools and text
+  files. git runs in the clone as a session process, with external diff tools and text
   conversions off and hooks disabled; untracked files are added as intent-to-add entries to a
   temporary copy of the clone's index (in its git directory, removed afterwards; copies left
   by a stopped server are removed after ten minutes), so the clone's index and objects stay
@@ -574,9 +561,8 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
   its message is sent or queued (also a first message held back after a failed setup script,
   and a message sent again after it was withdrawn: then with exactly the attachments it names
   now), it is copied afresh to `WORKSPACE_DIR/attachments/<session-id>/<message-id>/<name>`
-  (owned by the API, `0755` directories and `0444` files: with `separate-users` the session
-  user reads but cannot change them; with `single-user` it is the same user; the same name twice
-  becomes `name (2).ext`, a name longer than 240 bytes is shortened, keeping its extension), and
+  (`0755` directories and `0444` files; the same name twice becomes `name (2).ext`, a name
+  longer than 240 bytes is shortened, keeping its extension), and
   the message's note from the app names each copy (as a JSON string, the name marked as data)
   with its type and size; Claude reads it with its own tools (e.g. a spreadsheet with Python). The
   session's directory there is one of Claude Code's additional directories, so reading needs no
@@ -589,7 +575,7 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
   with their session.
 - `@` references: `GET /api/sessions/:id/files?query=` lists the files of all the session's
   directories (in clones `git ls-files` of tracked and untracked, not ignored files; scratch
-  directories walked without `.git` and `node_modules`), as the session user, cached 30 s,
+  directories walked without `.git` and `node_modules`), as a session process, cached 30 s,
   ranked by path fragments, at most 50. The input inserts `@path` (relative to the working
   directory), `@/absolute/path` for other directories, quoted as `@"..."` with spaces. Claude
   Code expands these itself when the message arrives (it reads the files into the turn as
@@ -601,7 +587,7 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
   are marked, folders with changes below them get a dot. A file opens in the file viewer:
   `GET .../browse/file?directory=&path=` says what it is (kind, media type, language, size,
   its `@` mention; from its first 8 KB), `GET .../browse/content?directory=&path=` serves it
-  like a shown file's live content (read as the session user through the same helper, only
+  like a shown file's live content (read through the same helper, only
   inside that directory, also not through symlinks; relative paths without `..`; up to
   50 MB; never sniffed; HTML, SVG and text sandboxed by CSP, PDFs in the browser's viewer
   as for shown files). A directory that cannot be listed (gone) shows an error, the others
@@ -634,7 +620,7 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
   edit button next to Send (touch screens) puts it into the input to change it. It comes from
   the conversation, which may contain untrusted content: once sent it is the user's message,
   with `@` expansion and slash commands.
-- `show_file` (path, optional caption): reads the file as the session user, only inside the
+- `show_file` (path, optional caption): reads the file through that helper, only inside the
   session's directories, and keeps a snapshot (up to 20 MB) in `FILES_DIR/shown`; larger
   files keep only their metadata and are served from the session while it exists
   (`.../live`). It never asks (allowed by rule and in `canUseTool`) and causes no
@@ -794,9 +780,8 @@ session. It has:
   `ANTHROPIC_*`, `CRM_*`, `GIT_CONFIG_*`) are refused.
 - **Files** (e.g. a service account JSON, a kubeconfig): written for each process into a directory of
   its own below `ENVIRONMENT_FILES_DIR`, outside the clones, the path in a variable named per file;
-  removed when the process ends. The directories stay the app's (`0711` with separate users, else
-  `0700`) and only the files (`0600`) belong to the session user, so a session cannot plant
-  symlinks where the app removes them; removal unlinks the known files, nothing recursive.
+  removed when the process ends. Directories are `0700`, files `0600`; removal unlinks the known
+  files and removes the empty directory, nothing recursive.
 - **Secret switch** per variable and file: secrets are stored with AES-256-GCM (key from
   `ENVIRONMENT_KEY_FILE` / `CRM_SECRET_ENVIRONMENT_KEY`, else generated next to the database) and
   never returned by the API (only their length); the UI can replace or remove them. Secret values of
@@ -905,7 +890,7 @@ session processes (see [Authentication](#authentication)).
   Claude Code's files of the session in `CLAUDE_CONFIG_DIR` (the transcript
   `projects/*/<id>.jsonl` and its subagent directory, `file-history/<id>`, `session-env/<id>`,
   `tasks/<id>`; found by exact UUID with `find -P` and removed with
-  `rm -rf --one-file-system`, as the session user), attached images and files (and their
+  `rm -rf --one-file-system`, as a session process), attached images and files (and their
   copies for the session), snapshots of shown files,
   stored events, pull request records, search entries. Kept: the usage records, attributed in
   `deleted_sessions` to the title and repositories the session had, and the pull requests on
@@ -929,26 +914,18 @@ preparation, leftovers) goes through `WorkspaceEntries`
 3. **Other sessions**: a directory that is or contains a directory any other session uses is
    refused (a hostile row cannot make one session's removal reach another's clone; `app` and
    `app2` are told apart, not by prefix).
-4. **Deleting without privileges**: `find -P <path> -xdev -mindepth 1 -delete` (no symlink is
-   followed, no other filesystem entered) runs as the session user, who owns clones and scratch
-   directories, then as the API's user without capabilities (the directories around clones
-   and the object files hardlinked from mirrors are the API's), and `rmdir` removes the then
-   empty directory. The API's own capabilities (`DAC_OVERRIDE` in the container) are never
-   used for it, so even a symlink swapped in after the checks by a running session can only
-   make it delete what the session user or the unprivileged API user could delete anyway, and
-   `rmdir` of a symlink fails. Symlinks and hard links inside a clone are removed as links;
-   their targets stay. In `single-user` development everything runs as the developer.
-5. **What runs in it**: with `PROCESS_ISOLATION=separate-users`, a helper run as the session
-   user (`stop-processes-in.cjs`) first stops that user's processes whose working directory
-   lies in the directory (SIGTERM, SIGKILL after 5 s), except the API's direct children (the
-   Claude Code processes, which the app ends or restarts itself). Dev servers, watchers and
-   test runners Claude left running would otherwise write files again (such as
-   `node_modules/.vite`) while the directory is deleted, and `rmdir` would fail. If it still
-   fails, stopping and deleting are tried once more; then the removal reports
-   `IncompleteRemovalError`. Its content is gone at least in part, so the clone counts as
-   removed all the same (after its pull request, autoclose, session cleanup and deleting; the
-   notice or the cleanup result names what was left), and the rest appears under
-   [Leftovers](#leftovers). In `single-user` mode nothing is stopped.
+4. **Deleting**: `find -P <path> -xdev -mindepth 1 -delete` (no symlink is followed, no other
+   filesystem entered) runs as the API's user, and `rmdir` removes the then empty directory.
+   A symlink swapped in after the checks by a running session is removed as a link or makes
+   `rmdir` fail. Symlinks and hard links inside a clone are removed as links; their targets
+   stay.
+5. **What runs in it**: processes in the directory are not stopped first. Dev servers,
+   watchers and test runners Claude left running may write files again (such as
+   `node_modules/.vite`) while the directory is deleted, and `rmdir` fails. Deleting is then
+   tried once more; then the removal reports `IncompleteRemovalError`. Its content is gone at
+   least in part, so the clone counts as removed all the same (after its pull request,
+   autoclose, session cleanup and deleting; the notice or the cleanup result names what was
+   left), and the rest appears under [Leftovers](#leftovers).
 
 Tested with hostile layouts (symlinked clone and parent directories, links to outside files,
 database paths pointing elsewhere, a prefix-named sibling, a file where a directory belongs).
@@ -958,14 +935,13 @@ database paths pointing elsewhere, a prefix-named sibling, a file where a direct
 `GET /api/workspace/orphans` lists directories under `sessions/` and `scratch/` that no session
 claims (no session directory row that is ready or pending): clones (`sessions/<slug>/<o>/<n>`),
 scratch directories, and other directories under `sessions/` without clones (empty ones left
-behind). Symlinks there are never listed or followed. Each comes with what it holds, read as the
-session user (size with `du`, files with `find -P`, and for clones the branch and the loss
+behind). Symlinks there are never listed or followed. Each comes with what it holds, read as a
+session process (size with `du`, files with `find -P`, and for clones the branch and the loss
 report). `POST /api/workspace/orphans/remove` (`path`, `confirm`, `acceptLoss` when work would be
 lost) removes only a path the list holds at that moment, with the rules above, and then its
 empty parents. The list also shows directories sessions expect that are gone;
 `POST /api/workspace/missing/forget` marks such a directory removed, so the session says it
-cannot be continued. In the container (`separate-users`) these files belong to the session
-user: inspection and removal run as that user through `setpriv`, as above.
+cannot be continued.
 
 ### Search
 
@@ -995,8 +971,7 @@ is built from both, so the index follows the history:
   transcript is gone keeps only what the app stored (its pending first message);
 - deleting a session deletes its entries (cascade and triggers).
 
-FTS5 with the trigram tokenizer is part of the SQLite that `better-sqlite3` builds (checked on
-the host and in the image).
+FTS5 with the trigram tokenizer is part of the SQLite that `better-sqlite3` builds.
 
 ### Usage and cost
 
@@ -1117,9 +1092,9 @@ default, move up/down (the order), remove (not the main account).
   MCP servers are managed in the main account: `mcpServers` of the main state file replaces the
   account's when they differ, unless Claude Code holds the account's lock
   (`.claude.json.lock`; the next start copies them). The helper `assets/claude-account-dir.cjs`
-  does all of this, and removes a directory, as the session user (through the launcher, like the
-  file helper), so the API never writes into directories the sessions control with its own
-  privileges; it refuses a `crm-accounts` or account directory that is a symlink and never writes
+  does all of this, and removes a directory, as a session process (through the launcher, like
+  the file helper); it refuses a `crm-accounts` or account directory that is a symlink and
+  never writes
   through a symlinked state file (the main directory and the shared ones may be symlinks, e.g.
   skills from a dotfiles repository). Calls for the same account run one after the other.
 - **Processes:** a session's Claude Code, its reviewer, and the probes (models, slash commands,
@@ -1128,7 +1103,7 @@ default, move up/down (the order), remove (not the main account).
   one). Usage records keep the account (`usage_records.account_id`). The model list and the
   slash commands before a session's first process come from the default account.
 - **Login in the UI:** `POST /api/accounts` (name) creates the account and starts
-  `claude auth login --claudeai` as the session user with the account's directory; without a
+  `claude auth login --claudeai` as a session process with the account's directory; without a
   terminal it prints the login URL and reads the code from stdin. The UI shows "Open login
   page" and a field for the code (`POST /api/accounts/:id/login/code`), then the result; the
   login state is read again with `claude auth status` when it ends, at every start of the API,
@@ -1188,10 +1163,10 @@ engine choice. The independent reviewer runs with either engine (see
 Codex (OpenAI) is the second adapter (`apps/api/src/app/agent/codex/`), offered wherever the
 server has it: the app depends on a pinned `@openai/codex` (`CODEX_VERSION`, the protocol types
 in `codex-protocol.ts` are written against it) and runs its native binary for the platform;
-`CODEX_EXECUTABLE` overrides it, `codex` on the PATH is the last resort. The image links it as
-`codex`; the Nix package wraps it.
+`CODEX_EXECUTABLE` overrides it, `codex` on the PATH is the last resort. The Nix package wraps
+it.
 
-- **Process:** one `codex app-server` per session, as the session user, spoken to with JSON-RPC
+- **Process:** one `codex app-server` per session, as a session process, spoken to with JSON-RPC
   over stdio (as OpenAI's IDE extension does), with `CODEX_HOME` set to the account's home. A
   session is a Codex thread (`thread/start`, later `thread/resume` with the rollout's path);
   each message is a turn (`turn/start`; messages sent during a turn wait for its end),
@@ -1255,20 +1230,20 @@ in `codex-protocol.ts` are written against it) and runs its native binary for th
   `mcp_servers.<name>.enabled = false`) and without hooks (`features.hooks = false`). Deleting
   a session deletes its thread with `thread/delete` in every account home and the base home
   (rollout and Codex's databases), then removes any rollout left
-  (`codex-account-dir.cjs remove-thread`, as the session user: only regular files with the
+  (`codex-account-dir.cjs remove-thread`, as a session process: only regular files with the
   thread's name in `sessions/` and `archived_sessions/`, no symlinks followed). Rollouts are
   looked up in `archived_sessions/` too. A session's next Codex process (e.g. after a switch of
   the account) starts only once the previous one has ended (`AgentRun.close` resolves on exit,
   SIGKILL after 5 s), so a thread is never written from two homes at once. Tools that had not finished show as not finished; the
   to-do list is not kept by Codex as an item.
 - **Accounts:** ChatGPT accounts (subscription login only) have no main account: each has its
-  own Codex home `<CODEX_HOME>/crm-accounts/<id>` (base: `CODEX_HOME`, else `~/.codex` of the
-  session user; in the image `/data/claude/codex` on the Claude volume) with its own login
+  own Codex home `<CODEX_HOME>/crm-accounts/<id>` (base: `CODEX_HOME`, else `~/.codex`) with
+  its own login
   (`auth.json`) and state databases (never shared between homes), and relative symlinks to what
   all share in the base home: `config.toml`, `AGENTS.md` (both created empty in the base home
   when missing, so they are always linked), `hooks.json` (when there), `sessions/`,
   `archived_sessions/`, `prompts/`, `skills/`, `rules/`. The helper `assets/codex-account-dir.cjs`
-  creates and removes them as the session user, like Claude's; an entry that should be a link
+  creates and removes them as a session process, like Claude's; an entry that should be a link
   but is a file of the account's own (Codex may replace a link when it rewrites the file) is
   kept and reported as a warning in the API log. Without Codex on the server, removing a
   ChatGPT account removes only its entry (its home stays, logged). The login is ChatGPT's device
@@ -1318,23 +1293,17 @@ name of its own, so absolute asset paths and hot-reload WebSockets work unchange
   the previews then show "not reachable" until Claude starts the server again.
 - **Session end** (End session, autoclose through `DevServers.stopSession`, cleanup, archiving
   and deleting)
-  stops all its previews and, with `PROCESS_ISOLATION=separate-users`, the processes that
-  listen on their ports: a helper run as the session user (`stop-listeners.cjs`) finds them
-  by the listening socket's inode in its own processes' `/proc/<pid>/fd` and sends SIGTERM,
-  SIGKILL after 5 s. Only listeners of the session user can be found and signalled. Which
-  session started a process cannot be told (all sessions share the user `claude`), so this is
-  the process behind the exposed port, whoever started it. In `single-user` mode (the NixOS
-  service, development) the API stops only processes it started itself (descendants, or
-  processes in its service's cgroup, see [Authentication](#authentication)) that hold a
-  listening socket of the port; other programs of the user listening there are left alone.
-  Dev servers Claude
+  stops all its previews and the processes listening on their ports (SIGTERM, SIGKILL after
+  5 s), but only processes the API started itself (descendants, or processes in its service's
+  cgroup, see [Authentication](#authentication)) that hold a listening socket of the port;
+  other programs of the user listening there are left alone. Which session started a process
+  cannot be told (all sessions run as one user), so this is the process behind the exposed
+  port, whichever session started it. Dev servers Claude
   started but never exposed are not found; they end with the Claude Code process if they ran
   as its background tasks.
 - **No automatic detection** of newly listening ports: the socket table shows a listener's
-  owner, but all sessions run as the same user, and which process (and so which session)
-  holds a socket is only visible in `/proc/<pid>/fd`, which the API (another user, without
-  `CAP_SYS_PTRACE`) cannot read. A port cannot be attributed to the right session reliably,
-  so previews come only from `expose_port`.
+  owner, but all sessions run as the same user, so a port cannot be attributed to the right
+  session reliably; previews come only from `expose_port`.
 
 ### The proxy
 
@@ -1348,12 +1317,10 @@ preview. Unknown names in the preview domain (also deeper ones and the domain it
 plain 404 page, stopped previews 410.
 
 - **Upstream**: only `127.0.0.1`/`::1` at the exposed port. Before a connection is used, the
-  socket that accepted it is looked up in `/proc/net/tcp*` and must belong to the session user
-  (`separate-users`) or to the API's user (`single-user`), whatever listened when the port
-  was exposed; the API's own port is always refused. With separate users the API (`crm`)
-  and root listeners can never be reached through a preview. Not enforceable: which session's
-  process listens (one user for all sessions); in `single-user` mode any service of the
-  user's on loopback could be exposed (never the API's port).
+  socket that accepted it is looked up in `/proc/net/tcp*` and must belong to the API's user
+  (which the sessions share), whatever listened when the port was exposed; the API's own port
+  is always refused. Not enforceable: which session's process listens (one user for all
+  sessions); any service of the user's on loopback could be exposed (never the API's port).
 - **Headers to the dev server**: `Host: localhost:<port>`; `Origin` and `Referer` of the
   preview itself become `http://localhost:<port>` (host and CSRF checks of Vite, webpack,
   Next.js and others pass as locally); a foreign `Origin` is passed on as it is; any other
@@ -1509,10 +1476,10 @@ request still pending.
 **ntfy**: with `NTFY_URL` and `NTFY_TOPIC` the API publishes to that topic (JSON publishing,
 `Authorization: Bearer <token>`). The token is required (the API refuses to start without
 `NTFY_TOKEN_FILE` or `CRM_SECRET_NTFY_TOKEN`), read once at startup and kept only in memory:
-never in the image, the database, logs, API responses or the environment of session
-processes (`CRM_SECRET_*` is removed from child environments; the file is checked by the
-entrypoint like the GitHub key). The Settings page shows server and topic read-only and
-whether a token is set. Messages carry title, details, priority (high for approvals) and, with
+never in the database, logs, API responses or the environment of session processes
+(`CRM_SECRET_*` is removed from child environments). The Settings page shows server and
+topic read-only and whether a token is set. Messages carry title, details, priority (high for
+approvals) and, with
 `PUBLIC_URL`, a click link to the session. ntfy gets no Allow/Deny buttons: they would have to
 call the API without the browser's Access session. Each notification has an ntfy sequence ID
 derived from its tag; withdrawing it deletes it in the ntfy apps
@@ -1621,7 +1588,7 @@ without upstream. A session's directories sit together in `sessions/<slug>/`, so
 session is deleting that directory.
 
 Hardlinks need one filesystem: `repos/`, `sessions/` and `scratch/` are subdirectories of
-`WORKSPACE_DIR` (one volume in the container). The API warns at startup if they are on
+`WORKSPACE_DIR`. The API warns at startup if they are on
 different filesystems; git then copies the objects, which is correct but slow and large.
 
 **Local projects** (`local/<name>`, created on the Repositories page or with "New project" in
@@ -1751,8 +1718,8 @@ configuration). Two ways in:
 
 What happens then is the same for both: the repository gets its own clone
 `sessions/<slug>/<owner>/<name>` from its mirror on the session branch `claude/<slug>`
-(clone, ownership and setup script exactly as at session start, also with
-`PROCESS_ISOLATION=separate-users`), shown in the history as one "Add repository" row with
+(clone and setup script exactly as at session start), shown in the history as one "Add
+repository" row with
 its fetch, clone and setup steps (`prepare.progress` with step `add`, and an `addition` ID on
 all its events). One repository is added at a time per session; cleanup, archive and delete
 wait for it, and ending the session stops its setup script. Afterwards it is a directory like
@@ -1937,13 +1904,13 @@ that GitHub is not configured and why.
 
 ### Configuration
 
-| Setting                    | How                                                                                                                        |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| App ID                     | `GITHUB_APP_ID` (plain configuration)                                                                                      |
-| Private key                | `GITHUB_APP_PRIVATE_KEY_FILE`: path of the PEM file, mounted as secret (see [Container](#github-app-key-in-the-container)) |
-| Private key, alternatively | `CRM_SECRET_GITHUB_APP_PRIVATE_KEY`: the PEM itself                                                                        |
+| Setting                    | How                                                                                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| App ID                     | `GITHUB_APP_ID` (plain configuration)                                                                                                            |
+| Private key                | `GITHUB_APP_PRIVATE_KEY_FILE`: path of the PEM file, e.g. a sops-nix secret ([NixOS](#fuller-configuration-with-cloudflare-access-and-sops-nix)) |
+| Private key, alternatively | `CRM_SECRET_GITHUB_APP_PRIVATE_KEY`: the PEM itself                                                                                              |
 
-The key is never part of the image, the database, logs or the configuration object; it is read
+The key is never part of the database, logs or the configuration object; it is read
 once at startup and never given to child processes, and neither are app JWTs.
 
 Permissions the app needs (repository permissions):
@@ -1960,8 +1927,7 @@ Permissions the app needs (repository permissions):
 | Commit statuses | read       | PR automation and the checks shown with each open pull request (statuses of the head commit)                                                                             |
 | Actions         | read       | PR automation: logs of failed GitHub Actions jobs                                                                                                                        |
 
-Session processes get narrower tokens of their own (see
-[GitHub tokens in the container](#github-tokens-in-the-container)). The app checks its own settings against
+Session processes never get the app's tokens. The app checks its own settings against
 this list (`apps/api/src/app/github/required-setup.ts`): once at startup, logging a warning per
 permission or webhook event the app lacks or an installation has not accepted yet, and with every `GET /api/github/status`, shown on the Settings page (its Refresh reads GitHub
 again with `?refresh=1`, past the short caches).
@@ -2004,10 +1970,8 @@ or logs:
 | PR automation: reading state and feedback | `metadata`, `checks`, `statuses`, `pull_requests`, `actions`, `issues`: read |
 
 If the installation of a repository changed (app reinstalled), the current one is looked up
-and stored. On the NixOS service sessions never get installation tokens: git and `gh` in a
-session use the user's own credentials (see [Push and pull requests](#push-and-pull-requests)).
-In the container they get narrow ones of their own (see
-[GitHub tokens in the container](#github-tokens-in-the-container)).
+and stored. Sessions never get installation tokens: git and `gh` in a session use the user's
+own credentials (see [Push and pull requests](#push-and-pull-requests)).
 
 ### Commit identity
 
@@ -2029,9 +1993,8 @@ Both work two ways:
    and draft flag, pushing first when GitHub lacks the latest commit. The click is the user's
    approval. Repositories registered by clone URL push with the server's own credentials;
    local projects have no remote (put them on GitHub first).
-2. **By Claude**: in the container, `git push` gets an installation token from the API (see
-   [GitHub tokens in the container](#github-tokens-in-the-container)). On the NixOS service it
-   runs with the credentials of the user the sessions run as, like in a terminal: the user's git configuration (`~/.gitconfig`),
+2. **By Claude**: `git push` runs with the credentials of the user the sessions run as, like
+   in a terminal: the user's git configuration (`~/.gitconfig`),
    credential helpers such as `gh auth setup-git`, SSH keys and agents. `origin` of a clone of
    a GitHub repository is its HTTPS clone URL, so the user's helper for `https://github.com`
    applies (or a URL rewrite such as `url."git@github.com:".insteadOf` in their configuration).
@@ -2039,8 +2002,8 @@ Both work two ways:
    old one (it hid the user's) when their session's next Claude Code process starts. Pull
    requests come from the tool `create_pull_request` (repository, title, body, base branch,
    draft), which never pushes and makes the pull request with the GitHub App, so the session
-   shows it and the PR automation follows it. Claude may use `gh` as well (read only in the
-   container). Review threads of the session's own pull requests (`record.pullRequests`)
+   shows it and the PR automation follows it. Claude may use `gh` as well. Review threads of
+   the session's own pull requests (`record.pullRequests`)
    are answered with the tool `reply_to_review_thread` (repository, pull request, the REST ID
    of any review comment of the thread, a Markdown reply and/or `resolve`): the API posts
    the reply (`POST /repos/{owner}/{repo}/pulls/{number}/comments/{id}/replies`) and
@@ -2203,8 +2166,9 @@ at a time; one asked for meanwhile runs afterwards.
     pull requests the app knows (open, with automation, or any open one for
     `pull_request`), which are checked after 15 s (deliveries arriving together cause one
     check). Text in the payload is never used. Session processes are refused on this route
-    like on the management API, and the secret never reaches them (`CRM_SECRET_` variables
-    and the file are kept from child processes; the entrypoint checks the file's owner).
+    like on the management API, and the secret is not passed to them (`CRM_SECRET_` variables
+    and the file's path are kept from child processes; a session running as the same user
+    can still read the file).
 - **Polling**: every open pull request with autofix or autoclose is checked every
   `PR_POLL_INTERVAL_SECONDS` (default 120 s without webhook secret, 900 s as backstop with
   one; `0` turns polling off), one after another. A check costs about six requests
@@ -2353,17 +2317,15 @@ Automerge works through autofix; turning it on turns autofix on, turning autofix
   credentials (`gh`) where the machine has them, so in any turn (e.g. in `auto` mode, also
   during an Autofix run) Claude could approve or resolve threads as the owner. That Claude must
   not do so is only an instruction in the app's messages, not enforced. Where that matters,
-  keep the session user without GitHub credentials or leave automerge off. In the container
-  sessions cannot approve (`gh`'s token is read only, approvals by bots
-  count only when listed in `PR_TRUSTED_BOTS`; never list the app's own bot there); they can
-  resolve threads of their own pull requests, but only through `reply_to_review_thread`
-  (the owner's decision), which outside Autofix runs asks as the session's permission mode
-  says (`auto` may not ask, `bypassPermissions` never does), during them only after a push
-  in the run since the thread's last comment, and shows in the history. The
-  `git` token's `contents: write` can merge a pull request or push to the default branch
-  directly (e.g. with `curl` and the token from `git credential fill`). The gate therefore
-  holds only together with branch protection on GitHub (required reviews and checks, no
-  bypass for the app).
+  run the service as a user without GitHub credentials or leave automerge off. Approvals by
+  bots count only when listed in `PR_TRUSTED_BOTS` (never list the app's own bot there). The
+  app's own tool for resolving threads, `reply_to_review_thread` (the owner's decision), asks
+  outside Autofix runs as the session's permission mode says (`auto` may not ask,
+  `bypassPermissions` never does), during them only after a push in the run since the
+  thread's last comment, and shows in the history. With git credentials that can write, a
+  session can also merge a pull request or push to the default branch directly. The gate
+  therefore holds only together with branch protection on GitHub (required reviews and
+  checks, no bypass for the app).
 
 ### git during autofix
 
@@ -2376,7 +2338,7 @@ out itself instead of a shell, step by step, stopping at the first failure like 
 - `git add` (`-A`, `-u`, paths inside the clone; no `-f`, `-p`, pathspec magic, `..` or
   absolute paths) and `git commit` (message with `-m`/`--message`, `-a`, `-q`, `-s`,
   `--amend` only of a commit no remote-tracking branch has, since amending a pushed commit
-  would need a force push) run as the session user in that clone, on its session branch.
+  would need a force push) run as a session process in that clone, on its session branch.
 - `git push` must be last and, by the push analysis, push only the session branch (no force,
   no delete, no tags or `--all`/`--mirror`, remote `origin` or none). The app pushes the
   session branch like the Push button: the commits go into the mirror as a bundle and the API
@@ -2408,7 +2370,7 @@ run clean filters, fsmonitor or signing programs named in git configuration. The
 from the clone that Claude itself can write, so running them without approval would let any
 command run unapproved. The app therefore runs these commands with hooks off
 (`core.hooksPath=/dev/null`, as all its git commands), without global and system
-configuration (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`; the session user's own
+configuration (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`; the user's own
 `~/.gitconfig` is Claude's to write), with fsmonitor and commit signing off, and only when the
 clone's own configuration holds nothing but what git and the app write there (core basics,
 `remote.origin`, `branch.*`, identity, the old credential helper); otherwise it asks. Repository
@@ -2467,7 +2429,7 @@ its findings go to the session's agent to fix (`apps/api/src/app/reviews`). The 
 with the engine the settings choose, Claude Code or Codex, whatever the session's own engine.
 
 - **The reviewer with Claude Code** is a Claude Code process of its own that the API starts
-  (`AgentRunner.review`, `buildReviewQueryOptions`), as the session user like a session: in
+  (`AgentRunner.review`, `buildReviewQueryOptions`), as a session process like a session: in
   the session's clones, with only `Read`, `Grep` and `Glob` (the `tools` option, so no other
   tool exists) and no allow rules: reads inside the session's directories need none, and
   `dontAsk` refuses everything else, also reads elsewhere such as the Claude login (checked
@@ -2480,7 +2442,7 @@ with the engine the settings choose, Claude Code or Codex, whatever the session'
   characters; files beyond that are listed for it to read. Nothing of the conversation goes
   to it.
 - **The reviewer with Codex** (`CodexRunner.review`) is a short-lived `codex app-server` as
-  the session user with the account's Codex home, in the session's first directory: one
+  a session process with the account's Codex home, in the session's first directory: one
   ephemeral thread (`thread/start` with `ephemeral: true`: no rollout, nothing in the history),
   sandbox `read-only`, approval policy `never` (`approvalsReviewer: 'user'`; a request that
   comes anyway is declined), no dynamic tools, the user's MCP servers disabled (`config/read`,
@@ -2493,7 +2455,7 @@ with the engine the settings choose, Claude Code or Codex, whatever the session'
   (also Codex's default model by name). Usage per model from Codex's token usage, as for
   sessions. Cancelling (and the 30 minutes) interrupt the turn and end the process.
   **Difference to Claude Code:** Codex's read-only sandbox forbids writes and the network but
-  can read anything the session user can (other clones, the accounts' Codex logins), not only
+  can read anything the user can (other clones, the accounts' Codex logins), not only
   the session's directories; its instructions tell it to stay in the listed repositories, which
   is not enforced. The thread also runs without the features `apps`, `plugins`,
   `multi_agent`, `goals`, `browser_use`, `computer_use` and `image_generation`
@@ -2505,8 +2467,9 @@ with the engine the settings choose, Claude Code or Codex, whatever the session'
   `review-commands.ts`): only in Codex's own sandbox. The review runs with Claude Code instead
   (`fallbackFrom: 'codex'` and `fallbackReason` in `review.started`, the card says why) when:
   - **the sandbox cannot start:** Codex's sandbox (bubblewrap) needs unprivileged user
-    namespaces, which a container may not have. `codex sandbox -- true`, run as the session
-    user, tells; a success is kept, a failure (also a timeout) is probed again after 10 minutes
+    namespaces, which a hardened system may not allow. `codex sandbox -- true`, run as a
+    session process, tells; a success is kept, a failure (also a timeout) is probed again
+    after 10 minutes
     (`CodexRunnerConfig.sandboxWorks` overrides the probe). Reason: "Codex's sandbox cannot
     start on this server (it needs unprivileged user namespaces)". A mode without the sandbox
     that let only reading commands through was tried and dropped: the shell, git and Codex's
@@ -2528,11 +2491,9 @@ with the engine the settings choose, Claude Code or Codex, whatever the session'
   declined; the repository's own `.codex/config.toml` does not load (the working directory is
   marked `trust_level = "untrusted"` in the thread's configuration), commands get only the
   core environment (`shell_environment_policy`: `inherit = "core"`, nothing `set`), and web
-  search answers from the cache (`web_search = "cached"`). Using Codex for reviews in the
-  container needs user namespaces there; that is a matter of the deployment (e.g. a seccomp
-  profile that allows `clone`/`unshare` with `CLONE_NEWUSER`, and on the host
-  `kernel.unprivileged_userns_clone=1` resp. no AppArmor restriction of unprivileged user
-  namespaces).
+  search answers from the cache (`web_search = "cached"`). Using Codex for reviews needs
+  unprivileged user namespaces on the machine (e.g. `kernel.unprivileged_userns_clone=1` resp.
+  no AppArmor restriction of them).
 
 - **Settings:** `GET`/`PUT /api/settings/review` (`app_settings` key `review`): the engine
   (default `claude-code`; only engines the server has can be chosen), a model per engine
@@ -2594,236 +2555,16 @@ with the engine the settings choose, Claude Code or Codex, whatever the session'
   autofix run, no merge (`SessionAutomationHooks.reviewBusy`), and Claude's
   `merge_pull_request` asks as the mode says instead of merging unasked.
 
-## Container
-
-### Build and run
-
-```sh
-docker compose up -d --build           # builds the image and starts it on http://localhost:8080
-curl http://localhost:8080/api/health
-```
-
-The compose file publishes the port on `127.0.0.1` only. The app has no login of its own (in
-production it sits behind Cloudflare Access) and runs Claude with broad tool permissions, so do
-not expose it on other interfaces without an authenticating proxy or tunnel in front of it.
-
-Or without Compose:
-
-```sh
-docker build -t claude-remote-manager:local \
-  --build-arg VERSION=0.0.0 --build-arg COMMIT="$(git rev-parse HEAD)" \
-  --build-arg COMMIT_TIME="$(git log -1 --format=%cI)" .
-```
-
-The GitHub workflow `.github/workflows/docker.yml` runs lint, tests and builds, then publishes
-the image to `ghcr.io/<owner>/claude-remote-manager` (tags: branch, PR, semver from `v*` tags,
-commit SHA, `latest` on `main`). `VERSION`, `COMMIT` and `COMMIT_TIME` end up in `/api/health`.
-The Settings page shows them in its Server card: the version, or the image tag
-`sha-<short commit>` for untagged builds (`0.0.0`), the short commit and the commit time as
-`yyyy-MM-dd HH:mm` in the server's time zone (`TZ`, else UTC; reported by the authenticated
-`GET /api/settings`, not by the public health check).
-
-The image (linux/amd64, Debian based) contains Node.js 24, git, `gh` (wrapped, see
-[GitHub tokens in the container](#github-tokens-in-the-container)), openssh-client, curl, the
-Claude Code CLI and Nix (single-user, flakes enabled). The `claude` command is the native
-binary that ships with the Agent SDK, so the CLI and the sessions always use the same version.
-It listens on port 8080.
-
-### Users and what sessions can reach
-
-The image keeps the app's own data away from the sessions with
-`PROCESS_ISOLATION=separate-users` (the NixOS service runs everything as the owner's user
-instead):
-
-| User     | UID (build arg)   | Runs                                              | Owns                                                        |
-| -------- | ----------------- | ------------------------------------------------- | ----------------------------------------------------------- |
-| `crm`    | 1000 (`API_UID`)  | the API                                           | `/data/db` (0700), `/data/git` (0700), mirrors, GitHub key  |
-| `claude` | 1001 (`USER_UID`) | Claude Code, setup scripts, git in session clones | `/data/claude`, `/nix`, session clones, scratch directories |
-
-The container starts as root only for the entrypoint (`docker/entrypoint.sh`): it gives the
-volumes these owners (also volumes of older images), checks that the session user cannot read
-the GitHub App key, and starts the API as `crm` with exactly the capabilities CHOWN,
-DAC_OVERRIDE, KILL, SETGID and SETUID (ambient, through `capsh`; do not drop them from the
-container). The API starts every session process through `setpriv` as `claude`, with all
-capabilities dropped and `no_new_privs`, and with an environment built from an allowlist
-(`SESSION_ENV_ALLOWLIST` in `apps/api/src/app/common/process-isolation.ts`); its own git
-commands on the mirrors run without capabilities too. It refuses to start as root or without
-the capabilities.
-
-Sessions get the image's `PATH`, which starts with the session user's Nix profile
-(`SESSION_PATH`, set by the entrypoint). The API's own `PATH` holds only root-owned
-directories, and it resolves `setpriv` there once at startup: a command name is otherwise
-looked up in the `PATH` of the child's environment, so a `setpriv` or `git` the session user
-installed into its profile would have run with the API's capabilities or as the API user.
-Images before this change gave the API the session user's profile on its `PATH`.
-
-Session clones still hardlink the mirrors' objects: the API makes the clone (with
-`fs.protected_hardlinks` only the owner may link the mirror's read-only object files) and
-hands it to `claude`, except the hardlinked object files, which stay the mirror's (changing
-their owner would change the mirror's files). The session owns all directories, so commits,
-`git gc` and deletes work, but it cannot change or delete mirror content. Pushes by button run
-in the mirror: the session user writes a bundle of the branch, the API fetches it and pushes,
-so no token reaches a session process and git never runs as the API in the session's
-repository.
-
-What a session process can and cannot reach (checked in the container):
-
-- cannot: read the GitHub App key, the database, `/data/git` (the API's SSH key and git
-  configuration), the API's `/proc/<pid>/environ`; get GitHub tokens for repositories that are
-  not clones of a running session, or `gh` tokens that can write; write or delete in the mirrors; call the
-  management API (refused by peer user, see [Authentication](#authentication)); become
-  another user (`setpriv`/`su` fail);
-- can: its clones, `/data/claude` (login, settings, MCP servers, transcripts, memory), `/nix`,
-  and everything of other sessions (same user), including their dev servers on loopback; expose ports of its own user through `expose_port` (never the
-  API's or root's, see [Previews](#previews-of-dev-servers)); not open preview hosts through
-  the API's port.
-
-### GitHub tokens in the container
-
-The session user `claude` has no GitHub credentials of its own (no SSH key, no token; its
-home is not a volume). Repositories are fetched by the API (installation tokens, `/data/git`),
-the Push and Create PR buttons and the tools `create_pull_request` and `reply_to_review_thread`
-use the GitHub App, and
-Claude's own `git` and `gh` get short-lived installation tokens of the app from the API
-(`apps/api/src/app/sessions/session-github-tokens.service.ts`):
-
-- Every Claude Code process of a session with GitHub repositories gets a random process
-  token (`CRM_SESSION_TOKEN`, kept only as hash, revoked when the process ends) and the
-  API's address (`CRM_API_URL`). Git's credential helper for `https://github.com` is set
-  through the environment (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`, resetting other helpers),
-  so it applies to every git command of the process without touching the clones' config.
-  Both run `assets/crm-github.cjs`, which asks `POST /api/session-tokens/git` or `…/gh`.
-- `git`: a token for exactly the repository of the remote (`useHttpPath`), which must be a
-  ready clone of the session, with `contents: write` (plus `workflows: write` when the session
-  branch changes `.github/workflows`). Whether a `git push` runs is the session's permission
-  mode's decision, as for any command; the approval dialog shows what it would update. The
-  token can write the whole repository (any branch, tags, releases, merging pull requests
-  through the API), so protect the default branch on GitHub; that is required for the
-  automerge gate (see [PR automation](#pr-automation)). `workflows: write` is added only when
-  the session branch changes workflow files.
-- `gh`: `/usr/local/bin/gh` (`docker/gh`) gets a token from the helper and execs Debian's
-  `/usr/bin/gh` with it as `GH_TOKEN`
-  for all of the session's repositories in the installation of the working directory's
-  `origin` (or of the session's first GitHub repository), read only: metadata, contents, pull
-  requests, issues, checks, statuses, Actions. It cannot comment, approve, merge, resolve
-  review threads or change settings; replies on and resolving review threads of the session's
-  own pull requests go through the app's tool `reply_to_review_thread` instead. Outside a
-  session it runs `gh` without a token. A `gh`
-  from a Nix shell comes first on the PATH and gets no token; commands that need a user
-  (`gh pr status`, `gh auth status`) do not work with installation tokens.
-- Tokens are minted for the session alone (never the API's cached ones), reused for at most
-  ten minutes, and all of them are revoked when the process ends (also replaced ones; a
-  request still waiting when the process ends gets none). Only session processes may call the routes
-  (by peer user, see [Authentication](#authentication)), and only with a valid process token.
-
-Repositories registered by clone URL (not GitHub) get nothing: Claude asks the user to push
-with the button.
-
-Known limit: all sessions run as the one user `claude`, so a session can read another running
-session's process token from its environment (`/proc/<pid>/environ`) and get tokens for that
-session's repositories. The boundary is "repositories of the running sessions", not "of this
-session"; binding requests to the session's process tree would close it.
-
-### Volumes
-
-All state lives in volumes under `/data`, plus the Nix store, which has to stay at `/nix`:
-
-| Path              | Contents                                                                                                |
-| ----------------- | ------------------------------------------------------------------------------------------------------- |
-| `/data/workspace` | `repos/` (mirrors), `sessions/<slug>/<owner>/<repo>` (session clones), `scratch/<slug>`, `attachments/` |
-| `/data/claude`    | Claude Code configuration dir (`CLAUDE_CONFIG_DIR`): login, settings, transcripts                       |
-| `/data/git`       | the API's `ssh/` (linked as `~crm/.ssh`: key, `known_hosts`), `gitconfig` (`GIT_CONFIG_GLOBAL`)         |
-| `/data/db`        | SQLite database, `files/` (attachments, snapshots of shown files; API user only)                        |
-| `/nix`            | Nix store and Nix's user cache, so tools are downloaded only once                                       |
-
-The paths are also available to the app as `DATA_DIR`, `WORKSPACE_DIR`, `DB_DIR`,
-`CLAUDE_CONFIG_DIR` and `GIT_CONFIG_GLOBAL`. The workspace must be one volume (one filesystem),
-so that session clones can hardlink the mirrors' objects.
-
-`docker-compose.yml` uses named volumes. Bind mounts work as well; the entrypoint creates
-missing directories and gives them their owners (see the table above).
-
-**Nix store volume.** A volume over `/nix` hides the Nix installation in the image. Docker fills
-an empty _named_ volume with the image content on first use, so that case needs nothing else.
-For everything else the image contains a compressed copy of its `/nix` in `/opt/nix-seed`, and
-the entrypoint checks on each start whether the image's Nix profile exists in `/nix`:
-
-- empty `/nix` (e.g. a new bind mount): the copy is unpacked;
-- `/nix` from an older image (profile missing): the image's store paths are added and registered
-  in the existing Nix database, everything already in the store is kept.
-
-### GitHub App key in the container
-
-Mount the private key as a file and point `GITHUB_APP_PRIVATE_KEY_FILE` to it, e.g. with a
-Compose secret (see `docker-compose.yml`):
-
-```yaml
-services:
-  claude-remote-manager:
-    environment:
-      GITHUB_APP_ID: '123456'
-      GITHUB_APP_PRIVATE_KEY_FILE: /run/secrets/github-app-key
-    secrets:
-      - github-app-key
-secrets:
-  github-app-key:
-    file: ./secrets/github-app.pem
-```
-
-Compose bind-mounts the file with its host owner and mode; it must be readable by the API user
-(UID 1000) and not by the session user (UID 1001), e.g. owned by UID 1000 with mode `0400`
-or `0600`. The entrypoint refuses to start otherwise. The same applies to the ntfy token
-(`NTFY_TOKEN_FILE`) and an own VAPID private key (`VAPID_PRIVATE_KEY_FILE`); generated VAPID
-keys live in `/data/db/vapid-keys.json` (owned by `crm`, mode `0600`). Or without Compose:
-`docker run -v /path/github-app.pem:/run/secrets/github-app-key:ro -e GITHUB_APP_ID=…
--e GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github-app-key …`. Never put the key into the image
-or the compose file itself.
-
-### Logging in to Claude
-
-Claude Code uses Claude accounts (subscriptions), not API keys. Log in from the web app:
-Settings → Accounts → Log in (the main account) or Add Claude account (further ones, see
-[Accounts](#accounts)). The credentials are stored on the Claude volume
-(`/data/claude/.credentials.json`, further accounts under `/data/claude/crm-accounts/`) and
-survive restarts and re-creations of the container.
-
-Alternatively log in the main account once inside the running container:
-
-```sh
-docker compose exec -u claude claude-remote-manager claude
-```
-
-Log in as the session user (`-u claude`): `docker compose exec` runs as root otherwise (the
-entrypoint gives `/data/claude` back to `claude` on the next start). On first start Claude
-Code asks you to log in (otherwise type `/login`). Choose the Claude account, open the shown
-URL in your browser and paste the code back into the terminal. Check the result with
-`docker compose exec -u claude claude-remote-manager claude auth status`.
-
-Alternative for setups without an interactive terminal: run `claude setup-token` (anywhere, also
-in the container) to create a long-lived OAuth token and pass it to the container as the
-environment variable `CLAUDE_CODE_OAUTH_TOKEN`. The token is a secret; do not put it into the
-image or the compose file in plain text.
-
-### Global CLAUDE.md
-
-`claude-md/container.md` (the container: directory layout, Nix in the image) followed by
-`claude-md/core.md` (shared with the NixOS module: directories, the session title, showing
-files, previews, git)
-hold the rules for all sessions in the container. The image installs them as the managed policy
-file `/etc/claude-code/CLAUDE.md`, which Claude Code loads in addition to the user's
-`/data/claude/CLAUDE.md`. That way it is not hidden by the Claude volume and image updates take
-effect immediately, while personal additions can still go into the volume.
-
 ## Running as a NixOS service
 
 The repository is a flake with a package (`packages.x86_64-linux.default`) and a NixOS module
 (`nixosModules.default`) that runs the app as a systemd service of a user of the machine,
-usually the owner's login user (`PROCESS_ISOLATION=single-user`). It is not a sandbox: every
+usually the owner's login user. It is not a sandbox: every
 session can do what Claude Code started by that user in a terminal can do, with the user's own
 `~/.claude` (login, settings, skills, plugins, MCP servers, memory, `CLAUDE.md`), git
 configuration, `gh` login, SSH keys, groups and `sudo`, on the whole machine. The app adds the
 session management, per-session clones, PR automation, notifications, previews and the mobile
-UI. The Docker image stays supported; both are built and tested in CI.
+UI. CI builds the package and runs the VM tests.
 
 ### Minimal configuration
 
@@ -3004,7 +2745,7 @@ upgrade:
   which did not change. The repository memory `<dataDir>/claude/repository-memory` moves to
   `<dataDir>/memory`. Nothing is overwritten or deleted; a marker file
   (`COPIED-TO-CLAUDE-CONFIG.txt`) keeps it from running again. Remove `<dataDir>/claude` (and
-  `<dataDir>/home` of a created session user) once the old sessions resume fine.
+  `<dataDir>/home` of the old session user, if created) once the old sessions resume fine.
 - **A `claudeConfigDir` elsewhere**: only `<dataDir>/claude` is copied from. If the removed
   option pointed elsewhere, move that directory to `<dataDir>/claude` before the first start;
   the start step then gives it to the user with the rest.
@@ -3034,14 +2775,14 @@ logged in there too.
 ### The service
 
 - **User**: everything runs as `user` with its primary group and supplementary groups: the
-  API, Claude Code, setup scripts, git in session clones, dev servers. The API starts session
-  processes directly (no `setpriv`, no capabilities).
+  API, Claude Code, setup scripts, git in session clones, dev servers, started directly by the
+  API.
 - **No sandbox**: no `ProtectSystem`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`,
   `NoNewPrivileges`, system call filter, `RestrictAddressFamilies` or `ProtectProc`, no hidden
   paths and no mount namespace: sessions use `sudo` (as far as the user may), devices,
   containers, the whole file system and all processes, and share `/tmp` with the user.
 - **Session instructions**: `claude-md/nixos.md` (this machine: paths, NixOS, what a session
-  may do) followed by `claude-md/core.md` (shared with the image) and `extraInstructions`, in
+  may do) followed by `claude-md/core.md` (the shared part) and `extraInstructions`, in
   the Nix store and appended to Claude Code's system prompt of every session
   (`SESSION_INSTRUCTIONS_FILE`), on top of the user's own `CLAUDE.md` files. Not a machine-wide
   `/etc/claude-code/CLAUDE.md`, which the user's terminal sessions would load as well.
@@ -3052,7 +2793,7 @@ logged in there too.
   dev servers, also detached ones in the service's cgroup) are refused by the API (see
   [Authentication](#authentication)); the user's own programs on the machine are not.
 - **No health check unit**: systemd restarts the service when it fails (`Restart=on-failure`);
-  `GET /api/health` answers as in the container for external monitoring.
+  `GET /api/health` answers for external monitoring.
 
 ### The sessions' environment
 
@@ -3081,16 +2822,6 @@ Sessions get the service's environment (that of `user`; systemd sets `HOME`, `US
 [Push and pull requests](#push-and-pull-requests)); the API's own git commands on mirrors use
 installation tokens and `<dataDir>/git/gitconfig`, so the user's URL rewrites or signing
 settings do not change them.
-
-### What differs from the container
-
-- Everything runs as the owner's user, without sandbox; the container separates the API's
-  user from the session user.
-- No `/nix` volume and no Nix inside an image: the host's Nix and store.
-- No entrypoint: systemd-tmpfiles creates the directories, systemd reads the secrets.
-- Secrets may be root-owned files (they arrive as credentials).
-- The session instructions describe the NixOS machine and go to the system prompt.
-- The server listens on `127.0.0.1` by default (`listenAddress`).
 
 ### Updating
 

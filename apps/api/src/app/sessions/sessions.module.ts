@@ -14,9 +14,6 @@ import {
 } from './session-agent-support';
 import { SessionAutomationHooks } from './session-automation-hooks';
 import { SessionGitController } from './session-git.controller';
-import { SessionGitHubTokensController } from './session-github-tokens.controller';
-import { SessionGitHubTokensService } from './session-github-tokens.service';
-import { SessionTokens } from './session-tokens';
 import { SessionGitService } from './session-git.service';
 import { AgentRunner } from '../agent/agent-runner';
 import {
@@ -90,7 +87,6 @@ const logger = new Logger('SessionsModule');
     SessionManagementController,
     WorkspaceController,
     SessionGitController,
-    SessionGitHubTokensController,
     SessionDiffController,
     SessionFilesController,
     SessionBrowseController,
@@ -111,8 +107,6 @@ const logger = new Logger('SessionsModule');
     SessionsGateway,
     { provide: ViewerPresence, useValue: new ViewerPresence() },
     SessionGitService,
-    { provide: SessionTokens, useValue: new SessionTokens() },
-    SessionGitHubTokensService,
     {
       provide: SessionAutomationHooks,
       useValue: new SessionAutomationHooks(),
@@ -142,7 +136,7 @@ const logger = new Logger('SessionsModule');
         const engines = new AgentEngines(claudeCode, claudeTranscripts);
         if (config.codexExecutable) {
           // Offered where the server has Codex.
-          const baseHome = codexBaseHome(launcher);
+          const baseHome = codexBaseHome();
           const codex = new CodexRunner(
             {
               executable: config.codexExecutable,

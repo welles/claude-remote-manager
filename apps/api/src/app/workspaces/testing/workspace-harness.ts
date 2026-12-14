@@ -1,4 +1,3 @@
-import { SINGLE_USER } from '../../common/process-isolation';
 import { EnvironmentFiles } from '../../environments/environment-files';
 import { EnvironmentsService } from '../../environments/environments.service';
 import { SecretCipher } from '../../environments/secret-cipher';
@@ -106,7 +105,6 @@ export class WorkspaceHarness {
   );
   readonly environmentFiles = new EnvironmentFiles(
     this.config.environmentFilesDir,
-    SINGLE_USER,
   );
   /** Hooks for the PR automation (set by its tests). */
   readonly hooks = new SessionAutomationHooks();
@@ -160,7 +158,6 @@ export class WorkspaceHarness {
       this.shownFiles,
       undefined,
       this.hooks,
-      undefined,
       this.environments,
       this.environmentFiles,
     );

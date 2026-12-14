@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 // Reads and lists files of a session's directories for the session manager.
-// Runs as the session user (separate-users mode), so it can read only what
-// the session itself can read, and the API never opens session files with
-// its own privileges.
+// Runs as a session process.
 //
 //   session-files.cjs read <maxBytes> <path> <root>...
 //     Opens <path> (relative paths: against the first root), follows

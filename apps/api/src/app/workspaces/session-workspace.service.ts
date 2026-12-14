@@ -35,7 +35,6 @@ import {
   analyzeGitPushes,
   type GitPushAnalysis,
 } from '../agent/git-push-analysis';
-import { handOverToSession } from '../common/ownership';
 import { isGitPushCommand } from '../sessions/app-tools';
 import { GitService, isValidBranchName } from '../git/git.service';
 import { newSlug } from '../git/slug';
@@ -897,7 +896,6 @@ export class SessionWorkspaceService {
     try {
       await mkdir(dirname(directory.path), { recursive: true });
       await mkdir(directory.path);
-      await handOverToSession(directory.path, this.git.launcher);
     } catch (error) {
       const message = `Could not create the scratch directory: ${errorText(error)}`;
       this.sessions.updateDirectory(session.id, directory.position, {

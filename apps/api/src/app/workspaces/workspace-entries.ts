@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
@@ -58,7 +57,7 @@ export class IncompleteRemovalError extends Error {
   }
 }
 
-/** What a directory holds, read as the session user. */
+/** What a directory holds. */
 export interface DirectoryContents {
   /** Disk usage in bytes (hard links within the directory counted once). */
   bytes: number;
@@ -73,22 +72,6 @@ export interface DirectoryContents {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const COMMAND_TIMEOUT_MS = 10 * 60_000;
 const MAX_BUFFER = 32 * 1024 * 1024;
-/** How long processes in a removed directory get to end after SIGTERM. */
-export const STOP_PROCESSES_GRACE_MS = 5000;
-export const STOP_PROCESSES_SCRIPT = 'stop-processes-in.cjs';
-
-function stopProcessesScript(): string {
-  const candidates = [
-    join(__dirname, 'assets', STOP_PROCESSES_SCRIPT),
-    join(__dirname, '..', '..', 'assets', STOP_PROCESSES_SCRIPT),
-  ];
-  const found = candidates.find((candidate) => existsSync(candidate));
-  if (!found) {
-    throw new Error(`${STOP_PROCESSES_SCRIPT} not found`);
-  }
-  return found;
-}
-
 /** Names in a directory, sorted; `null` if it cannot be read. */
 async function entryNames(path: string): Promise<string[] | null> {
   try {
@@ -158,18 +141,10 @@ export function isInside(inner: string, outer: string): boolean {
  * database are never trusted beyond that, and a directory that contains a
  * directory another session uses is refused.
  *
- * Deleting never runs with the API's capabilities: `find -P <path> -xdev
- * -mindepth 1 -delete` (no symlinks followed, not across filesystems)
- * runs first as the session user, who owns clones and scratch
- * directories, then as the API's user without capabilities (the
- * directories it created around clones, files it hardlinked); finally
- * `rmdir` removes the then empty directory itself. A symlink swapped in
- * after the check is removed as a link or makes `rmdir` fail; whatever a
- * race could reach is only what those unprivileged users could delete
- * anyway. In `single-user` mode all of it runs as the API's user.
- *
- * Before deleting, the session user's processes that run in the directory
- * are stopped (see {@link WorkspaceEntries.remove}).
+ * Deleting runs `find -P <path> -xdev -mindepth 1 -delete` (no symlinks
+ * followed, not across filesystems), then `rmdir` removes the then empty
+ * directory itself. A symlink swapped in after the check is removed as a
+ * link or makes `rmdir` fail.
  */
 @Injectable()
 export class WorkspaceEntries {
@@ -227,11 +202,8 @@ export class WorkspaceEntries {
    * comment). `protectedPaths` (directories other sessions use) must not
    * lie inside it. Resolves `false` if it did not exist.
    *
-   * With separate users, the session user's processes that run in it (dev
-   * servers, watchers Claude started) are stopped first, except Claude
-   * Code itself: they would write files again while it is deleted. If it
-   * still cannot be removed, stopping and deleting are tried once more;
-   * then {@link IncompleteRemovalError} tells that its content is gone, at
+   * If it cannot be removed (e.g. a dev server writes files again while
+   * it is deleted), deleting is tried once more; then {@link IncompleteRemovalError} tells that its content is gone, at
    * least in part (its top-level entries changed; if they did not, nothing
    * was deleted and a plain error says so: the directory stays usable).
    */
@@ -254,9 +226,7 @@ export class WorkspaceEntries {
     const before = await entryNames(path);
     let failure = 'unknown error';
     for (let attempt = 0; attempt < 2; attempt++) {
-      await this.stopProcessesIn(path);
-      // Errors are expected here (what the other user owns); `rmdir` decides.
-      await this.run('session', 'find', args).catch(() => undefined);
+      // `rmdir` decides whether it worked.
       await this.run('api', 'find', args).catch(() => undefined);
       try {
         await this.run('api', 'rmdir', ['--', path]);
@@ -277,44 +247,13 @@ export class WorkspaceEntries {
   }
 
   /**
-   * Stops the session user's processes whose working directory lies in
-   * `path` (SIGTERM, then SIGKILL), except the API's direct children: the
-   * Claude Code processes, which the app ends or restarts itself. Only with
-   * separate users: in `single-user` mode they might be any program of the
-   * developer's. A failure only means that removing may leave files.
-   */
-  private async stopProcessesIn(path: string): Promise<void> {
-    if (!this.launcher.separated) {
-      return;
-    }
-    try {
-      const output = await this.run('session', process.execPath, [
-        stopProcessesScript(),
-        String(STOP_PROCESSES_GRACE_MS),
-        String(process.pid),
-        path,
-      ]);
-      const stopped = (JSON.parse(output) as { stopped?: number[] }).stopped;
-      if (stopped && stopped.length > 0) {
-        this.logger.log(
-          `Stopped processes in ${path} before removing it: ${JSON.stringify(stopped)}`,
-        );
-      }
-    } catch (error) {
-      this.logger.warn(
-        `Could not stop the processes in ${path}: ${(error as Error).message}`,
-      );
-    }
-  }
-
-  /**
    * Removes what Claude Code keeps of one of its sessions in its
    * configuration directory: the transcript `projects/<project>/<id>.jsonl`
    * with its subagent directory `projects/<project>/<id>/` (in whichever
    * project directory), and `file-history/<id>`, `session-env/<id>`,
    * `tasks/<id>`. The ID must be a UUID. `find -P` locates exactly these
    * names (no symlinks followed), `rm -rf --one-file-system` removes them,
-   * both as the session user, who owns Claude Code's files.
+   * both as a session process.
    */
   async removeClaudeSessionData(
     configDir: string,
@@ -371,7 +310,7 @@ export class WorkspaceEntries {
   }
 
   /**
-   * Disk usage of a directory in bytes, as the session user sees it (hard
+   * Disk usage of a directory in bytes (hard
    * links inside counted once); `null` if it does not exist.
    */
   async diskUsage(path: string, rule: WorkspaceRule): Promise<number | null> {

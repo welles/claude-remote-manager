@@ -83,27 +83,9 @@ describe('fromSessionProcess', () => {
     remoteAddress: '127.0.0.1',
     localAddress: '127.0.0.1',
   };
-  const separated = {
-    mode: 'separate-users' as const,
-    sessionUser: { name: 'claude', uid: 1001, gid: 1001, home: '/h' },
-  };
-
-  it('with separate users: the session user’s sockets', () => {
-    expect(
-      fromSessionProcess(separated, socket, () => ({ uid: 1001, inode: 1 })),
-    ).toBe(true);
-    expect(
-      fromSessionProcess(separated, socket, () => ({ uid: 1000, inode: 1 })),
-    ).toBe(false);
-    // From outside this machine (a tunnel on another host).
-    expect(fromSessionProcess(separated, socket, () => null)).toBe(false);
-  });
-
-  it('with one user: sockets of the API user held by processes the API started', () => {
-    const single = { mode: 'single-user' as const };
+  it('sockets of the API user held by processes the API started', () => {
     const check = (uid: number, started: boolean) =>
       fromSessionProcess(
-        single,
         socket,
         () => ({ uid, inode: 5 }),
         (inode) => inode === 5 && started,
@@ -112,7 +94,8 @@ describe('fromSessionProcess', () => {
     expect(check(1000, true)).toBe(true);
     expect(check(1000, false)).toBe(false);
     expect(check(1001, true)).toBe(false);
-    expect(fromSessionProcess(single, socket, () => null)).toBe(false);
+    // From outside this machine (a tunnel on another host).
+    expect(fromSessionProcess(socket, () => null)).toBe(false);
   });
 });
 
@@ -148,7 +131,7 @@ describe('a real connection from a child process', () => {
       const peer = peerOf(socket);
       expect(peer?.uid).toBe(process.getuid?.());
       expect(heldByApiChild(peer?.inode ?? 0)).toBe(true);
-      expect(fromSessionProcess({ mode: 'single-user' }, socket)).toBe(true);
+      expect(fromSessionProcess(socket)).toBe(true);
     } finally {
       child.kill();
     }
@@ -158,7 +141,7 @@ describe('a real connection from a child process', () => {
     try {
       const socket = await accepted;
       expect(heldByApiChild(peerOf(socket)?.inode ?? 0)).toBe(false);
-      expect(fromSessionProcess({ mode: 'single-user' }, socket)).toBe(false);
+      expect(fromSessionProcess(socket)).toBe(false);
     } finally {
       own.destroy();
     }

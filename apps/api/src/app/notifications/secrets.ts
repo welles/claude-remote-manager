@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 /**
- * A secret of the app: read from a file (e.g. a Docker secret) or from its
+ * A secret of the app: read from a file (e.g. a sops-nix secret) or from its
  * `CRM_SECRET_*` variable, once at startup. Error messages name the file or
  * variable, never the content.
  */

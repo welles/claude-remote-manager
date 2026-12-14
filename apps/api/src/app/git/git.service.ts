@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { handOverToSession } from '../common/ownership';
 import {
   PROCESS_LAUNCHER,
   SINGLE_USER,
@@ -374,8 +373,6 @@ export class GitService {
           path,
         ]),
       );
-      // From here on the clone is the session's.
-      await handOverToSession(path, this.launcher);
       const inClone = (args: string[]) => this.inClone(path, args);
       if (remoteUrl !== null) {
         await inClone(['config', '--', 'remote.origin.url', remoteUrl]);

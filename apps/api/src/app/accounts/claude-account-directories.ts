@@ -141,7 +141,7 @@ export class ClaudeAccountDirectories {
     env: NodeJS.ProcessEnv = process.env,
   ): ClaudeAccountDirectories {
     const configured = env['CLAUDE_CONFIG_DIR'];
-    const home = launcher.sessionUser?.home ?? homedir();
+    const home = homedir();
     const mainDir = configured || join(home, '.claude');
     return new ClaudeAccountDirectories(
       mainDir,

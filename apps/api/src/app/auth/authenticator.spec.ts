@@ -9,27 +9,21 @@ import {
 import { Authenticator } from './authenticator';
 import { FakeAccess } from './testing/fake-access';
 
-const SESSION_UID = 4321;
+const API_UID = process.getuid?.() ?? -1;
+/** Socket inode of connections that a process the API started holds. */
+const SESSION_INODE = 1;
+const SESSION_PEER = { uid: API_UID, inode: SESSION_INODE };
 
 describe('authentication', () => {
   let app: TestApp;
   let access: FakeAccess;
-  /** User ID of the peer of loopback connections, as the kernel reports. */
-  let peerUid: number | null;
+  /** Owner of the peer of loopback connections, as the kernel reports. */
+  let peer: { uid: number; inode: number } | null;
 
   beforeEach(async () => {
     access = new FakeAccess();
-    peerUid = null;
+    peer = null;
     const auth = { mode: 'cloudflare-access' as const, access: access.config };
-    const isolation = {
-      mode: 'separate-users' as const,
-      sessionUser: {
-        name: 'claude',
-        uid: SESSION_UID,
-        gid: SESSION_UID,
-        home: '/home/claude',
-      },
-    };
     app = await startTestApp(
       { auth },
       {
@@ -37,8 +31,11 @@ describe('authentication', () => {
           builder
             .overrideProvider(Authenticator)
             .useValue(
-              new Authenticator(auth, isolation, access.verifier(), () =>
-                peerUid === null ? null : { uid: peerUid, inode: 1 },
+              new Authenticator(
+                auth,
+                access.verifier(),
+                () => peer,
+                (inode) => inode === SESSION_INODE,
               ),
             ),
       },
@@ -133,20 +130,8 @@ describe('authentication', () => {
     expect((await get('/api/github/webhook')).status).toBe(401);
   });
 
-  it('opens the token helper’s routes to session processes only', async () => {
-    const token = { 'cf-access-jwt-assertion': access.token() };
-    for (const path of ['/api/session-tokens/git', '/api/session-tokens/gh']) {
-      // Not even with a valid Access token from the browser.
-      const response = await postJson(app.port, path, {}, token);
-      expect([path, response.status]).toEqual([path, 403]);
-      expect(response.json<{ reason: string }>().reason).toBe(
-        'session_process_only',
-      );
-    }
-  });
-
   it('refuses session processes, whatever token they bring', async () => {
-    peerUid = SESSION_UID;
+    peer = SESSION_PEER;
     const response = await get('/api/sessions', {
       'cf-access-jwt-assertion': access.token(),
     });
@@ -240,22 +225,21 @@ describe('authentication', () => {
     }
     // What sessions need stays reachable.
     expect((await get('/api/health')).status).toBe(200);
-    // The token helper's routes need no Access token (the process token
-    // is checked instead, missing here).
-    const helper = await postJson(app.port, '/api/session-tokens/git', {});
-    expect(helper.status).toBe(401);
-    expect(helper.json<{ message: string }>().message).toContain(
-      'session token',
-    );
-    // Other local users (e.g. the API's own) are not affected.
-    peerUid = 1000;
-    expect(
-      (
-        await get('/api/sessions', {
-          'cf-access-jwt-assertion': access.token(),
-        })
-      ).status,
-    ).toBe(200);
+    // Other processes of the same user (not started by the API) and other
+    // local users are not affected.
+    for (const other of [
+      { uid: API_UID, inode: SESSION_INODE + 1 },
+      { uid: API_UID + 1, inode: SESSION_INODE },
+    ]) {
+      peer = other;
+      expect(
+        (
+          await get('/api/sessions', {
+            'cf-access-jwt-assertion': access.token(),
+          })
+        ).status,
+      ).toBe(200);
+    }
   });
 
   describe('WebSocket upgrades', () => {
@@ -294,7 +278,7 @@ describe('authentication', () => {
       ).toEqual({
         opened: true,
       });
-      peerUid = SESSION_UID;
+      peer = SESSION_PEER;
       expect(
         await connect({ 'cf-access-jwt-assertion': access.token() }),
       ).toEqual({

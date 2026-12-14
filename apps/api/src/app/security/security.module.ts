@@ -32,7 +32,7 @@ import { RequestPolicy } from './request-policy';
             `Verifying Cloudflare Access tokens of ${config.auth.access.teamDomain}`,
           );
         }
-        return new Authenticator(config.auth, config.isolation);
+        return new Authenticator(config.auth);
       },
     },
     RequestGuardMiddleware,
