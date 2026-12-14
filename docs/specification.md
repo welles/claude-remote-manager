@@ -266,6 +266,11 @@ Claude kann in einer Sitzung Dev-Server starten, die das Backend als Vorschau in
 
 ## Laufzeitumgebung und Container
 
+- **Umsetzung (entschieden), Rückzug auf die Devbox (2026-12-14):** Der Umzug in den Container vom 2026-11-19 wird zurückgenommen. Der Claude Remote Manager läuft wieder als NixOS-Dienst auf der Devbox, als Benutzer des Besitzers, und ist nur noch eine bessere, webfähige Oberfläche für das normale Claude Code (und Codex) auf der Devbox, wie unter „Grundprinzip volle Rechte“ beschrieben: Er schränkt Claude nicht künstlich ein (Heimnetz, SSH auf andere Geräte, `sudo`, Docker, Werkzeuge wie `azure-cli`, `gh` mit allen Rechten des Besitzers; auch Sitzungen ohne Repository dürfen das). Was er dazugibt, bleibt: saubere Klone ausgewählter Repositories pro Sitzung, mehrere Repositories pro Sitzung, Claude- und ChatGPT-Konten mit Wechsel am Limit, PR-Automatik (Autofix, Automerge, Review-Loop), Benachrichtigungen, PWA und Vorschauen.
+  - Der Container-Weg entfällt komplett: Dockerfile, `docker/`, getrennte Benutzer (`separate-users`), der Token-Vermittler für Sitzungen (`crm-github.cjs`, `gh`-Wrapper, Prozess-Tokens), Image-Build in CI und die automatische Aktualisierung von nixos-config. Der Stack auf dem Heimserver wird abgebaut.
+  - Die Devbox fängt mit leerer Datenbank und neuem Arbeitsbereich an; Sitzungen und Konten des Containers werden nicht übernommen.
+  - Die folgenden Abschnitte zum Container und zu den getrennten Benutzern beschreiben den alten Stand und werden mit der Umsetzung entfernt.
+
 Zwei Wege, beide gebaut und getestet:
 
 - **Umsetzung (entschieden), Umzug in den Container (2026-11-19):** Der Claude Remote Manager zieht als Docker-Container (Compose-Stack) auf den Heimserver und ist damit von der Devbox abgeschottet; er dient nur noch der Anwendungsentwicklung über GitHub. Zugriff aufs Heimnetz, auf die Devbox, ihr `~/.claude`, Docker und `sudo` entfällt bewusst (dafür gibt es Claude Desktop und RDP auf der Devbox). Der Container ist damit der Hauptweg; der NixOS-Dienst wird nach dem Umzug aus dem Repository entfernt. Sitzungen auf der Devbox werden nicht übernommen: Der Server fängt mit neuer Datenbank und neuem Arbeitsbereich an.
@@ -301,6 +306,10 @@ Eine globale CLAUDE.md im Image (bzw. im Claude-Verzeichnis; auf dem NixOS-Diens
 - **Git:** Claude darf selbst committen und den Sitzungs-Branch mit den Zugangsdaten des Benutzers pushen (gefragt wird je nach Berechtigungsmodus); andere Branches, Force-Push und das Umschreiben veröffentlichter Historie nur auf ausdrücklichen Wunsch.
 
 ## GitHub-Anbindung
+
+- **Umsetzung (entschieden), der CRM arbeitet als der Besitzer (2026-12-14):** Die GitHub App entfällt. Backend und Sitzungen nutzen den `gh`-Login des Besitzers auf der Devbox (das Backend holt sich den Token mit `gh auth token`); Repository-Liste, Klonen, Pushen, PRs, Merges, Review-Antworten und PR-Automatik laufen damit als der Besitzer, und `gh` darf in Sitzungen alles, was er darf (z. B. PR-Beschreibungen bearbeiten, kommentieren). Webhooks entfallen samt Route und Secret; die PR-Automatik erfährt Änderungen nur noch durch Polling.
+  - **Keine Attribution:** Commits, PRs und Kommentare tragen keinen Hinweis auf Claude, Codex oder den CRM (kein `Co-Authored-By`, kein „Generated with …“, kein Bot als Autor); der Besitzer verantwortet den Code selbst. Die App stellt das für Claude Code und Codex in jeder Sitzung ein.
+  - Der folgende Stand mit der GitHub App gilt bis zur Umsetzung.
 
 Die Anbindung läuft über eine eigene GitHub App.
 
