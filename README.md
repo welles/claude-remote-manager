@@ -136,7 +136,6 @@ session's `CLAUDE_*`/`ANTHROPIC_*` variables and passes them on to the sessions 
 | `INTERNAL_API_URL`             | `http://127.0.0.1:$PORT`                                                                         | How processes on this machine reach the API; its port is never exposed as a preview                      |
 | `SESSION_INSTRUCTIONS_FILE`    | none                                                                                             | Markdown appended to Claude Code's system prompt in every session (the NixOS module's instructions)      |
 | `API_GIT_CONFIG_GLOBAL`        | none (the environment's `GIT_CONFIG_GLOBAL`)                                                     | `GIT_CONFIG_GLOBAL` of the API's own git commands on mirrors only                                        |
-| `LEGACY_CLAUDE_CONFIG_DIR`     | none                                                                                             | Old configuration directory: its transcripts are copied to Claude Code's current one once, at startup    |
 | `WEB_ROOT`                     | `public` next to the bundle                                                                      | Built web app served by the API                                                                          |
 | `ALLOWED_HOSTS`                | none (loopback names are always allowed)                                                         | Comma-separated host names the server answers to                                                         |
 | `ALLOWED_ORIGINS`              | `http://localhost:4200` outside production                                                       | Comma-separated origins besides the server's own                                                         |
@@ -1987,8 +1986,7 @@ Both work two ways:
    credential helpers such as `gh auth setup-git`, SSH keys and agents. `origin` of a clone of
    a GitHub repository is its HTTPS clone URL, so the user's helper for `https://github.com`
    applies (or a URL rewrite such as `url."git@github.com:".insteadOf` in their configuration).
-   The app sets no credential helper in clones; clones made by earlier versions lose the app's
-   old one (it hid the user's) when their session's next Claude Code process starts. Pull
+   The app sets no credential helper in clones. Pull
    requests come from the tool `create_pull_request` (repository, title, body, base branch,
    draft), which never pushes and makes the pull request with the owner's token, so the session
    shows it and the PR automation follows it. Claude may use `gh` as well. Review threads of
@@ -2335,7 +2333,7 @@ command run unapproved. The app therefore runs these commands with hooks off
 configuration (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`; the user's own
 `~/.gitconfig` is Claude's to write), with fsmonitor and commit signing off, and only when the
 clone's own configuration holds nothing but what git and the app write there (core basics,
-`remote.origin`, `branch.*`, identity, the old credential helper); otherwise it asks. Repository
+`remote.origin`, `branch.*`, identity); otherwise it asks. Repository
 hooks such as linters therefore do not run for autofix commits (`--no-verify` is accepted, as
 it changes nothing); CI checks the result.
 
@@ -2641,13 +2639,6 @@ topic or token, secret files in the Nix store or as relative paths.
 | `environmentFiles`                         | `[ ]`                            | Secret files with `NAME=value` lines                                     |
 | `extraInstructions`                        | `""`                             | Markdown appended to the instructions every session gets (see below)     |
 
-Removed in this version (evaluation fails with a hint): `sessionUser.create`,
-`sessionUser.group`, `sessionUser.home`, `sessionUser.extraGroups`, `sessionUser.writablePaths`,
-`hiddenPaths`, `claudeConfigDir`, `github.appId`, `github.privateKeyFile`,
-`github.webhookSecretFile`. `sessionUser.name` and `sessionUser.packages` are renamed to
-`user` and `packages` (with a warning). The `claude-remote-manager-claude` command is gone: log
-in with the user's own `claude`.
-
 Secret files are paths as strings (for sops-nix `config.sops.secrets.<name>.path`), never
 contents: nothing secret ends up in the Nix store. systemd reads them as root when the service
 starts (`LoadCredential`) and gives the service copies under `/run/credentials/`. They are not
@@ -2656,53 +2647,26 @@ database (the owner's decision).
 
 ### Data directory
 
-| Path         | Contents                                                                          |
-| ------------ | --------------------------------------------------------------------------------- |
-| `db/`        | SQLite database, `files/` (attachments, shown files), generated VAPID keys        |
-| `git/`       | `gitconfig` of the API's own git commands on mirrors (`API_GIT_CONFIG_GLOBAL`)    |
-| `workspace/` | `repos/` (mirrors), `sessions/` (clones), `scratch/`; one file system             |
-| `memory/`    | Claude Code's auto-memory per repository, shared by its sessions (`MEMORY_DIR`)   |
-| `claude/`    | Only from earlier versions: their Claude Code configuration directory (see below) |
+| Path         | Contents                                                                        |
+| ------------ | ------------------------------------------------------------------------------- |
+| `db/`        | SQLite database, `files/` (attachments, shown files), generated VAPID keys      |
+| `git/`       | `gitconfig` of the API's own git commands on mirrors (`API_GIT_CONFIG_GLOBAL`)  |
+| `workspace/` | `repos/` (mirrors), `sessions/` (clones), `scratch/`; one file system           |
+| `memory/`    | Claude Code's auto-memory per repository, shared by its sessions (`MEMORY_DIR`) |
 
 Everything belongs to `user` (`dataDir` itself mode 0700). systemd-tmpfiles creates the
 directories. On a machine with impermanence put `dataDir` below the persistent volume (or
 persist `/var/lib/claude-remote-manager`); the user's `~/.claude` must persist as well.
 
-### Upgrading from the version with separate users
+### Coming from the container or an earlier module
 
-Earlier versions ran the API as `claude-remote-manager` and sessions as a session user with a
-configuration directory of their own (`<dataDir>/claude`). On the first start after the
-upgrade:
-
-- **Ownership**: a start step of the service (as root) gives the whole data directory to
-  `user` (once: a stamp in `/var/lib/claude-remote-manager-owner`, writable by root only,
-  records to whom; a change of `user` repeats it). Only files of other owners change, never
-  through a symlink; the walk may take a while for many clones (no start timeout). The old users are no longer defined; NixOS removes them.
-- **Transcripts**: Claude Code resumes a session only from its transcript in the current
-  configuration directory, which is now the user's `~/.claude`. The API copies every entry of
-  `<dataDir>/claude/projects/*/` (transcripts, subagent transcripts, memory of scratch
-  sessions) that `~/.claude/projects/` lacks, before it resumes anything
-  (`LEGACY_CLAUDE_CONFIG_DIR`); the project directories are named after the clone paths,
-  which did not change. The repository memory `<dataDir>/claude/repository-memory` moves to
-  `<dataDir>/memory`. Nothing is overwritten or deleted; a marker file
-  (`COPIED-TO-CLAUDE-CONFIG.txt`) keeps it from running again. Remove `<dataDir>/claude` (and
-  `<dataDir>/home` of the old session user, if created) once the old sessions resume fine.
-- **A `claudeConfigDir` elsewhere**: only `<dataDir>/claude` is copied from. If the removed
-  option pointed elsewhere, move that directory to `<dataDir>/claude` before the first start;
-  the start step then gives it to the user with the rest.
-- **The login**: the old directory's login is not taken over; sessions use the user's own.
-- **Session clones**: the app's old credential helper is removed from all session clones when
-  the API starts (and again before a session's Claude Code starts), so the user's credentials
-  apply, also to a push from a terminal in an old clone.
-- **The API's SSH identity**: the API's home used to be `<dataDir>/git`; a deploy key or
-  `known_hosts` in `<dataDir>/git/ssh` (for repositories registered by an SSH clone URL) is no
-  longer used, mirror fetches now use the user's `~/.ssh`. Move the key there, or set
-  `core.sshCommand` in `<dataDir>/git/gitconfig` (the API's `API_GIT_CONFIG_GLOBAL`).
-- **Configuration**: replace `sessionUser = { name = "alice"; create = false; }` by
-  `user = "alice";`, move `sessionUser.packages` to `packages`, and drop the removed options.
-- **GitHub**: the GitHub App is gone; remove `github.appId`, `github.privateKeyFile` and
-  `github.webhookSecretFile` (and their secrets), and run `gh auth login` as `user` (see
-  [The service](#the-service)).
+There is no migration: start with a new, empty `dataDir` (the owner's decision, 2026-12-14).
+Sessions, transcripts and repositories of the container or of earlier versions of the module
+(separate service and session users, the GitHub App) are not taken over; register the
+repositories again. Remove the options earlier versions had (`sessionUser`, `hiddenPaths`,
+`claudeConfigDir`, `github.appId`, `github.privateKeyFile`, `github.webhookSecretFile`):
+evaluation fails on them as on any unknown option. Then run `gh auth login` as `user` (see
+[The service](#the-service)).
 
 ### Logging in to Claude
 
@@ -2789,10 +2753,8 @@ settings do not change them.
 
 `nix flake check` builds the package and runs:
 
-- `vm-install`, `vm-upgrade`: NixOS VM tests with the module, the login user `alice` (wheel,
-  passwordless `sudo`) and secrets as root-only files; `vm-upgrade` starts from the data
-  directory of the earlier version (files of other owners, the old configuration directory with
-  a transcript and repository memory). They check the service, health, web app and service
+- `vm-install`: a NixOS VM test with the module, the login user `alice` (wheel, passwordless
+  `sudo`) and secrets as root-only files. It checks the service, health, web app and service
   worker, that the service runs as `alice` without capabilities, `no_new_privs`, seccomp or a
   mount namespace of its own, that the data directory is `alice`'s, that requests of `alice`'s
   own processes are answered and those of session processes (also detached ones) are refused
@@ -2801,10 +2763,8 @@ settings do not change them.
   (the user's `PATH` with `sudo`, no `CLAUDE_CONFIG_DIR`/`GIT_CONFIG_GLOBAL`, the session
   instructions in the initialize request, `--allow-dangerously-skip-permissions`) and can do
   (`sudo`, devices, the shared `/tmp`, the user's git credential helper in the clone), the file
-  helper, ending and deleting the session, `claude --version` of the package, and for
-  `vm-upgrade` the ownership change and the copied transcripts and memory.
-- `eval-*`: configurations the module must refuse (an undefined user, root, a removed option,
-  Cloudflare Access without audience, previews without their own audience, a secret file in
+  helper, ending and deleting the session, and `claude --version` of the package.
+- `eval-*`: configurations the module must refuse (an undefined user, root, Cloudflare Access without audience, previews without their own audience, a secret file in
   the store) and one it must accept.
 
 Not covered by the checks: a real Claude login and turn, Cloudflare Access in front, previews on

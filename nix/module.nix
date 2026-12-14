@@ -123,59 +123,6 @@ let
     ''}
   '';
 
-  # Earlier versions of this module ran the API and the sessions as two
-  # other users. Their files in the data directory are given to the user
-  # once; a stamp says to whom the directory was given last. This runs as
-  # root on a tree the user can change meanwhile:
-  # - the stamp lives in a directory only root writes (a stamp in the data
-  #   directory could be a symlink to any file);
-  # - the data directory must not be a symlink and its parents must be
-  #   root's and writable by root only (or sticky), so it cannot be
-  #   pointed elsewhere;
-  # - hard links to other users' files cannot be planted in it
-  #   (`fs.protected_hardlinks`, checked);
-  # - `chown -R` walks with directory file descriptors and never follows
-  #   symlinks (`--no-dereference`, `-P`), so swapping a directory for a
-  #   symlink during the walk does not lead it out of the tree.
-  takeOverDataDir = pkgs.writeShellScript "claude-remote-manager-take-over-data-dir" ''
-    set -eu
-    dir=${lib.escapeShellArg cfg.dataDir}
-    stamps=/var/lib/claude-remote-manager-owner
-    stamp="$stamps/${builtins.hashString "sha256" cfg.dataDir}"
-    ${pkgs.coreutils}/bin/mkdir -p -m 0700 "$stamps"
-    ${pkgs.coreutils}/bin/chown root:root "$stamps"
-    ${pkgs.coreutils}/bin/chmod 0700 "$stamps"
-    if [ "$(${pkgs.coreutils}/bin/cat "$stamp" 2>/dev/null || true)" = ${lib.escapeShellArg cfg.user} ]; then
-      exit 0
-    fi
-    if [ -L "$dir" ]; then
-      echo "$dir is a symlink; refusing to give it to ${cfg.user}" >&2
-      exit 1
-    fi
-    if [ "$(${pkgs.coreutils}/bin/cat /proc/sys/fs/protected_hardlinks)" != 1 ]; then
-      echo "fs.protected_hardlinks is off; refusing to give $dir to ${cfg.user}" >&2
-      exit 1
-    fi
-    parent=$(${pkgs.coreutils}/bin/dirname "$dir")
-    while :; do
-      if [ -L "$parent" ] || [ "$(${pkgs.coreutils}/bin/stat -c %u "$parent")" != 0 ]; then
-        echo "$parent is not root's directory; refusing to give $dir to ${cfg.user}" >&2
-        exit 1
-      fi
-      # Others may write to it only with the sticky bit (as in /tmp).
-      mode=$(${pkgs.coreutils}/bin/stat -c %a "$parent")
-      if [ $(( 0$mode & 01000 )) = 0 ] && [ $(( 0$mode & 022 )) != 0 ]; then
-        echo "$parent is writable by others; refusing to give $dir to ${cfg.user}" >&2
-        exit 1
-      fi
-      [ "$parent" = / ] && break
-      parent=$(${pkgs.coreutils}/bin/dirname "$parent")
-    done
-    echo "Giving $dir to ${cfg.user} ..."
-    ${pkgs.coreutils}/bin/chown -R --no-dereference -P ${lib.escapeShellArg "${cfg.user}:${cfg.group}"} "$dir"
-    echo ${lib.escapeShellArg cfg.user} > "$stamp"
-  '';
-
   list = concatStringsSep ",";
 
   locale = {
@@ -192,9 +139,6 @@ let
     DB_DIR = dbDir;
     WORKSPACE_DIR = workspaceDir;
     MEMORY_DIR = "${cfg.dataDir}/memory";
-    # The configuration directory of earlier versions: transcripts of old
-    # sessions are copied from there into ~/.claude once.
-    LEGACY_CLAUDE_CONFIG_DIR = "${cfg.dataDir}/claude";
     # The API's own git commands on mirrors; sessions use ~/.gitconfig.
     API_GIT_CONFIG_GLOBAL = "${gitDir}/gitconfig";
     SESSION_INSTRUCTIONS_FILE = "${instructions}/CLAUDE.md";
@@ -248,60 +192,8 @@ let
   );
   isSecretPath = p: p == null || (lib.hasPrefix "/" p && !lib.hasPrefix builtins.storeDir p);
 
-  opt =
-    path:
-    [
-      "services"
-      "claude-remote-manager"
-    ]
-    ++ path;
-  removed =
-    path: why:
-    lib.mkRemovedOptionModule (opt path) ''
-      Sessions now run as services.claude-remote-manager.user, with that user's own
-      ~/.claude, credentials and rights, and without a sandbox. ${why}
-    '';
-  githubAppRemoved =
-    name:
-    lib.mkRemovedOptionModule
-      (opt [
-        "github"
-        name
-      ])
-      ''
-        The GitHub App was removed: the app works on GitHub with the gh login of
-        services.claude-remote-manager.user (run `gh auth login` as that user) and
-        polls pull requests instead of receiving webhooks. Remove this option.
-      '';
 in
 {
-  imports = [
-    # The session user is the service's user now.
-    (lib.mkRenamedOptionModule (opt [
-      "sessionUser"
-      "name"
-    ]) (opt [ "user" ]))
-    (lib.mkRenamedOptionModule (opt [
-      "sessionUser"
-      "packages"
-    ]) (opt [ "packages" ]))
-    (removed [ "sessionUser" "create" ] "Set `user` to an existing user and remove this option.")
-    (removed [ "sessionUser" "group" ] "The group is the user's primary group (`group`).")
-    (removed [ "sessionUser" "home" ] "HOME is the user's home directory.")
-    (removed [ "sessionUser" "extraGroups" ] "Give the user its groups where it is defined.")
-    (removed [ "sessionUser" "writablePaths" ] "Sessions can write what the user can write.")
-    (removed [ "hiddenPaths" ] "Nothing is hidden from sessions any more.")
-    (removed
-      [
-        "claudeConfigDir"
-      ]
-      "Sessions use the user's ~/.claude; old transcripts are copied there at startup from <dataDir>/claude only. If you had set claudeConfigDir elsewhere, move that directory to <dataDir>/claude before the first start (the start step gives it to the user)."
-    )
-    (githubAppRemoved "appId")
-    (githubAppRemoved "privateKeyFile")
-    (githubAppRemoved "webhookSecretFile")
-  ];
-
   options.services.claude-remote-manager = {
     enable = mkEnableOption "Claude Remote Manager, a web frontend for Claude Code sessions";
 
@@ -657,8 +549,7 @@ in
         "services.claude-remote-manager: auth.mode = \"none\" on a non-loopback address: everyone who reaches the port acts as ${cfg.user} on this machine.";
 
     # Directories and their owners; `d` adjusts mode and owner of the
-    # directory itself, never recursively (the service's start takes over
-    # an earlier version's files, see takeOverDataDir).
+    # directory itself, never recursively.
     systemd.tmpfiles.settings."10-claude-remote-manager" =
       let
         dir = mode: {
@@ -710,15 +601,12 @@ in
         Type = "simple";
         User = cfg.user;
         Group = cfg.group;
-        ExecStartPre = [ "+${takeOverDataDir}" ];
         ExecStart = lib.getExe cfg.package;
         WorkingDirectory = cfg.dataDir;
         Restart = "on-failure";
         RestartSec = 5;
         # The API stops its Claude Code processes on SIGTERM (up to 5 s).
         TimeoutStopSec = 30;
-        # The one-time take-over of an old data directory walks all clones.
-        TimeoutStartSec = "infinity";
         LoadCredential = lib.mapAttrsToList (name: v: "${name}:${v.file}") secrets;
         EnvironmentFile = cfg.environmentFiles;
       };

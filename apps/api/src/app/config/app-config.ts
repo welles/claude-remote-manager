@@ -61,13 +61,6 @@ export interface AppConfig {
    */
   sessionInstructionsFile: string | null;
   /**
-   * Claude Code configuration directory of an earlier version of the
-   * NixOS module (`LEGACY_CLAUDE_CONFIG_DIR`): transcripts of sessions
-   * created back then are copied from there into the current one at
-   * startup, see `migrateLegacyTranscripts`. `null` for none.
-   */
-  legacyClaudeConfigDir: string | null;
-  /**
    * `GIT_CONFIG_GLOBAL` of the API's own git commands on mirrors
    * (`API_GIT_CONFIG_GLOBAL`), so that the user's global settings (URL
    * rewrites, signing, credential helpers) do not change them while
@@ -271,9 +264,6 @@ export function loadAppConfig(env: Env = process.env): AppConfig {
     ).replace(/\/+$/, ''),
     sessionInstructionsFile: value('SESSION_INSTRUCTIONS_FILE')
       ? resolve(value('SESSION_INSTRUCTIONS_FILE') as string)
-      : null,
-    legacyClaudeConfigDir: value('LEGACY_CLAUDE_CONFIG_DIR')
-      ? resolve(value('LEGACY_CLAUDE_CONFIG_DIR') as string)
       : null,
     apiGitConfigGlobal: value('API_GIT_CONFIG_GLOBAL')
       ? resolve(value('API_GIT_CONFIG_GLOBAL') as string)
@@ -602,7 +592,6 @@ export function testAppConfig(
     allowedHosts: [],
     internalApiUrl: 'http://127.0.0.1:3000',
     sessionInstructionsFile: null,
-    legacyClaudeConfigDir: null,
     apiGitConfigGlobal: null,
     memoryDir: join(dir, 'memory'),
     environmentKeyFile: join(dir, 'environment.key'),

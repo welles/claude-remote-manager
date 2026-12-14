@@ -154,7 +154,6 @@ export class WorkspaceHarness {
     this.support = new SessionAgentSupportService(
       this.config,
       this.sessionGit,
-      this.git,
       this.shownFiles,
       undefined,
       this.hooks,

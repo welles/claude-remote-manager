@@ -1,28 +1,20 @@
 # NixOS VM test of the module as deployed: the service runs as the login
 # user `alice`, secrets as root-only files (as sops-nix provides them), a
 # session started through the API with a stand-in for Claude Code that
-# records what a session process sees and can do. `upgrade` starts from the
-# data directory of an earlier version of the module (other owners, Claude
-# Code's own configuration directory in the data directory). No network
-# and no Claude account are needed.
+# records what a session process sees and can do. No network and no Claude
+# account are needed.
 {
   self,
   pkgs,
   lib,
 }:
-{
-  name,
-  upgrade,
-}:
+{ name }:
 let
   dataDir = "/var/lib/claude-remote-manager";
   user = "alice";
   home = "/home/alice";
   credentials = "/run/credentials/claude-remote-manager.service";
   machineAddress = "192.168.1.2";
-  # A transcript of a session created by the earlier version.
-  oldProject = "-var-lib-claude-remote-manager-workspace-sessions-old-acme-app";
-  oldTranscript = "0d6f6b8e-3f43-4a77-9d0e-1c2b3a4d5e6f.jsonl";
 
   # Stands in for Claude Code: the API starts it with a session's
   # environment. It writes what it sees into the user's home and stays
@@ -99,8 +91,7 @@ pkgs.testers.runNixOSTest {
       security.sudo.wheelNeedsPassword = false;
 
       # Secrets as sops-nix puts them: files owned by root, mode 0400. The
-      # user's git configuration with a credential helper; for `upgrade`,
-      # the data directory as the earlier module left it.
+      # user's git configuration with a credential helper.
       systemd.services.prepare = {
         wantedBy = [ "multi-user.target" ];
         after = [ "systemd-tmpfiles-setup.service" ];
@@ -121,29 +112,6 @@ pkgs.testers.runNixOSTest {
           	helper = "!f() { echo username=alice; echo password=from-alice-gitconfig; }; f"
           EOF
           chown alice:users ${home}/.gitconfig
-        ''
-        + lib.optionalString upgrade ''
-          # Owners of the earlier version: the API user and the session user.
-          old=${dataDir}
-          install -d -o 990 -g 990 -m 0700 $old/claude $old/claude/projects/${oldProject} \
-            $old/claude/repository-memory/repo-1
-          echo '{"type":"user"}' > $old/claude/projects/${oldProject}/${oldTranscript}
-          echo remember > $old/claude/repository-memory/repo-1/MEMORY.md
-          echo '{}' > $old/claude/.credentials.json
-          chown -R 990:990 $old/claude
-          chmod 0600 $old/claude/.credentials.json
-          install -d -o 990 -g 990 -m 0755 $old/workspace/sessions/old/acme/app
-          echo work > $old/workspace/sessions/old/acme/app/file
-          chown 990:990 $old/workspace/sessions/old/acme/app/file
-          echo old > $old/db/old-file
-          chown 991:991 $old/db/old-file
-          chmod 0600 $old/db/old-file
-          install -d -o 991 -g 991 -m 0700 $old/git/ssh
-          # An old symlink to a file of root's: the take-over must change
-          # the link, never what it points to.
-          install -m 0600 /dev/null /root/canary
-          ln -s /root/canary $old/db/link
-          chown -h 991:991 $old/db/link
         '';
       };
 
@@ -223,9 +191,6 @@ pkgs.testers.runNixOSTest {
           machine.succeed(f"test \"$(stat -c %U:%a {DATA})\" = {USER}:700")
           machine.succeed(f"test -z \"$(find {DATA} ! -group $(id -gn {USER}) -print -quit)\"")
           machine.succeed(f"test \"$(stat -c %U {DATA}/db/claude-remote-manager.sqlite)\" = {USER}")
-          # The stamp is root's (a user's stamp could be a symlink root writes through).
-          machine.succeed(f"test \"$(cat /var/lib/claude-remote-manager-owner/*)\" = {USER}")
-          machine.succeed("test \"$(stat -c %U:%a /var/lib/claude-remote-manager-owner)\" = root:700")
           machine.succeed(f"test -z \"$(find {DATA} ! -user {USER} -print -quit)\"")
 
       with subtest("secrets arrive as credentials readable by the user"):
@@ -326,27 +291,5 @@ pkgs.testers.runNixOSTest {
       with subtest("the service did not fail"):
           machine.succeed("systemctl is-active claude-remote-manager.service")
           print(machine.succeed("journalctl -u claude-remote-manager.service --no-pager | tail -n 40"))
-    ''
-    + lib.optionalString upgrade ''
-
-      with subtest("an earlier version's data was taken over"):
-          transcript = f"{HOME}/.claude/projects/${oldProject}/${oldTranscript}"
-          machine.succeed(f"test \"$(stat -c %U {transcript})\" = {USER}")
-          machine.succeed(f"grep -q user {transcript}")
-          # Copied, not moved; a marker keeps it from running again.
-          machine.succeed(f"test -f {DATA}/claude/projects/${oldProject}/${oldTranscript}")
-          machine.succeed(f"test -f {DATA}/claude/COPIED-TO-CLAUDE-CONFIG.txt")
-          machine.succeed(f"grep -q remember {DATA}/memory/repo-1/MEMORY.md")
-          machine.succeed(f"test \"$(stat -c %U {DATA}/workspace/sessions/old/acme/app/file)\" = {USER}")
-          machine.succeed(f"{AS_USER} 'cat {DATA}/db/old-file'")
-          machine.succeed(f"test \"$(stat -c %U {DATA}/db/link)\" = {USER}")
-          machine.succeed("test \"$(stat -c %U:%G /root/canary)\" = root:root")
-          # A second start leaves the files alone (the stamp says so).
-          machine.succeed("systemctl restart claude-remote-manager")
-          machine.wait_until_succeeds(f"curl -sf {API}/api/health")
-          machine.succeed("test \"$(stat -c %U:%G /root/canary)\" = root:root")
-          # The old login is not taken over: the user's own ~/.claude counts.
-          machine.fail(f"test -e {HOME}/.claude/.credentials.json")
-          print(machine.succeed("journalctl -u claude-remote-manager.service --no-pager | grep -i -e 'giving' -e 'copied'"))
     '';
 }

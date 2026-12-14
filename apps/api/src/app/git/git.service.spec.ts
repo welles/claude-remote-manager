@@ -552,29 +552,6 @@ describe('GitService', () => {
       expect(await runCredentialFill(path, 'https', 'example.com')).toContain(
         'password=global',
       );
-      // A clone of an earlier version: its helper list hid the user's.
-      await git(path, 'config', '--add', 'credential.helper', '');
-      await git(
-        path,
-        'config',
-        '--add',
-        'credential.helper',
-        "!'/nix/store/x-node/bin/node' '/nix/store/x/assets/git-credential-crm.cjs'",
-      );
-      await git(path, 'config', 'credential.useHttpPath', 'true');
-      expect(await service.removeAppCredentialHelper(path)).toBe(true);
-      expect(await runCredentialFill(path, 'https', 'example.com')).toContain(
-        'password=global',
-      );
-      await expect(
-        git(path, 'config', '--local', '--get', 'credential.useHttpPath'),
-      ).rejects.toThrow();
-      // Helpers the user configured in a clone stay.
-      await git(path, 'config', 'credential.helper', 'store');
-      expect(await service.removeAppCredentialHelper(path)).toBe(false);
-      expect(await git(path, 'config', '--local', 'credential.helper')).toBe(
-        'store',
-      );
     });
 
     it('pushes the session branch through the mirror and sets it as upstream', async () => {
