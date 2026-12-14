@@ -96,6 +96,11 @@ describe('session integrations (tools, memory, pushes)', () => {
     // servers and claude.ai connectors are as in a terminal.
     expect(SESSION_SETTINGS).not.toHaveProperty('permissions');
     expect(SESSION_SETTINGS).not.toHaveProperty('disableClaudeAiConnectors');
+    // No attribution in commits and pull requests (the owner's decision).
+    expect(options().settings).toMatchObject({
+      attribution: { commit: '', pr: '', sessionUrl: false },
+      includeCoAuthoredBy: false,
+    });
     expect(existsSync(memory)).toBe(true);
     expect(options().tools?.map((entry) => entry.name)).toEqual([
       'show_file',

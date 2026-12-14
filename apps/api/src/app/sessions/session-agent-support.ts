@@ -62,11 +62,16 @@ export interface LaunchExtras {
  * - auto mode only when the session chose it, not during plan mode (plan
  *   mode keeps asking the user);
  * - approval requests do not expire while the user is away (the app
- *   cancels them itself when the turn, session or process ends).
+ *   cancels them itself when the turn, session or process ends);
+ * - no attribution in commits and pull requests (no `Co-Authored-By`, no
+ *   "Generated with Claude Code", no session link): the sessions work as
+ *   the user, who answers for the code (the owner's decision).
  */
 export const SESSION_SETTINGS = {
   useAutoModeDuringPlan: false,
   dialogExpiry: 'never',
+  attribution: { commit: '', pr: '', sessionUrl: false },
+  includeCoAuthoredBy: false,
 };
 
 /** An Autofix resolve allowed unasked, checked again before resolving. */

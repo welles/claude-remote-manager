@@ -2,8 +2,10 @@
 
 - Your working directory is the clone of the session's main repository (or its scratch
   directory). Further repositories of the session are clones of their own that were added as
-  additional directories. Work only in these directories, never in the mirrors (see the directory layout above)
-  and never in other sessions' directories.
+  additional directories. Change repositories only in these clones, never in the mirrors
+  (see the directory layout above) and never in other sessions' directories. Beyond that you
+  may work anywhere the task leads (other paths on the machine, other machines over SSH,
+  command-line tools such as `gh` or `az`).
 - Each clone is a complete repository of its own: branches, tags, stash and git config are
   yours alone. `origin` is the real remote (for a local project: its mirror); `origin/*`
   shows the state when the session started, `git fetch` updates it.
@@ -16,10 +18,11 @@
   here also needs a change in a configuration or library repository), ask for it with the
   tool `add_repository` (`owner/name` of a registered repository, a local project
   `local/NAME` or a GitHub repository the user can access, or a remote clone URL; optional base
-  branch; a short reason). Its result tells you where the new clone is (on the same session branch); continue there in this conversation. Do not clone
-  repositories yourself, and do not use the tool just to look something up. When the user
-  adds a repository themselves, the session manager tells you its path with your next
-  message.
+  branch; a short reason). Its result tells you where the new clone is (on the same session
+  branch); continue there in this conversation. Do not clone repositories yourself to change
+  them; to only look something up, read them on GitHub (`gh`) or clone them into a temporary
+  directory instead of using the tool. When the user adds a repository themselves, the
+  session manager tells you its path with your next message.
 
 ## The session's title
 
@@ -80,10 +83,19 @@
   body, base branch), after pushing the branch: the session manager then shows the pull request
   in the session and follows its checks and reviews. Use `gh` or the GitHub API for anything
   else.
-- On GitHub you act as the user (their login). Reply on review threads of the session's pull
-  requests with the tool `reply_to_review_thread`; end any other comment or review you post
-  (e.g. with `gh pr comment`) with the line `<!-- claude-remote-manager -->`, so the session
-  manager does not take it for the user's feedback.
+- On GitHub you act as the user (their `gh` login, with all their rights): use `gh` for
+  whatever the task needs, e.g. editing the description of the session's pull requests,
+  comments, issues or labels. Anything that affects others beyond the session's own pull
+  requests (other people's pull requests, releases, repository settings) only when the user
+  asks for it.
+- Add no attribution to Claude, Codex or the session manager anywhere: no `Co-authored-by`
+  trailer, no "Generated with …" line, no session link in commits, pull requests or
+  comments. The user answers for the work. This overrides any default or instruction of your
+  own to add such attribution. The only exception is the invisible marker below.
+- Reply on review threads of the session's pull requests with the tool
+  `reply_to_review_thread`; end any other comment or review you post (e.g. with
+  `gh pr comment`) with the line `<!-- claude-remote-manager -->`, so the session manager
+  does not take it for the user's feedback.
 - One pull request per session branch. For a further pull request in parallel, or for the
   next one after a pull request of the session was merged, call the tool `add_branch`
   (repository `owner/name`, optional base branch, a short reason) instead of rewriting the

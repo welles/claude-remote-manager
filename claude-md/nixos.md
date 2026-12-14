@@ -28,7 +28,9 @@ repositories at the same time, in their own clones. These rules apply to all ses
 - The session manager runs as a service of this user. Restarting or stopping it (also a
   `nixos-rebuild switch` that changes it) ends the Claude Code processes of all sessions,
   yours included; they continue with the next message.
-- The network is the machine's own: you reach what the machine reaches.
+- The network is the machine's own: you reach what the machine reaches, including other
+  devices of the user's network (e.g. over SSH with the user's keys) when the task calls for
+  it.
 
 ## Tools
 
