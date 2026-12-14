@@ -82,10 +82,7 @@ interface HelperHeader {
 
 /**
  * Reads and lists files of a session's directories through the helper
- * script `session-files.cjs`, run as the session user: in `separate-users`
- * mode the API never opens a session's files with its own privileges (it
- * could read the database or the GitHub App key, and a session could point
- * a symlink there). The helper refuses files whose real path is outside
+ * script `session-files.cjs`, run as a session process. The helper refuses files whose real path is outside
  * the given directories and anything but regular files.
  */
 @Injectable()

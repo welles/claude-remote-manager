@@ -82,9 +82,8 @@ class Budget {
  * the commit the clone started at (`base_commit`), committed or not,
  * including untracked files that are not ignored, with renames.
  *
- * git runs in the clone as the session user (in `separate-users` mode):
- * the clone's content and configuration are the session's, so git never
- * runs there as the API. Untracked files are included without touching the
+ * git runs in the clone as a session process (the clone's content and
+ * configuration are the session's). Untracked files are included without touching the
  * clone's index or objects: a temporary index in the clone's git directory
  * (from the real one, so git can skip unchanged files) gets the untracked
  * files as intent-to-add entries, and `git diff <base>` compares the
@@ -359,7 +358,7 @@ export class SessionDiffService {
     return directory;
   }
 
-  /** git in a session clone, as the session user. */
+  /** git in a session clone, as a session process. */
   private cloneGit(directory: SessionDirectoryRecord): CloneGit {
     return (args) =>
       runGit(args, {
@@ -660,12 +659,12 @@ export class SessionDiffService {
     });
   }
 
-  /** Removes the temporary index (as the session user, in its clone). */
+  /** Removes the temporary index (as a session process, in its clone). */
   private async remove(index: string): Promise<void> {
     await this.asSession('rm', ['-f', '--', index, `${index}.lock`]);
   }
 
-  /** Runs a command as the session user; whether it succeeded. */
+  /** Runs a command as a session process; whether it succeeded. */
   private asSession(command: string, args: string[]): Promise<boolean> {
     const line = this.launcher.command('session', command, args);
     return new Promise((resolve) => {

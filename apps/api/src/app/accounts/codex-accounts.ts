@@ -17,7 +17,7 @@ import {
 } from './claude-account-directories';
 import { LOGIN_TIMEOUT_MS } from './claude-cli';
 
-/** The helper that creates and removes Codex homes as the session user. */
+/** The helper that creates and removes Codex homes as a session process. */
 export const CODEX_ACCOUNT_DIR_SCRIPT = 'codex-account-dir.cjs';
 
 /** What `account/read` says, as the accounts show it. */
@@ -52,7 +52,7 @@ export function codexAccountStatus(
  * `<base>/crm-accounts/<id>` with its login (`auth.json`) and state, and
  * links to what all share in the base home (configuration, instructions,
  * skills, conversations). Login, status and logout go through Codex's app
- * server with the account's home, as the session user; the login is
+ * server with the account's home, as a session process; the login is
  * ChatGPT's device login (a page and a code to enter there).
  */
 export class CodexAccounts implements AccountBackend {

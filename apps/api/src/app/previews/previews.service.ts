@@ -1,7 +1,4 @@
-import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import type { Server } from 'node:http';
-import { join } from 'node:path';
 import {
   BadRequestException,
   ConflictException,
@@ -22,11 +19,6 @@ import {
   type PreviewStopper,
   type SessionEventInput,
 } from '@claude-remote-manager/shared-types';
-import {
-  PROCESS_LAUNCHER,
-  SINGLE_USER,
-  type ProcessLauncher,
-} from '../common/process-isolation';
 import {
   APP_CONFIG,
   type AppConfig,
@@ -72,20 +64,6 @@ export const PREVIEW_STATE_INTERVAL_MS = 3000;
 /** How long a dev server gets to end after SIGTERM when its session ends. */
 export const STOP_GRACE_MS = 5000;
 
-export const STOP_LISTENERS_SCRIPT = 'stop-listeners.cjs';
-
-function stopListenersScript(): string {
-  const candidates = [
-    join(__dirname, 'assets', STOP_LISTENERS_SCRIPT),
-    join(__dirname, '..', '..', 'assets', STOP_LISTENERS_SCRIPT),
-  ];
-  const found = candidates.find((candidate) => existsSync(candidate));
-  if (!found) {
-    throw new Error(`${STOP_LISTENERS_SCRIPT} not found`);
-  }
-  return found;
-}
-
 /** Longest DNS label. */
 const MAX_LABEL_LENGTH = 63;
 
@@ -117,16 +95,14 @@ export function previewUrl(config: PreviewConfig, label: string): string {
  * {@link PreviewGateway}), until the user or Claude stops it or the
  * session ends.
  *
- * Only ports a process of the session user listens on, on loopback, can be
+ * Only ports a process of the user listens on, on loopback, can be
  * forwarded, never the API's own (see {@link PortPolicy}); every
  * connection to the dev server is checked again when it is made.
  *
  * Stopping a preview ends the forwarding, not the dev server. When the
  * session ends, the processes listening on its exposed ports are stopped
- * too (SIGTERM, then SIGKILL), with separate users only: they are found
- * as the session user, among the session user's processes. In
- * `single-user` development the listener might be any program of the
- * developer's, so nothing is killed.
+ * too (SIGTERM, then SIGKILL), but only those the API started (sessions'
+ * dev servers), never other programs of the user.
  */
 @Injectable()
 export class PreviewsService
@@ -158,14 +134,11 @@ export class PreviewsService
     private readonly previews: PreviewRepository,
     private readonly sessions: SessionRepository,
     @Optional()
-    @Inject(PROCESS_LAUNCHER)
-    private readonly launcher: ProcessLauncher = SINGLE_USER,
-    @Optional()
     @Inject('PREVIEW_SOCKET_TABLES')
     private readonly tables: SocketTables = readSocketTables,
   ) {
     super();
-    this.policy = portPolicy(config.isolation, () => this.forbiddenPorts());
+    this.policy = portPolicy(() => this.forbiddenPorts());
   }
 
   /** The preview configuration; `null` when previews are off. */
@@ -321,8 +294,8 @@ export class PreviewsService
   }
 
   /**
-   * Stops all previews of a session and, with separate users, the
-   * processes listening on their ports (session ended, autoclose,
+   * Stops all previews of a session and the processes the API started
+   * that listen on their ports (session ended, autoclose,
    * cleanup).
    */
   async stopSession(sessionId: string): Promise<void> {
@@ -337,9 +310,7 @@ export class PreviewsService
       this.stopRow(row, 'session_end', null);
     }
     if (ports.length > 0) {
-      await (this.launcher.separated
-        ? this.stopListeners(ports)
-        : this.stopOwnListeners(ports));
+      await this.stopOwnListeners(ports);
     }
   }
 
@@ -518,8 +489,7 @@ export class PreviewsService
   }
 
   /**
-   * Stops the processes listening on the ports when sessions run as the
-   * API's own user: only those the API started (sessions' dev servers),
+   * Stops the processes listening on the ports: only those the API started (sessions' dev servers),
    * never other programs of the user that listen there.
    */
   private async stopOwnListeners(ports: number[]): Promise<void> {
@@ -561,37 +531,5 @@ export class PreviewsService
     this.logger.log(
       `Stopped dev servers on ports ${ports.join(', ')}: ${JSON.stringify(pids)}`,
     );
-  }
-
-  /** Stops the session user's processes listening on the ports. */
-  private stopListeners(ports: number[]): Promise<void> {
-    const command = this.launcher.command('session', process.execPath, [
-      stopListenersScript(),
-      String(STOP_GRACE_MS),
-      ...ports.map(String),
-    ]);
-    return new Promise((resolve) => {
-      execFile(
-        command.command,
-        command.args,
-        {
-          cwd: '/',
-          env: this.launcher.environment('session'),
-          timeout: STOP_GRACE_MS + 10_000,
-        },
-        (error, stdout) => {
-          if (error) {
-            this.logger.warn(
-              `Could not stop the dev servers on ports ${ports.join(', ')}: ${error.message}`,
-            );
-          } else {
-            this.logger.log(
-              `Stopped dev servers on ports ${ports.join(', ')}: ${stdout.trim()}`,
-            );
-          }
-          resolve();
-        },
-      );
-    });
   }
 }

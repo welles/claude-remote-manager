@@ -63,16 +63,13 @@ describe('socket tables', () => {
 });
 
 describe('which listeners a preview may reach', () => {
-  const isolation = {
-    mode: 'separate-users' as const,
-    sessionUser: { name: 'claude', uid: 1001, gid: 1001, home: '/home/claude' },
-  };
-  const policy = portPolicy(isolation, () => [8080]);
+  // Sessions run as the API's user (uid 1001); 8080 is the API's port.
+  const policy = portPolicy(() => [8080], 1001);
   const tables = () => [
     HEADER +
       line('0100007F:1435', '00000000:0000', '0A', 1001) + // 127.0.0.1:5173 session
       line('00000000:0BB8', '00000000:0000', '0A', 1001) + // 0.0.0.0:3000 session
-      line('0100007F:1F90', '00000000:0000', '0A', 1000) + // 127.0.0.1:8080 API
+      line('0100007F:1F90', '00000000:0000', '0A', 1001) + // 127.0.0.1:8080 API
       line('0100007F:1538', '00000000:0000', '0A', 0) + // 127.0.0.1:5432 root
       line('0500000A:1388', '00000000:0000', '0A', 1001), // 10.0.0.5:5000 session
     HEADER +
@@ -84,7 +81,7 @@ describe('which listeners a preview may reach', () => {
       ), // [::1]:6001 session
   ];
 
-  it('accepts the session user’s loopback listeners', () => {
+  it('accepts the API user’s loopback listeners', () => {
     expect(checkListener(5173, policy, tables)).toEqual({
       ok: true,
       address: '127.0.0.1',
@@ -118,7 +115,7 @@ describe('which listeners a preview may reach', () => {
       ok: false,
       reason: 'nothing',
     });
-    // An API listener on a port that is not its main one: wrong owner.
+    // Another user's listener on a free port.
     const apiOther = () => [
       HEADER + line('0100007F:2710', '00000000:0000', '0A', 1000),
     ];
@@ -132,7 +129,7 @@ describe('connections to a dev server', () => {
   let server: Server;
   let port: number;
   const uid = process.getuid?.() ?? -1;
-  const policy = portPolicy({ mode: 'single-user' }, () => []);
+  const policy = portPolicy(() => []);
 
   beforeEach(async () => {
     server = createServer((_request, response) => response.end('ok'));

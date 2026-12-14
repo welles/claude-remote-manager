@@ -3,31 +3,14 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DEV_ORIGINS, loadAppConfig } from './app-config';
 
-const DEV = { AUTH_MODE: 'none', PROCESS_ISOLATION: 'single-user' };
-const PASSWD =
-  'root:x:0:0:root:/root:/bin/bash\ncrm:x:1000:1000::/home/crm:/bin/sh\nclaude:x:1001:1001::/home/claude:/bin/bash\n';
+const DEV = { AUTH_MODE: 'none' };
 
 describe('loadAppConfig', () => {
-  it('has no default for the auth mode and the process isolation', () => {
-    expect(() => loadAppConfig({ PROCESS_ISOLATION: 'single-user' })).toThrow(
-      'AUTH_MODE must be set',
-    );
-    expect(() => loadAppConfig({ AUTH_MODE: 'none' })).toThrow(
-      'PROCESS_ISOLATION must be set',
-    );
+  it('has no default for the auth mode', () => {
+    expect(() => loadAppConfig({})).toThrow('AUTH_MODE must be set');
     expect(() =>
       loadAppConfig({ ...DEV, AUTH_MODE: 'cloudflare-access' }),
     ).toThrow('CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD');
-    expect(() =>
-      loadAppConfig(
-        {
-          ...DEV,
-          PROCESS_ISOLATION: 'separate-users',
-          SESSION_USER: 'nobody2',
-        },
-        PASSWD,
-      ),
-    ).toThrow('session user nobody2 does not exist');
   });
 
   it('reads the commit identity: both variables or neither', () => {
@@ -69,17 +52,12 @@ describe('loadAppConfig', () => {
     }
   });
 
-  it('reads the session PATH for separate users', () => {
-    const env = { ...DEV, PROCESS_ISOLATION: 'separate-users' };
+  it('reads the session PATH', () => {
     expect(
-      loadAppConfig(
-        { ...env, SESSION_PATH: '/home/claude/.nix-profile/bin:/bin' },
-        PASSWD,
-      ).isolation,
-    ).toMatchObject({ sessionPath: '/home/claude/.nix-profile/bin:/bin' });
-    expect(loadAppConfig(env, PASSWD).isolation).not.toHaveProperty(
-      'sessionPath',
-    );
+      loadAppConfig({ ...DEV, SESSION_PATH: '/home/u/.nix-profile/bin:/bin' })
+        .isolation,
+    ).toEqual({ sessionPath: '/home/u/.nix-profile/bin:/bin' });
+    expect(loadAppConfig(DEV).isolation).toEqual({});
   });
 
   it('uses development defaults outside the image', () => {
@@ -108,7 +86,7 @@ describe('loadAppConfig', () => {
       memoryDir: join(devData, 'memory'),
       gitIdentity: null,
       github: null,
-      isolation: { mode: 'single-user' },
+      isolation: {},
       auth: { mode: 'none' },
       notifications: {
         publicUrl: null,
@@ -146,7 +124,6 @@ describe('loadAppConfig', () => {
           CRM_GIT_AUTHOR_EMAIL: 'jane@example.com',
           GITHUB_APP_ID: '12345',
           GITHUB_APP_PRIVATE_KEY_FILE: '/run/secrets/github-app-key',
-          PROCESS_ISOLATION: 'separate-users',
           AUTH_MODE: 'cloudflare-access',
           CF_ACCESS_TEAM_DOMAIN: 'acme',
           CF_ACCESS_AUD: 'aud-1, aud-2',
@@ -161,7 +138,6 @@ describe('loadAppConfig', () => {
           PR_POLL_INTERVAL_SECONDS: '300',
           PR_TRUSTED_BOTS: 'my-reviewer[bot], ci-helper[bot]',
         },
-        PASSWD,
       ),
     ).toEqual({
       dbDir: '/data/db',
@@ -190,15 +166,7 @@ describe('loadAppConfig', () => {
         appId: '12345',
         privateKeyFile: '/run/secrets/github-app-key',
       },
-      isolation: {
-        mode: 'separate-users',
-        sessionUser: {
-          name: 'claude',
-          uid: 1001,
-          gid: 1001,
-          home: '/home/claude',
-        },
-      },
+      isolation: {},
       auth: {
         mode: 'cloudflare-access',
         access: {
@@ -325,7 +293,6 @@ describe('loadAppConfig', () => {
   describe('previews', () => {
     const ACCESS = {
       AUTH_MODE: 'cloudflare-access',
-      PROCESS_ISOLATION: 'single-user',
       CF_ACCESS_TEAM_DOMAIN: 'acme',
       CF_ACCESS_AUD: 'app-aud',
     };

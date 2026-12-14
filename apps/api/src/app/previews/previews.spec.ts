@@ -666,28 +666,21 @@ describe('sessions with previews', () => {
 });
 
 describe('previews behind Cloudflare Access', () => {
-  const SESSION_UID = 4321;
+  /** A loopback peer that a process the API started holds. */
+  const SESSION_PEER = { uid: process.getuid?.() ?? -1, inode: 1 };
   const PREVIEW_AUD = 'preview-aud-5678';
   let app: TestApp;
   let access: FakeAccess;
   let dev: DevServer;
-  let peerUid: number | null;
+  let peer: { uid: number; inode: number } | null;
   let host: string;
 
   beforeEach(async () => {
     access = new FakeAccess();
-    peerUid = null;
+    peer = null;
     const auth = { mode: 'cloudflare-access' as const, access: access.config };
     const previewsConfig = { ...PREVIEWS, accessAudiences: [PREVIEW_AUD] };
-    const isolation = {
-      mode: 'separate-users' as const,
-      sessionUser: {
-        name: 'claude',
-        uid: SESSION_UID,
-        gid: SESSION_UID,
-        home: '/home/claude',
-      },
-    };
+    const startedByApi = (inode: number) => inode === SESSION_PEER.inode;
     app = await startTestApp(
       { auth, previews: previewsConfig },
       {
@@ -695,8 +688,11 @@ describe('previews behind Cloudflare Access', () => {
           builder
             .overrideProvider(Authenticator)
             .useValue(
-              new Authenticator(auth, isolation, access.verifier(), () =>
-                peerUid === null ? null : { uid: peerUid, inode: 1 },
+              new Authenticator(
+                auth,
+                access.verifier(),
+                () => peer,
+                startedByApi,
               ),
             )
             .overrideProvider(PreviewAccess)
@@ -704,12 +700,12 @@ describe('previews behind Cloudflare Access', () => {
               new PreviewAccess(
                 auth,
                 previewsConfig,
-                isolation,
                 new AccessJwtVerifier(
                   { ...access.config, audiences: [PREVIEW_AUD] },
                   access.jwks,
                 ),
-                () => (peerUid === null ? null : { uid: peerUid, inode: 1 }),
+                () => peer,
+                startedByApi,
               ),
             ),
       },
@@ -779,7 +775,7 @@ describe('previews behind Cloudflare Access', () => {
   });
 
   it('refuses session processes', async () => {
-    peerUid = SESSION_UID;
+    peer = SESSION_PEER;
     const response = await rawRequest(app.port, 'GET', '/', {
       host,
       'cf-access-jwt-assertion': access.token({ aud: [PREVIEW_AUD] }),

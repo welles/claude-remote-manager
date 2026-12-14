@@ -20,10 +20,9 @@ export interface PeerSocketEntry {
  * namespace, from the kernel's socket tables (`/proc/net/tcp`, `tcp6`):
  * the entry whose local port is the client's port and whose remote port is
  * ours, and, when `addresses` are given, whose local and remote addresses
- * are the client's and ours. That covers loopback and the machine's (or
- * container's) own addresses. `null` when the peer is not in this network
- * namespace (e.g. connections through Docker's port publishing or a tunnel
- * from another host).
+ * are the client's and ours. That covers loopback and the machine's own
+ * addresses. `null` when the peer is not in this network namespace (e.g. a
+ * tunnel from another host).
  */
 export function loopbackPeer(
   clientPort: number,

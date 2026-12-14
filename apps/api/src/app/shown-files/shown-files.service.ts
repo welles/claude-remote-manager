@@ -46,7 +46,7 @@ const toDto = (row: ShownFileRow): ShownFileDto => ({
 });
 
 /**
- * Files put in front of the user. A file is read once, as the session user
+ * Files put in front of the user. A file is read once, as a session process
  * and only inside the session's directories (see {@link SessionFileAccess}),
  * and its content kept as a snapshot in the API's files directory, which
  * sessions cannot reach; files above {@link MAX_SNAPSHOT_BYTES} keep only

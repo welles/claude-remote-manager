@@ -1,5 +1,4 @@
 import { connect as netConnect, type Socket } from 'node:net';
-import type { ProcessIsolation } from '../common/process-isolation';
 import {
   PROXY_TIMEOUTS,
   UpstreamError,
@@ -15,18 +14,11 @@ import {
 
 /**
  * Which listening sockets a preview may forward to: only ports a process
- * of the session user listens on, on loopback (where the session's
+ * of the user listens on, on loopback (where the session's
  * processes listen; they share the API's network namespace), never the
- * API's own port.
- *
- * - `separate-users`: the listener must belong to the session user, so
- *   neither the API (its own port, anything it listens on) nor root
- *   services can be exposed. All sessions share that user, so which
- *   session's process listens cannot be told apart; a session can expose
- *   another session's dev server (it could reach it anyway).
- * - `single-user` (development): sessions run as the API's user; the
- *   listener must belong to that user, and the API's port is refused, but
- *   any other service of that user could be exposed.
+ * API's own port. Sessions run as the API's user; the listener must
+ * belong to that user, and the API's port is refused, but any other
+ * service of that user could be exposed.
  */
 export interface PortPolicy {
   /** Ports that are never forwarded (the API's own). */
@@ -38,17 +30,10 @@ export interface PortPolicy {
 }
 
 export function portPolicy(
-  isolation: ProcessIsolation,
   forbiddenPorts: () => number[],
   apiUid = process.getuid?.() ?? -1,
 ): PortPolicy {
-  return isolation.mode === 'separate-users'
-    ? {
-        forbiddenPorts,
-        ownerUid: isolation.sessionUser.uid,
-        ownerName: `the session user ${isolation.sessionUser.name}`,
-      }
-    : { forbiddenPorts, ownerUid: apiUid, ownerName: 'the session user' };
+  return { forbiddenPorts, ownerUid: apiUid, ownerName: 'the user' };
 }
 
 /** Whether a port can be forwarded now, and to which address. */

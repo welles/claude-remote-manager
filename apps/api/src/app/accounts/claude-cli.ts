@@ -94,7 +94,7 @@ export interface ClaudeLogin {
 }
 
 /**
- * Runs Claude Code's `auth` commands for an account, as the session user
+ * Runs Claude Code's `auth` commands for an account, as a session process
  * and with the account's directory, like a session process.
  */
 export class ClaudeCli {
@@ -206,7 +206,7 @@ export class ClaudeCli {
   private spawn(account: AgentAccount, args: string[]): ChildProcess {
     const command = this.launcher.command('session', this.executable, args);
     return spawn(command.command, command.args, {
-      // Readable for the session user; nothing is written there.
+      // Nothing is written there.
       cwd: tmpdir(),
       env: accountEnvironment(
         this.launcher,

@@ -7,7 +7,7 @@ import type { ProcessLauncher } from '../common/process-isolation';
 /** Directory of the further accounts inside the main directory. */
 export const ACCOUNTS_DIRECTORY = 'crm-accounts';
 
-/** The helper that does the work as the session user. */
+/** The helper that does the work as a session process. */
 export const ACCOUNT_DIR_SCRIPT = 'claude-account-dir.cjs';
 
 const HELPER_TIMEOUT_MS = 30_000;
@@ -26,7 +26,7 @@ export function accountDirScript(name = ACCOUNT_DIR_SCRIPT): string {
 }
 
 /**
- * Runs a helper script as the session user; it answers with one JSON line
+ * Runs a helper script as a session process; it answers with one JSON line
  * `{"ok":true}` (optionally with `warnings`) or `{"ok":false,"message":...}`.
  * Resolves with the warnings.
  */
@@ -116,7 +116,7 @@ export class SerialQueues {
  * for all accounts. The user's MCP servers are managed in the main
  * account and copied into the others.
  *
- * The directories belong to the session user (who runs Claude Code): the
+ * The directories belong to the user (who runs Claude Code): the
  * helper `claude-account-dir.cjs` creates and removes them as that user,
  * so that the API never writes into them with its own privileges.
  * Requests for the same account run one after the other.
@@ -141,7 +141,7 @@ export class ClaudeAccountDirectories {
     env: NodeJS.ProcessEnv = process.env,
   ): ClaudeAccountDirectories {
     const configured = env['CLAUDE_CONFIG_DIR'];
-    const home = launcher.sessionUser?.home ?? homedir();
+    const home = homedir();
     const mainDir = configured || join(home, '.claude');
     return new ClaudeAccountDirectories(
       mainDir,

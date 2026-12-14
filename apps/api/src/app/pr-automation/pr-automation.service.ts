@@ -2228,7 +2228,7 @@ export class PrAutomationService
    * the pull request without asking: a command that is nothing but
    * `git add`, `git commit` and `git push` joined with `&&` (see
    * `parseAutofixGitCommand`). The app carries it out itself instead of a
-   * shell: `git add` and `git commit` run as the session user with hooks
+   * shell: `git add` and `git commit` run as a session process with hooks
    * off and only plain clone configuration, and the push is the Push
    * button's (only the session branch, no force, no token in the session).
    * Steps stop at the first failure, like `&&`. Everything else goes to the

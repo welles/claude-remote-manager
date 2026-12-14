@@ -66,7 +66,7 @@ type CommitsAddedInput = Omit<CommitsAddedEvent, 'seq' | 'at'>;
  * commits a rebase or merge brings in from there do not count, and a
  * rebase shows the commits it rewrote.
  *
- * git runs in the clone as the session user (its content and configuration
+ * git runs in the clone as a session process (its content and configuration
  * are the session's). Looks run one at a time per session.
  */
 @Injectable()

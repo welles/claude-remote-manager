@@ -14,7 +14,6 @@ import {
 } from '@claude-remote-manager/shared-types';
 import type { AgentTool } from '../agent/agent-runner';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
-import { handOverToSession } from '../common/ownership';
 import { GitService } from '../git/git.service';
 import { FileAccessError } from '../files/session-file-access';
 import { ShownFilesService } from '../shown-files/shown-files.service';
@@ -36,7 +35,6 @@ import {
 } from './app-tools';
 import { SessionAutomationHooks } from './session-automation-hooks';
 import { SessionGitService } from './session-git.service';
-import { SessionGitHubTokensService } from './session-github-tokens.service';
 import { workingDirectoryOf, type SessionRecord } from './session.repository';
 import {
   EnvironmentFiles,
@@ -229,30 +227,6 @@ export function environmentInstructions(
   return parts.join('\n\n');
 }
 
-export const GITHUB_HELPER_SCRIPT = 'crm-github.cjs';
-
-/**
- * Command line of the GitHub token helper: this Node.js and the script
- * next to the API bundle in `assets/` (or `src/assets` from sources), as
- * absolute paths, so a session's PATH does not matter.
- */
-export function githubHelperCommand(node = process.execPath): string {
-  const candidates = [
-    join(__dirname, 'assets', GITHUB_HELPER_SCRIPT),
-    join(__dirname, '..', '..', 'assets', GITHUB_HELPER_SCRIPT),
-  ];
-  const script = candidates.find((candidate) => existsSync(candidate));
-  if (!script) {
-    throw new Error(`${GITHUB_HELPER_SCRIPT} not found`);
-  }
-  for (const path of [node, script]) {
-    if (path.includes("'")) {
-      throw new Error(`Unsupported path for the GitHub helper: ${path}`);
-    }
-  }
-  return `!'${node}' '${script}'`;
-}
-
 function errorText(error: unknown): string {
   if (error instanceof HttpException) {
     const response = error.getResponse();
@@ -278,9 +252,7 @@ function errorText(error: unknown): string {
  *
  * Git in session clones uses the user's own credentials (git
  * configuration, credential helpers such as `gh`, SSH keys), as in a
- * terminal; in the container, where the session user has none, installation
- * tokens of the app instead (see {@link SessionGitHubTokensService}).
- * Pushes need whatever approval the session's permission mode asks for,
+ * terminal. Pushes need whatever approval the session's permission mode asks for,
  * like any command.
  */
 @Injectable()
@@ -304,8 +276,6 @@ export class SessionAgentSupportService extends SessionAgentSupport {
     private readonly previews?: PreviewsService,
     @Optional()
     private readonly automation?: SessionAutomationHooks,
-    @Optional()
-    private readonly githubTokens?: SessionGitHubTokensService,
     @Optional()
     private readonly environments?: EnvironmentsService,
     @Optional()
@@ -366,8 +336,6 @@ export class SessionAgentSupportService extends SessionAgentSupport {
     if (main?.kind === 'clone' && main.repositoryId) {
       const memory = join(this.config.memoryDir, main.repositoryId);
       await mkdir(memory, { recursive: true });
-      // Claude Code writes the memory as the session user.
-      await handOverToSession(memory, this.git.launcher);
       settings['autoMemoryDirectory'] = memory;
     }
     const previews = this.previews?.enabled ? this.previews : null;
@@ -377,15 +345,11 @@ export class SessionAgentSupportService extends SessionAgentSupport {
       .join('\n\n');
     return {
       ...(instructions ? { instructions } : {}),
-      env: {
-        // The app's own variables win (an environment cannot set them).
-        ...environment.env,
-        ...this.githubTokenEnvironment(record.id, githubClones.length > 0),
-      },
+      env: environment.env,
       tools: this.tools(record.id, githubClones.length > 0, options),
       settings,
       // Showing a file reads only inside the session's directories;
-      // previews forward only the session user's own ports.
+      // previews forward only the user's own ports.
       allowedTools: [
         SHOW_FILE_TOOL_NAME,
         // Only pauses automerge.
@@ -468,7 +432,6 @@ export class SessionAgentSupportService extends SessionAgentSupport {
     this.pushes.delete(sessionId);
     this.resolveGrants.delete(sessionId);
     this.mergeGrants.delete(sessionId);
-    this.githubTokens?.release(sessionId);
     this.releaseEnvironmentFiles(sessionId);
   }
 
@@ -510,47 +473,10 @@ export class SessionAgentSupportService extends SessionAgentSupport {
   }
 
   /**
-   * In the container (`separate-users`) the session user has no GitHub
-   * credentials: `git` and `gh` get installation tokens of the session's
-   * repositories from the API instead (see
-   * {@link SessionGitHubTokensService}), through the helper
-   * `assets/crm-github.cjs`. The credential helper is configured through
-   * the environment (`GIT_CONFIG_*`), for every git command of the
-   * process, without touching the clones' config; `gh` is a wrapper in
-   * the image that runs the helper. On the NixOS service the user's own
-   * credentials apply instead.
-   */
-  private githubTokenEnvironment(
-    sessionId: string,
-    hasGitHubClones: boolean,
-  ): Record<string, string> {
-    if (!this.githubTokens || !this.git.launcher.separated) {
-      return {};
-    }
-    // A new process: tokens of an earlier one stop working.
-    this.githubTokens.release(sessionId);
-    if (!hasGitHubClones) {
-      return {};
-    }
-    return {
-      CRM_API_URL: this.config.internalApiUrl,
-      CRM_SESSION_TOKEN: this.githubTokens.processTokens.issue(sessionId),
-      GIT_CONFIG_COUNT: '3',
-      // An empty value first resets helpers from other config files.
-      GIT_CONFIG_KEY_0: 'credential.https://github.com.helper',
-      GIT_CONFIG_VALUE_0: '',
-      GIT_CONFIG_KEY_1: 'credential.https://github.com.helper',
-      GIT_CONFIG_VALUE_1: `${githubHelperCommand()} git-credential`,
-      GIT_CONFIG_KEY_2: 'credential.https://github.com.useHttpPath',
-      GIT_CONFIG_VALUE_2: 'true',
-    };
-  }
-
-  /**
    * The tool `show_file` of a session: puts a file of the session's
    * directories in front of the user (a card in the conversation, opened
    * in a viewer), as it is now. No approval: it cannot write, and it reads
-   * only inside the session's directories, as the session user.
+   * only inside the session's directories.
    */
   showFileTool(sessionId: string): AgentTool {
     return {
@@ -608,7 +534,7 @@ export class SessionAgentSupportService extends SessionAgentSupport {
   /**
    * The tool `expose_port` of a session: forwards a preview host name to a
    * port of the session's dev server. No approval (the owner's decision):
-   * only the session user's own ports on loopback can be forwarded, and
+   * only the user's own ports on loopback can be forwarded, and
    * the user sees every preview and can stop it.
    */
   exposePortTool(sessionId: string, previews: PreviewsService): AgentTool {

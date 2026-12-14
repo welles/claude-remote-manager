@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Prepares and removes the Codex home of a ChatGPT account for the session
-// manager. Runs as the session user (separate-users mode), who owns these
-// directories, so the API never writes into them with its own privileges.
+// manager. Runs as a session process.
 //
 //   codex-account-dir.cjs prepare <baseHome> <id>
 //     Creates <baseHome>/crm-accounts/<id> with its own login (`auth.json`)

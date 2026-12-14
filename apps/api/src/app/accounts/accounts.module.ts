@@ -45,7 +45,7 @@ import { CodexAccounts } from './codex-accounts';
         config.codexExecutable
           ? new CodexAccounts(
               config.codexExecutable,
-              codexBaseHome(launcher),
+              codexBaseHome(),
               launcher,
             )
           : null,

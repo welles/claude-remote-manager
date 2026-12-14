@@ -42,19 +42,15 @@ Instructions for Claude sessions working on this repository. What the app is and
 
 ## Deployment
 
-- Runs as the Docker image (`ghcr.io/welles/claude-remote-manager:sha-<commit>`) in the Docker
-  Compose stack `claude_remote_manager` on the owner's home server, with the API and the sessions
-  as separate users in the container, behind a Cloudflare Tunnel and Access. The host
-  configuration is the private repository `welles/nixos-config`
-  (`modules/stacks/claude_remote_manager/docker-compose.yaml`, its secrets in
-  `hosts/nico-schokoladenelch-nixos/`, Cloudflare in `cloudflare/` with OpenTofu). The NixOS
-  module `nix/module.nix` is no longer deployed.
-- After a green CI run on `main`, the job `update-nixos-config` dispatches
-  `update-claude-remote-manager.yml` in nixos-config, which sets the stack's image tag to that
-  commit; the owner deploys with the next switch. Breaking changes to the image's environment
-  variables, volumes or users need a matching nixos-config PR merged together.
+- Runs as the NixOS service (`nix/module.nix`) on the owner's devbox, as the owner's own user
+  (no service user, no sandbox), behind a Cloudflare Tunnel and Access. The host configuration
+  is the private repository `welles/nixos-config`; the owner deploys with the next switch.
+  Breaking changes to the module's options or the API's environment need a matching
+  nixos-config PR merged together.
+- Since 2026-12-14 there is no container any more (no Dockerfile, no image, no separate session
+  user); the Docker Compose stack on the home server is being taken down.
 
-## State (2026-11-28)
+## State (2026-12-14)
 
 - Specification steps 1–11 are done and deployed; since then: `auto` and `bypassPermissions`
   modes, sessions without sandbox, `/` autocomplete for slash commands, the file browser;
@@ -64,11 +60,14 @@ Instructions for Claude sessions working on this repository. What the app is and
   automatic switch to another account at the usage limit that continues the turn; an
   engine-neutral core with Codex (bundled, pinned `@openai/codex`, ChatGPT accounts) as an
   equal engine next to Claude Code; independent reviews with Claude Code or Codex (Codex only
-  in its read-only sandbox, which needs user namespaces in the container, else Claude Code).
+  in its read-only sandbox, which needs user namespaces, else Claude Code).
+- Since 2026-12-14: back to the devbox; the CRM is a web GUI for plain Claude Code and Codex
+  there and restricts neither (SSH, `sudo`, `gh` with the owner's rights). The container path
+  is removed; next: replace the GitHub App with the owner's `gh` login (polling, no webhooks),
+  no Claude/Codex attribution in commits and PRs, looser session rules in `claude-md/`.
 - Deferred by the owner: **Rewind** (undo a turn with its file changes).
 - Open: previews of dev servers are built but off on the devbox (no preview domain yet; a
   wildcard two labels below the app's domain needs Cloudflare's Advanced Certificate, or a
   separate domain); `/` autocomplete in the new-session form; whether a failed setup script of
-  an added repository should notify; a real test with ChatGPT accounts; user namespaces for
-  the Codex reviewer in the Docker stack; Codex threads started before an app update do not
-  get app tools added later.
+  an added repository should notify; a real test with ChatGPT accounts; Codex threads started
+  before an app update do not get app tools added later.

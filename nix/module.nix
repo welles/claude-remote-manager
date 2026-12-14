@@ -1,8 +1,8 @@
 # NixOS module: Claude Remote Manager as a systemd service running as a
-# user of the machine (PROCESS_ISOLATION=single-user). Sessions can do what
-# that user can do in a terminal: its Claude Code configuration (~/.claude),
-# git and GitHub credentials, sudo, devices, the whole file system. See
-# README.md, "Running as a NixOS service".
+# user of the machine. Sessions can do what that user can do in a
+# terminal: its Claude Code configuration (~/.claude), git and GitHub
+# credentials, sudo, devices, the whole file system. See README.md,
+# "Running as a NixOS service".
 {
   config,
   lib,
@@ -195,7 +195,6 @@ let
     NODE_ENV = "production";
     PORT = toString cfg.port;
     LISTEN_ADDRESS = cfg.listenAddress;
-    PROCESS_ISOLATION = "single-user";
     SESSION_PATH = sessionPath;
     DATA_DIR = cfg.dataDir;
     DB_DIR = dbDir;

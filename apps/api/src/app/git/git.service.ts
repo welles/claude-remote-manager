@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { handOverToSession } from '../common/ownership';
 import {
   PROCESS_LAUNCHER,
   SINGLE_USER,
@@ -374,8 +373,6 @@ export class GitService {
           path,
         ]),
       );
-      // From here on the clone is the session's.
-      await handOverToSession(path, this.launcher);
       const inClone = (args: string[]) => this.inClone(path, args);
       if (remoteUrl !== null) {
         await inClone(['config', '--', 'remote.origin.url', remoteUrl]);
@@ -755,7 +752,7 @@ export class GitService {
    * remote-tracking branch of the clone has (and that are not reachable
    * from `knownRemoteCommits`, e.g. a pull request's head on GitHub), and
    * stash entries. Lists hold at most `limit` entries; counts are complete.
-   * git runs as the session user, without taking locks.
+   * git runs as a session process, without taking locks.
    */
   async cloneLoss(
     path: string,
@@ -865,7 +862,7 @@ export class GitService {
 
   /**
    * Runs `git add` or `git commit` with already checked arguments in a
-   * session clone, as the session user, for the PR automation: hooks off
+   * session clone, as a session process, for the PR automation: hooks off
    * (as for every git command of the app), no global or system
    * configuration (the session user could have written its own), no
    * fsmonitor and no signing. Never throws for git's own failures: the
@@ -1011,7 +1008,7 @@ export class GitService {
     return runGit(args, { ...options, launcher: this.launcher, as: 'api' });
   }
 
-  /** git in a session clone, as the session user. */
+  /** git in a session clone, as a session process. */
   private inClone(
     path: string,
     args: string[],

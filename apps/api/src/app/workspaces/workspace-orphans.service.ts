@@ -49,7 +49,7 @@ const RULES: Record<OrphanedDirectory['kind'], WorkspaceRule> = {
  * Finds what is left over in the workspace: directories under `sessions/`
  * and `scratch/` that no session claims (left by a crash, a deleted
  * database, or made by hand), and session directories that are gone. Says
- * what each leftover holds (as the session user: size, files, and for
+ * what each leftover holds (as a session process: size, files, and for
  * clones uncommitted files, commits not on the remote, stash entries) and
  * removes one only after the owner confirmed, through
  * {@link WorkspaceEntries}. Only paths it lists itself can be removed.

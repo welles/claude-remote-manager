@@ -200,7 +200,7 @@ describe('GitService', () => {
           };
         }
       }
-      const held = new GitService(new HoldingLauncher({ mode: 'single-user' }));
+      const held = new GitService(new HoldingLauncher({}));
       const fetchCount = async () =>
         existsSync(fetches)
           ? (await readFile(fetches, 'utf8')).split('\n').filter(Boolean).length
