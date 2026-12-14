@@ -28,7 +28,6 @@ import {
   requireString,
 } from '../common/validation';
 import { githubTokenAuth } from '../git/git-auth';
-import { GitHubApiError } from '../github/github-errors';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import {
   InvalidCloneUrlError,
@@ -236,8 +235,8 @@ export class RepositoriesService implements OnModuleInit {
   }
 
   /**
-   * Registers a repository one of the GitHub App's installations can
-   * access, and starts cloning its mirror with an installation token.
+   * Registers a repository the owner can access on GitHub, and starts
+   * cloning its mirror with the owner's token.
    * Idempotent: a repository registered before is returned as it is, and
    * one registered by its https URL is linked to GitHub.
    */
@@ -262,7 +261,7 @@ export class RepositoriesService implements OnModuleInit {
     const found = await this.github.findRepository(value);
     if (!found) {
       throw new NotFoundException(
-        `GitHub repository ${value} is not accessible to the app's installations`,
+        `GitHub repository ${value} is not accessible to your GitHub account`,
       );
     }
     for (const [label, part] of [
@@ -285,10 +284,7 @@ export class RepositoriesService implements OnModuleInit {
           `${existing.owner}/${existing.name} is already registered with ${existing.cloneUrl ?? 'no remote'}`,
         );
       }
-      this.repositories.update(existing.id, {
-        githubRepositoryId: found.id,
-        githubInstallationId: found.installationId,
-      });
+      this.repositories.update(existing.id, { githubRepositoryId: found.id });
       this.updateInBackground(existing.id);
       return this.get(existing.id);
     }
@@ -300,21 +296,21 @@ export class RepositoriesService implements OnModuleInit {
       localPath: join(this.config.reposDir, found.owner, found.name),
       setupScript,
       githubRepositoryId: found.id,
-      githubInstallationId: found.installationId,
+      githubInstallationId: null,
       defaultBranch: found.defaultBranch,
     });
     this.updateInBackground(record.id);
     return this.get(record.id);
   }
 
-  /** Whether the GitHub App is configured. */
+  /** Whether GitHub is on. */
   get githubConfigured(): boolean {
     return this.github.configured;
   }
 
   /**
-   * A repository the GitHub App's installations can access, by `owner/name`
-   * (any case). The installations' list is cached for a minute; an unknown
+   * A repository the owner can access on GitHub, by `owner/name` (any
+   * case). The list is cached for a minute; an unknown
    * name reads it again at most every 15 seconds.
    */
   async findGitHubRepository(fullName: string): Promise<{
@@ -354,7 +350,7 @@ export class RepositoriesService implements OnModuleInit {
   }
 
   /**
-   * Repositories of all installations, filtered by `query` (owner, name or
+   * The owner's GitHub repositories, filtered by `query` (owner, name or
    * description) and paginated, each with the ID of its registration here.
    */
   async githubRepositories(options: {
@@ -397,14 +393,13 @@ export class RepositoriesService implements OnModuleInit {
       page,
       perPage,
       fetchedAt: listing.fetchedAt.toISOString(),
-      errors: [...listing.errors.values()],
     };
   }
 
   /**
-   * Gives a local project a GitHub repository as remote: creates one in an
-   * account or organization of an installation (`create`) or uses an
-   * existing empty one the app can access (`attach`), pushes the mirror's
+   * Gives a local project a GitHub repository as remote: creates one in the
+   * owner's account or one of their organizations (`create`) or uses an
+   * existing empty one they can access (`attach`), pushes the mirror's
    * branches and tags there, and makes the project a normal GitHub
    * repository. No data moves: the mirror stays where it is, existing
    * session clones get the new `origin`.
@@ -442,44 +437,26 @@ export class RepositoriesService implements OnModuleInit {
       owner: target.owner,
       name: target.name,
       githubRepositoryId: target.id,
-      githubInstallationId: target.installationId,
     };
-    const workflows = await this.git.changesWorkflows(
-      record.localPath,
-      '--all',
-      null,
-      { mirror: true },
-    );
-    const token = await this.retryNewRepository(() =>
-      this.credentials.token(
-        pushed,
-        {
-          contents: 'write',
-          ...(workflows ? { workflows: 'write' as const } : {}),
-        },
-        { fresh: true },
-      ),
-    );
+    const token = await this.credentials.token(pushed);
     try {
-      await this.git.attachRemote(
-        record.localPath,
-        url,
-        githubTokenAuth(token.token),
-      );
+      const attach = () =>
+        this.git.attachRemote(record.localPath, url, githubTokenAuth(token));
+      // A new repository may need a moment before GitHub takes pushes.
+      await (body['mode'] === 'create'
+        ? this.retryNewRepository(attach)
+        : attach());
     } catch (error) {
       this.repositories.update(id, { lastError: errorText(error) });
       throw new BadGatewayException(
         `${target.owner}/${target.name} was ${body['mode'] === 'create' ? 'created' : 'chosen'}, but pushing the project there failed: ${errorText(error)}`,
       );
-    } finally {
-      this.github.tokens.revoke(token.token).catch(() => undefined);
     }
     this.repositories.update(id, {
       owner: target.owner,
       name: target.name,
       cloneUrl: url,
       githubRepositoryId: target.id,
-      githubInstallationId: target.installationId,
       lastError: null,
     });
     for (const link of this.repositories.cloneLinks([id]).get(id) ?? []) {
@@ -569,8 +546,6 @@ export class RepositoriesService implements OnModuleInit {
         record.cloneUrl,
         {
           identity: this.settings.gitIdentity(),
-          // Minted right before git runs, from the current record (the
-          // installation may have changed).
           auth: () => this.credentials.readAuth(this.repositories.require(id)),
         },
       );
@@ -600,12 +575,7 @@ export class RepositoriesService implements OnModuleInit {
   private async createGitHubRepository(
     record: RepositoryRecord,
     body: Record<string, unknown>,
-  ): Promise<{
-    id: number;
-    owner: string;
-    name: string;
-    installationId: number;
-  }> {
+  ): Promise<{ id: number; owner: string; name: string }> {
     const owner = requireString(body, 'owner', { maxLength: 100 }).trim();
     const name =
       optionalString(body, 'name', { maxLength: 100 })?.trim() || record.name;
@@ -620,17 +590,17 @@ export class RepositoriesService implements OnModuleInit {
         'The repository name may contain letters, digits, ".", "_" and "-"',
       );
     }
-    const installation = (await this.github.installations()).find(
-      (entry) => entry.account.toLowerCase() === owner.toLowerCase(),
+    const account = (await this.github.accounts()).accounts.find(
+      (entry) => entry.login.toLowerCase() === owner.toLowerCase(),
     );
-    if (!installation) {
+    if (!account) {
       throw new BadRequestException(
-        `The GitHub App is not installed on ${owner}; install it there first`,
+        `${owner} is neither your GitHub account nor one of your organizations`,
       );
     }
-    this.requireFreeName(installation.account, name);
+    this.requireFreeName(account.login, name);
     const created = await this.github.createRepository({
-      installation,
+      owner: account.login,
       name,
       private: isPrivate !== false,
       description,
@@ -638,15 +608,12 @@ export class RepositoriesService implements OnModuleInit {
     this.logger.log(
       `Created GitHub repository ${created.owner}/${created.name}`,
     );
-    return { ...created, installationId: installation.id };
+    return created;
   }
 
-  private async attachableRepository(value: unknown): Promise<{
-    id: number;
-    owner: string;
-    name: string;
-    installationId: number;
-  }> {
+  private async attachableRepository(
+    value: unknown,
+  ): Promise<{ id: number; owner: string; name: string }> {
     if (
       typeof value !== 'number' ||
       !Number.isSafeInteger(value) ||
@@ -659,28 +626,23 @@ export class RepositoriesService implements OnModuleInit {
     const found = await this.github.findRepository(value);
     if (!found) {
       throw new NotFoundException(
-        `GitHub repository ${value} is not accessible to the app's installations`,
+        `GitHub repository ${value} is not accessible to your GitHub account`,
       );
     }
     this.requireFreeName(found.owner, found.name);
     if (this.repositories.findByGitHubId(found.id)) {
       throw new ConflictException(`${found.fullName} is already registered`);
     }
-    return {
-      id: found.id,
-      owner: found.owner,
-      name: found.name,
-      installationId: found.installationId,
-    };
+    return { id: found.id, owner: found.owner, name: found.name };
   }
 
-  /** A new repository may need a moment before tokens can cover it. */
+  /** A new repository may need a moment before GitHub takes pushes. */
   private async retryNewRepository<T>(operation: () => Promise<T>): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       try {
         return await operation();
       } catch (error) {
-        if (attempt >= 3 || !(error instanceof GitHubApiError)) {
+        if (attempt >= 3) {
           throw error;
         }
         await new Promise((resolve) =>
@@ -751,7 +713,6 @@ export class RepositoriesService implements OnModuleInit {
       github: isGitHubRepository(record)
         ? {
             repositoryId: record.githubRepositoryId,
-            installationId: record.githubInstallationId,
             htmlUrl: `https://github.com/${record.owner}/${record.name}`,
           }
         : null,

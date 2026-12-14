@@ -71,8 +71,6 @@ let
           accessAudiences = [ "preview-aud" ];
         };
         github = {
-          appId = 123456;
-          privateKeyFile = "/run/secrets/crm/github-app-key";
           trustedBots = [
             "my-reviewer[bot]"
             "ci-helper[bot]"
@@ -83,6 +81,12 @@ let
     pkgs.runCommand "claude-remote-manager-eval-accepted" { } (
       if result.messages != [ ] then
         throw "a valid configuration was refused: ${builtins.toJSON result.messages}"
+      else if !(lib.hasSuffix "/bin/gh" (result.environment.GH_EXECUTABLE or "")) then
+        throw "GH_EXECUTABLE is not the gh of github.package: ${
+          builtins.toJSON (result.environment.GH_EXECUTABLE or null)
+        }"
+      else if result.environment ? GITHUB then
+        throw "GITHUB is set although github.enable is on"
       else if result.environment.PR_TRUSTED_BOTS or null != "my-reviewer[bot],ci-helper[bot]" then
         throw "github.trustedBots did not reach PR_TRUSTED_BOTS: ${
           builtins.toJSON (result.environment.PR_TRUSTED_BOTS or null)
@@ -140,6 +144,25 @@ in
     auth.mode = "none";
     sessionUser.create = false;
   } "no longer has any effect";
+
+  eval-github-off =
+    let
+      result = failedAssertions {
+        auth.mode = "none";
+        github.enable = false;
+      };
+    in
+    pkgs.runCommand "claude-remote-manager-eval-github-off" { } (
+      if result.environment.GITHUB or null == "off" && !(result.environment ? GH_EXECUTABLE) then
+        "touch $out"
+      else
+        throw "github.enable = false did not set GITHUB=off: ${builtins.toJSON result.environment}"
+    );
+
+  eval-removed-github-app = expectFailure "removed-github-app" {
+    auth.mode = "none";
+    github.appId = 123456;
+  } "The GitHub App was removed";
 
   eval-root = expectFailure "root" {
     auth.mode = "none";

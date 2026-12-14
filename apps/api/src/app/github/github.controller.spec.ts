@@ -3,8 +3,8 @@ import type {
   GitHubStatusDto,
 } from '@claude-remote-manager/shared-types';
 import { rawRequest, startTestApp, type TestApp } from '../testing/test-app';
-import { GitHubAppCredentials } from './github-app-credentials';
 import { GITHUB_FETCH } from './github-http';
+import { GitHubToken } from './github-token';
 import { FakeGitHub } from './testing/fake-github';
 
 describe('GitHub REST API', () => {
@@ -17,23 +17,18 @@ describe('GitHub REST API', () => {
     expect(status.status).toBe(200);
     expect(status.json<GitHubStatusDto>()).toMatchObject({
       configured: false,
-      problem: 'GITHUB_APP_ID is not set',
+      problem: 'GitHub is off',
     });
     const list = await rawRequest(app.port, 'GET', '/api/github/repositories');
     expect(list.status).toBe(503);
-    expect(list.json<{ message: string }>().message).toContain(
-      'not configured',
-    );
+    expect(list.json<{ message: string }>().message).toContain('GitHub is off');
   });
 
-  it('shows the app, its installations and their repositories', async () => {
+  it("shows the owner's account and repositories", async () => {
     const github = new FakeGitHub();
-    const user = github.addInstallation('alice');
-    github.addRepository(user, 'app');
-    github.addRepository(
-      github.addInstallation('acme', 'Organization'),
-      'tool',
-    );
+    github.addOrganization('acme');
+    github.addRepository('alice', 'app');
+    github.addRepository('acme', 'tool');
     app = await startTestApp(
       {},
       {
@@ -41,8 +36,8 @@ describe('GitHub REST API', () => {
           builder
             .overrideProvider(GITHUB_FETCH)
             .useValue(github.fetch)
-            .overrideProvider(GitHubAppCredentials)
-            .useValue(github.credentials),
+            .overrideProvider(GitHubToken)
+            .useValue(github.tokens),
       },
     );
     const status = (
@@ -50,12 +45,15 @@ describe('GitHub REST API', () => {
     ).json<GitHubStatusDto>();
     expect(status).toMatchObject({
       configured: true,
-      appSlug: 'test-app',
-      installUrl: 'https://github.com/apps/test-app/installations/new',
-      installations: [
-        { account: 'alice', accountType: 'User', repositoryCount: 1 },
-        { account: 'acme', accountType: 'Organization', repositoryCount: 1 },
+      problem: null,
+      login: 'alice',
+      missingScopes: [],
+      accounts: [
+        { login: 'alice', type: 'User' },
+        { login: 'acme', type: 'Organization' },
       ],
+      repositoryCount: 2,
+      error: null,
     });
     const list = (
       await rawRequest(

@@ -52,90 +52,49 @@
       <p class="text-error">{{ error }}</p>
       } @else if (github(); as status) { @if (!status.configured) {
       <p data-testid="github-not-configured">
-        GitHub is not configured: {{ status.problem }}. Repositories can still
-        be added by clone URL (using the server's own git credentials) and local
-        projects work without it.
+        GitHub is off. Repositories can still be added by clone URL (using the
+        server's own git credentials) and local projects work without it.
       </p>
+      } @else if (status.problem) {
+      <div class="text-error" data-testid="github-problem">
+        <p>{{ status.problem }}</p>
+        <p>
+          The app works on GitHub with your own <code>gh</code> login: run
+          <code>gh auth login</code> on the server as the user the service runs
+          as.
+        </p>
+      </div>
       } @else {
       <dl class="fact-grid">
-        <dt>App</dt>
-        <dd data-testid="github-app">
-          @if (status.appUrl) {
-          <a [href]="status.appUrl" target="_blank" rel="noopener"
-            >{{ status.appName ?? status.appSlug }}</a
+        <dt>Signed in as</dt>
+        <dd data-testid="github-login">
+          @if (status.login) {
+          <a
+            [href]="'https://github.com/' + status.login"
+            target="_blank"
+            rel="noopener"
+            >{{ status.login }}</a
           >
-          } @else { App {{ status.appId }} }
+          } @else { unknown }
         </dd>
+        @if (status.repositoryCount !== null) {
+        <dt>Repositories</dt>
+        <dd data-testid="github-repository-count">
+          {{ status.repositoryCount }} accessible
+        </dd>
+        } @if (status.accounts.length > 1) {
+        <dt>Organizations</dt>
+        <dd data-testid="github-organizations">{{ organizations(status) }}</dd>
+        }
       </dl>
       @if (status.error) {
       <p class="text-error" data-testid="github-error">{{ status.error }}</p>
-      } @if (status.setup; as setup) { @if (setup.permissions.length > 0 ||
-      setup.events.length > 0) {
-      <div class="text-error" data-testid="github-setup">
-        <p>
-          The app's settings on GitHub lack what the app needs. Add it under
-          “Permissions &amp; events” of the app; each installation then has to
-          accept the change.
-        </p>
-        <ul>
-          @for (gap of setup.permissions; track gap.permission) {
-          <li data-testid="github-missing-permission">
-            Permission <code>{{ gap.permission }}</code>: {{ gap.needed }}
-            needed, {{ gap.granted ?? 'none' }} granted ({{ gap.usedFor }})
-          </li>
-          } @for (event of setup.events; track event) {
-          <li data-testid="github-missing-event">
-            Webhook event <code>{{ event }}</code> not subscribed (the PR
-            automation follows it)
-          </li>
-          }
-        </ul>
-      </div>
-      } }
-      <h3 class="app-section-label mt-3 mb-1">Installations</h3>
-      @if (status.installations.length === 0 && !status.error) {
-      <p>The app is not installed on any account yet.</p>
-      }
-      <ul class="mt-0 mb-3 flex list-none flex-col gap-1.5 p-0">
-        @for (installation of status.installations; track installation.id) {
-        <li
-          class="flex flex-wrap items-baseline gap-x-2 gap-y-1"
-          data-testid="installation"
-        >
-          <strong>{{ installation.account }}</strong>
-          <span class="text-on-surface-variant"
-            >{{ installation.accountType === 'Organization' ? 'organization' :
-            'account' }} · {{ installation.repositorySelection === 'all' ? 'all
-            repositories' : 'selected repositories' }} @if
-            (installation.repositoryCount !== null) { · {{
-            installation.repositoryCount }} accessible }</span
-          >
-          @if (installation.settingsUrl) {
-          <a [href]="installation.settingsUrl" target="_blank" rel="noopener"
-            >Configure</a
-          >
-          } @if (installation.error) {
-          <span class="text-error">{{ installation.error }}</span>
-          } @if (installation.missingPermissions.length > 0 ||
-          installation.missingEvents.length > 0) {
-          <span class="text-error" data-testid="installation-not-accepted"
-            >Has not accepted the app's new {{ acceptance(installation) }}:
-            review the request in {{ installation.settingsUrl ? 'Configure' :
-            "the installation's settings on GitHub" }}</span
-          >
-          }
-        </li>
-        }
-      </ul>
-      @if (status.installUrl) {
-      <a
-        matButton
-        [href]="status.installUrl"
-        target="_blank"
-        rel="noopener"
-        data-testid="install-app"
-        >Install on another account or organization</a
-      >
+      } @if (status.missingScopes.length > 0) {
+      <p class="text-error" data-testid="github-missing-scopes">
+        The token lacks the scopes {{ status.missingScopes.join(', ') }}: run
+        <code>gh auth refresh -s {{ status.missingScopes.join(',') }}</code> on
+        the server.
+      </p>
       } } } @else {
       <mat-progress-bar mode="indeterminate" />
       }

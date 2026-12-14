@@ -15,7 +15,7 @@ export interface GitAuth {
 }
 
 /**
- * Auth with a GitHub installation token: an `Authorization` header for
+ * Auth with a GitHub token: an `Authorization` header for
  * requests to github.com, set through `GIT_CONFIG_*` variables, and no
  * credential helpers (neither the user's nor the session clone's own).
  */

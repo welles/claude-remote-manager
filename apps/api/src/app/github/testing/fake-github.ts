@@ -1,21 +1,13 @@
-import { createVerify, generateKeyPairSync, type KeyObject } from 'node:crypto';
-import { GitHubAppCredentials } from '../github-app-credentials';
+import { withAppMarker } from '../app-marker';
 import { GitHubHttp, type FetchLike } from '../github-http';
 import { GitHubService } from '../github.service';
-import {
-  InstallationTokens,
-  type GitHubPermissionSet,
-} from '../installation-tokens';
-import { REQUIRED_EVENTS, REQUIRED_PERMISSIONS } from '../required-setup';
+import { GitHubToken } from '../github-token';
 
-/** One RSA key for all tests of a process (generating one takes a while). */
-let sharedKey: { privateKey: KeyObject; publicKey: KeyObject } | undefined;
-export function testKeyPair(): { privateKey: KeyObject; publicKey: KeyObject } {
-  sharedKey ??= generateKeyPairSync('rsa', { modulusLength: 2048 });
-  return sharedKey;
-}
+/** The owner's token the fake GitHub accepts (and `gh auth token` gives). */
+export const FAKE_TOKEN = 'gho_fakeownertoken';
 
-export const FAKE_APP_ID = '4242';
+/** The owner's login by default. */
+export const FAKE_LOGIN = 'alice';
 
 export interface FakeRepository {
   id: number;
@@ -23,24 +15,8 @@ export interface FakeRepository {
   name: string;
   private: boolean;
   defaultBranch: string;
-}
-
-export interface FakeInstallation {
-  id: number;
-  account: string;
-  type: 'User' | 'Organization';
-  repositories: FakeRepository[];
-  /** What the installation accepted; `null`: what the app has. */
-  permissions: Record<string, string> | null;
-  events: string[] | null;
-}
-
-export interface MintedToken {
-  token: string;
-  installationId: number;
-  repositoryIds: number[] | null;
-  permissions: GitHubPermissionSet;
-  revoked: boolean;
+  archived?: boolean;
+  description?: string | null;
 }
 
 export interface FakePullRequest {
@@ -158,7 +134,16 @@ export interface FakeReviewThread {
    * order); default `createdAt`. Replies through the fake add theirs.
    */
   replyDates?: string[];
-  /** Comments written by the app (GraphQL `viewerDidAuthor`). */
+  /**
+   * Bodies of the later comments (same order as `replyDates`); default
+   * `A reply`, for comments in `appCommentIds` with the app's marker.
+   * Replies through the fake add theirs.
+   */
+  replyBodies?: string[];
+  /**
+   * Comments written with the owner's token (GraphQL `viewerDidAuthor`):
+   * by the app itself or by the owner.
+   */
   appCommentIds?: number[];
   /**
    * When the first comment was published (its review submitted; default
@@ -184,8 +169,8 @@ export interface RecordedRequest {
   query: URLSearchParams;
   /** `Accept` header. */
   accept: string | null;
-  /** `jwt`, a minted token, or `none`. */
-  auth: 'jwt' | MintedToken | 'none';
+  /** `owner`: with the owner's token; `none`: without or with another. */
+  auth: 'owner' | 'none';
   body: unknown;
 }
 
@@ -196,24 +181,30 @@ const json = (status: number, body: unknown, headers: HeadersInit = {}) =>
   });
 
 /**
- * A GitHub API in memory, for tests without network. It checks what the
- * real API checks that matters here: JWT signature and issuer on app
- * endpoints, and on installation endpoints that the token belongs to the
- * installation, covers the repository and has the permission.
+ * A GitHub API in memory, for tests without network. Every request must
+ * carry the owner's token ({@link acceptedToken}, else 401); the owner can
+ * access every repository of {@link repositories}.
  */
 export class FakeGitHub {
-  readonly keys = testKeyPair();
-  readonly installations: FakeInstallation[] = [];
-  /** The app's permissions and webhook events (`GET /app`). */
-  appPermissions: Record<string, string> = Object.fromEntries(
-    REQUIRED_PERMISSIONS.map(({ permission, access }) => [permission, access]),
-  );
-  appEvents: string[] = [...REQUIRED_EVENTS];
-  readonly tokens: MintedToken[] = [];
+  /** The owner's login (`GET /user`). */
+  login = FAKE_LOGIN;
+  /** `X-OAuth-Scopes` of `GET /user`; `null`: no header (fine-grained). */
+  scopes: string | null = 'repo, workflow, read:org, gist';
+  /** Organizations the owner is a member of (`GET /user/orgs`). */
+  readonly organizations: string[] = [];
+  /** The token GitHub accepts (change it to make GitHub refuse). */
+  acceptedToken = FAKE_TOKEN;
+  /** The token the token reader (`gh auth token`) gives. */
+  ownerToken = FAKE_TOKEN;
+  /** Set: reading the token fails with it (e.g. `gh` not logged in). */
+  tokenError: Error | null = null;
+  /** How often the token was read. */
+  tokenReads = 0;
+  readonly repositories: FakeRepository[] = [];
   readonly pulls: FakePullRequest[] = [];
   readonly issues: FakeIssue[] = [];
   readonly requests: RecordedRequest[] = [];
-  /** Page size of `/installation/repositories` (to test pagination). */
+  /** Page size of `/user/repos` and `/user/orgs` (to test pagination). */
   pageSize = 100;
   /** Whether a head branch exists on GitHub (for pull requests). */
   headExists: (repository: FakeRepository, head: string) => boolean = () =>
@@ -226,7 +217,10 @@ export class FakeGitHub {
   >();
   /** Reviews and review comments per `<repository id>#<number>`. */
   readonly reviewItems = new Map<string, FakeReviewItem[]>();
-  /** Permission per login (`admin`, `write`, `read`, ...); others 404. */
+  /**
+   * Permission per login (`admin`, `write`, `read`, ...); others 404. The
+   * owner is `admin` unless set otherwise.
+   */
   readonly collaborators = new Map<string, string>();
   /** Logs of GitHub Actions jobs by job ID. */
   readonly jobLogs = new Map<number, string>();
@@ -264,51 +258,38 @@ export class FakeGitHub {
   private nextId = 1000;
 
   readonly fetch: FetchLike = async (url, init) => this.handle(url, init);
-  readonly credentials = GitHubAppCredentials.fromKey(
-    FAKE_APP_ID,
-    this.keys.privateKey,
-  );
   readonly http = new GitHubHttp(this.fetch, { sleep: async () => undefined });
-  readonly installationTokens = new InstallationTokens(
-    this.credentials,
-    this.http,
-  );
-  readonly service = new GitHubService(
-    this.credentials,
-    this.http,
-    this.installationTokens,
-  );
+  /** The owner's token, read as `gh auth token` would give it. */
+  readonly tokens = new GitHubToken(async () => {
+    this.tokenReads++;
+    if (this.tokenError) {
+      throw this.tokenError;
+    }
+    return this.ownerToken;
+  });
+  readonly service = new GitHubService(this.tokens, this.http);
 
-  addInstallation(
-    account: string,
-    type: 'User' | 'Organization' = 'User',
-  ): FakeInstallation {
-    const installation: FakeInstallation = {
-      id: this.nextId++,
-      account,
-      type,
-      repositories: [],
-      permissions: null,
-      events: null,
-    };
-    this.installations.push(installation);
-    return installation;
+  /** An organization the owner is a member of. */
+  addOrganization(login: string): string {
+    this.organizations.push(login);
+    return login;
   }
 
+  /** A repository the owner can access, in `owner`'s account. */
   addRepository(
-    installation: FakeInstallation,
+    owner: string,
     name: string,
     options: Partial<FakeRepository> = {},
   ): FakeRepository {
     const repository: FakeRepository = {
       id: this.nextId++,
-      owner: installation.account,
+      owner,
       name,
       private: true,
       defaultBranch: 'main',
       ...options,
     };
-    installation.repositories.push(repository);
+    this.repositories.push(repository);
     return repository;
   }
 
@@ -353,7 +334,7 @@ export class FakeGitHub {
     return issue;
   }
 
-  /** Requests to a path (without query), e.g. to count token mints. */
+  /** Requests to a path (without query). */
   requestsTo(method: string, pattern: RegExp): RecordedRequest[] {
     return this.requests.filter(
       (request) => request.method === method && pattern.test(request.path),
@@ -370,7 +351,7 @@ export class FakeGitHub {
       path: parsed.pathname,
       query: parsed.searchParams,
       accept: new Headers(init.headers).get('accept'),
-      auth: this.authOf(credential),
+      auth: credential === this.acceptedToken ? 'owner' : 'none',
       body: typeof init.body === 'string' ? JSON.parse(init.body) : null,
     };
     this.requests.push(request);
@@ -378,47 +359,19 @@ export class FakeGitHub {
     if (intercepted) {
       return intercepted;
     }
+    if (request.auth !== 'owner') {
+      return json(401, { message: 'Bad credentials' });
+    }
     return this.route(request);
   }
 
-  private authOf(credential: string): RecordedRequest['auth'] {
-    const token = this.tokens.find((entry) => entry.token === credential);
-    if (token) {
-      return token;
-    }
-    const parts = credential.split('.');
-    if (parts.length === 3) {
-      const valid = createVerify('RSA-SHA256')
-        .update(`${parts[0]}.${parts[1]}`)
-        .verify(this.keys.publicKey, Buffer.from(parts[2], 'base64url'));
-      const payload = JSON.parse(
-        Buffer.from(parts[1], 'base64url').toString(),
-      ) as { iss?: string; exp?: number; iat?: number };
-      const now = Date.now() / 1000;
-      if (
-        valid &&
-        payload.iss === FAKE_APP_ID &&
-        (payload.exp ?? 0) > now &&
-        (payload.exp ?? 0) - (payload.iat ?? 0) <= 600
-      ) {
-        return 'jwt';
-      }
-    }
-    return 'none';
-  }
-
   private repositoryByName(owner: string, name: string) {
-    for (const installation of this.installations) {
-      const repository = installation.repositories.find(
-        (entry) =>
-          entry.owner.toLowerCase() === owner.toLowerCase() &&
-          entry.name.toLowerCase() === name.toLowerCase(),
-      );
-      if (repository) {
-        return { installation, repository };
-      }
-    }
-    return null;
+    const repository = this.repositories.find(
+      (entry) =>
+        entry.owner.toLowerCase() === owner.toLowerCase() &&
+        entry.name.toLowerCase() === name.toLowerCase(),
+    );
+    return repository ? { repository } : null;
   }
 
   private rawRepository(repository: FakeRepository) {
@@ -428,18 +381,16 @@ export class FakeGitHub {
       full_name: `${repository.owner}/${repository.name}`,
       owner: { login: repository.owner },
       private: repository.private,
-      archived: false,
+      archived: repository.archived ?? false,
       default_branch: repository.defaultBranch,
-      description: null,
+      description: repository.description ?? null,
       pushed_at: '2026-01-01T00:00:00Z',
       html_url: `https://github.com/${repository.owner}/${repository.name}`,
     };
   }
 
   private rawPull(pull: FakePullRequest) {
-    const repository = this.installations
-      .flatMap((installation) => installation.repositories)
-      .find((entry) => entry.id === pull.repositoryId) as FakeRepository;
+    const repository = this.repositoryById(pull.repositoryId);
     return {
       number: pull.number,
       html_url: `https://github.com/${repository.owner}/${repository.name}/pull/${pull.number}`,
@@ -480,14 +431,19 @@ export class FakeGitHub {
   }
 
   private repositoryById(id: number): FakeRepository {
-    return this.installations
-      .flatMap((installation) => installation.repositories)
-      .find((entry) => entry.id === id) as FakeRepository;
+    return this.repositories.find((entry) => entry.id === id) as FakeRepository;
   }
 
   /** A page of a list, with a `Link` header to the next one. */
-  private page<T>(request: RecordedRequest, all: T[]): Response {
-    const perPage = Number(request.query.get('per_page') ?? 30);
+  private page<T>(
+    request: RecordedRequest,
+    all: T[],
+    maxPerPage = Infinity,
+  ): Response {
+    const perPage = Math.min(
+      Number(request.query.get('per_page') ?? 30),
+      maxPerPage,
+    );
     const page = Number(request.query.get('page') ?? 1);
     const headers: Record<string, string> = {};
     if (page * perPage < all.length) {
@@ -499,7 +455,7 @@ export class FakeGitHub {
 
   /** Issue routes: issues, comments, pull request details, diffs, search. */
   private issueRoute(request: RecordedRequest): Response | undefined {
-    const { method, path, auth } = request;
+    const { method, path } = request;
     if (method !== 'GET') {
       return undefined;
     }
@@ -508,7 +464,7 @@ export class FakeGitHub {
       const repo = /repo:(\S+)/.exec(q)?.[1] ?? '';
       const [owner, name] = repo.split('/');
       const found = this.repositoryByName(owner ?? '', name ?? '');
-      if (!found || !this.allows(auth, found.repository, 'issues', 'read')) {
+      if (!found) {
         return json(422, { message: 'Validation Failed' });
       }
       const words = q
@@ -555,10 +511,6 @@ export class FakeGitHub {
       // Pull requests created through the app (see `pulls`).
       return undefined;
     }
-    const permission = collection === 'issues' ? 'issues' : 'pull_requests';
-    if (!this.allows(auth, repository, permission, 'read')) {
-      return json(403, { message: 'Resource not accessible by integration' });
-    }
     if (collection === 'issues' && !number) {
       return this.page(
         request,
@@ -586,13 +538,6 @@ export class FakeGitHub {
           : json(200, this.rawIssue(issue));
     }
     const pull = issue.pull as NonNullable<FakeIssue['pull']>;
-    if (
-      (request.accept === 'application/vnd.github.diff' || sub === 'files') &&
-      !this.allows(auth, repository, 'contents', 'read')
-    ) {
-      // As GitHub: rendering changes needs read access to the code.
-      return json(403, { message: 'Resource not accessible by integration' });
-    }
     switch (sub) {
       case 'comments':
         return this.page(
@@ -644,7 +589,7 @@ export class FakeGitHub {
 
   /** Routes the PR automation reads: checks, statuses, reviews, logs. */
   private automationRoute(request: RecordedRequest): Response | undefined {
-    const { method, path, auth } = request;
+    const { method, path } = request;
     const match =
       /^\/repos\/([^/]+)\/([^/]+)\/(commits\/([0-9a-f]{40})\/(check-runs|status)|(pulls|issues)\/(\d+)\/(reviews|comments)|collaborators\/([^/]+)\/permission|actions\/jobs\/(\d+)\/logs)$/.exec(
         path,
@@ -660,15 +605,10 @@ export class FakeGitHub {
       return json(404, { message: 'Not Found' });
     }
     const { repository } = found;
-    const denied = () =>
-      json(403, { message: 'Resource not accessible by integration' });
     const [, , , , sha, commitPart, collection, number, pullPart, login, job] =
       match;
     if (sha) {
       if (commitPart === 'check-runs') {
-        if (!this.allows(auth, repository, 'checks', 'read')) {
-          return denied();
-        }
         const runs = this.checkRuns.get(sha) ?? [];
         return json(200, {
           total_count: runs.length,
@@ -682,9 +622,6 @@ export class FakeGitHub {
             output: { title: run.title ?? null, summary: run.summary ?? null },
           })),
         });
-      }
-      if (!this.allows(auth, repository, 'statuses', 'read')) {
-        return denied();
       }
       return json(200, {
         state: 'failure',
@@ -709,11 +646,8 @@ export class FakeGitHub {
         type: item.authorType ?? 'User',
       });
       if (collection === 'issues') {
-        if (
-          pullPart !== 'comments' ||
-          !this.allows(auth, repository, 'issues', 'read')
-        ) {
-          return denied();
+        if (pullPart !== 'comments') {
+          return json(404, { message: 'Not Found' });
         }
         const since = request.query.get('since') ?? '';
         return this.page(
@@ -729,9 +663,6 @@ export class FakeGitHub {
               created_at: item.createdAt,
             })),
         );
-      }
-      if (!this.allows(auth, repository, 'pull_requests', 'read')) {
-        return denied();
       }
       const items = (
         this.reviewItems.get(`${repository.id}#${number}`) ?? []
@@ -769,19 +700,16 @@ export class FakeGitHub {
           );
     }
     if (login) {
-      if (!this.allows(auth, repository, 'metadata', 'read')) {
-        return denied();
-      }
-      const permission = this.collaborators.get(decodeURIComponent(login));
+      const name = decodeURIComponent(login);
+      const permission =
+        this.collaborators.get(name) ??
+        (name.toLowerCase() === this.login.toLowerCase() ? 'admin' : undefined);
       return permission
         ? json(200, {
             permission: permission === 'maintain' ? 'write' : permission,
             role_name: permission,
           })
         : json(404, { message: 'Not Found' });
-    }
-    if (!this.allows(auth, repository, 'actions', 'read')) {
-      return denied();
     }
     const log = this.jobLogs.get(Number(job));
     return log === undefined
@@ -803,7 +731,7 @@ export class FakeGitHub {
    * {@link reviewItems} or a thread's `commentIds`).
    */
   private replyRoute(request: RecordedRequest): Response | undefined {
-    const { method, path, auth } = request;
+    const { method, path } = request;
     const match =
       /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/comments\/(\d+)\/replies$/.exec(
         path,
@@ -827,9 +755,6 @@ export class FakeGitHub {
       return json(404, { message: 'Not Found' });
     }
     const { repository } = found;
-    if (!this.allows(auth, repository, 'pull_requests', 'write')) {
-      return json(403, { message: 'Resource not accessible by integration' });
-    }
     const key = `${repository.id}#${number}`;
     const thread = (this.reviewThreads.get(key) ?? []).find((entry) =>
       entry.commentIds?.includes(commentId),
@@ -868,6 +793,8 @@ export class FakeGitHub {
       thread.replyDates ??= [];
       thread.replyDates[thread.commentIds.length - 1] =
         new Date().toISOString();
+      thread.replyBodies ??= [];
+      thread.replyBodies[thread.commentIds.length - 1] = body.body;
       thread.commentIds.push(id);
       (thread.appCommentIds ??= []).push(id);
     }
@@ -881,7 +808,7 @@ export class FakeGitHub {
 
   /** `GET /repos/{owner}/{repo}/activity` (newest first). */
   private activityRoute(request: RecordedRequest): Response | undefined {
-    const { method, path, auth } = request;
+    const { method, path } = request;
     const match = /^\/repos\/([^/]+)\/([^/]+)\/activity$/.exec(path);
     if (method !== 'GET' || !match) {
       return undefined;
@@ -892,10 +819,6 @@ export class FakeGitHub {
     );
     if (!found) {
       return json(404, { message: 'Not Found' });
-    }
-    // GitHub lists the endpoint under Contents (read).
-    if (!this.allows(auth, found.repository, 'contents', 'read')) {
-      return json(403, { message: 'Resource not accessible by integration' });
     }
     const ref = request.query.get('ref');
     const perPage = Number(request.query.get('per_page') ?? 30);
@@ -910,24 +833,13 @@ export class FakeGitHub {
   }
 
   /** GraphQL mutation `resolveReviewThread`. */
-  private resolveThread(
-    auth: RecordedRequest['auth'],
-    threadId: string,
-  ): Response {
+  private resolveThread(threadId: string): Response {
     for (const [key, threads] of this.reviewThreads) {
       const index = threads.findIndex(
         (thread, position) => this.threadId(key, position, thread) === threadId,
       );
       if (index < 0) {
         continue;
-      }
-      const repositoryId = Number(key.split('#')[0]);
-      const repository = this.repositoryById(repositoryId);
-      if (!this.allows(auth, repository, 'pull_requests', 'write')) {
-        return json(200, {
-          data: { resolveReviewThread: null },
-          errors: [{ message: 'Resource not accessible by integration' }],
-        });
       }
       threads[index].resolved = true;
       this.resolvedThreads.push(threadId);
@@ -949,7 +861,7 @@ export class FakeGitHub {
 
   /** GraphQL: the review threads of a pull request, and resolving one. */
   private graphqlRoute(request: RecordedRequest): Response | undefined {
-    const { method, path, auth } = request;
+    const { method, path } = request;
     if (method !== 'POST' || path !== '/graphql') {
       return undefined;
     }
@@ -965,16 +877,15 @@ export class FakeGitHub {
     };
     const variables = body.variables ?? {};
     if (body.query?.includes('resolveReviewThread')) {
-      return this.resolveThread(auth, variables.threadId ?? '');
+      return this.resolveThread(variables.threadId ?? '');
     }
     if (body.query?.includes('enqueuePullRequest')) {
       return this.enqueue(
-        auth,
         body.variables as { pullRequestId?: string; expectedHeadOid?: string },
       );
     }
     if (body.query?.includes('isInMergeQueue')) {
-      return this.mergeQueueQuery(auth, variables);
+      return this.mergeQueueQuery(variables);
     }
     const found = this.repositoryByName(
       variables.owner ?? '',
@@ -982,12 +893,6 @@ export class FakeGitHub {
     );
     if (!body.query?.includes('reviewThreads') || !found) {
       return json(200, { errors: [{ message: 'Fake GitHub: unknown query' }] });
-    }
-    if (!this.allows(auth, found.repository, 'pull_requests', 'read')) {
-      return json(200, {
-        data: { repository: null },
-        errors: [{ message: 'Resource not accessible by integration' }],
-      });
     }
     const key = `${found.repository.id}#${variables.number}`;
     const all = this.reviewThreads.get(key) ?? [];
@@ -997,7 +902,11 @@ export class FakeGitHub {
     const later = (thread: FakeReviewThread) =>
       (thread.commentIds ?? []).slice(1).map((databaseId, index) => ({
         databaseId,
-        body: 'A reply',
+        body:
+          thread.replyBodies?.[index] ??
+          (thread.appCommentIds?.includes(databaseId)
+            ? withAppMarker('A reply')
+            : 'A reply'),
         createdAt:
           thread.replyDates?.[index] ??
           thread.createdAt ??
@@ -1072,10 +981,11 @@ export class FakeGitHub {
   }
 
   /** GraphQL: a pull request's merge queue entry and removals. */
-  private mergeQueueQuery(
-    auth: RecordedRequest['auth'],
-    variables: { owner?: string; name?: string; number?: number },
-  ): Response {
+  private mergeQueueQuery(variables: {
+    owner?: string;
+    name?: string;
+    number?: number;
+  }): Response {
     const found = this.repositoryByName(
       variables.owner ?? '',
       variables.name ?? '',
@@ -1087,16 +997,6 @@ export class FakeGitHub {
     );
     if (!found || !pull) {
       return json(200, { data: { repository: { pullRequest: null } } });
-    }
-    if (
-      !this.allows(auth, found.repository, 'pull_requests', 'read') ||
-      // The entry and the removal name commits.
-      !this.allows(auth, found.repository, 'contents', 'read')
-    ) {
-      return json(200, {
-        data: { repository: null },
-        errors: [{ message: 'Resource not accessible by integration' }],
-      });
     }
     const removals = pull.queueRemovals ?? [];
     return json(200, {
@@ -1121,10 +1021,10 @@ export class FakeGitHub {
   }
 
   /** GraphQL `enqueuePullRequest`. */
-  private enqueue(
-    auth: RecordedRequest['auth'],
-    variables: { pullRequestId?: string; expectedHeadOid?: string },
-  ): Response {
+  private enqueue(variables: {
+    pullRequestId?: string;
+    expectedHeadOid?: string;
+  }): Response {
     const match = /^PR_(\d+)_(\d+)$/.exec(variables.pullRequestId ?? '');
     const pull = match
       ? this.pulls.find(
@@ -1133,20 +1033,12 @@ export class FakeGitHub {
             entry.number === Number(match[2]),
         )
       : undefined;
-    const repository = this.installations
-      .flatMap((installation) => installation.repositories)
-      .find((entry) => entry.id === pull?.repositoryId);
+    const repository = this.repositories.find(
+      (entry) => entry.id === pull?.repositoryId,
+    );
     if (!pull || !repository) {
       return json(200, {
         errors: [{ message: 'Could not resolve to a PullRequest' }],
-      });
-    }
-    if (
-      !this.allows(auth, repository, 'pull_requests', 'write') ||
-      !this.allows(auth, repository, 'contents', 'write')
-    ) {
-      return json(200, {
-        errors: [{ message: 'Resource not accessible by integration' }],
       });
     }
     if (variables.expectedHeadOid !== pull.headSha) {
@@ -1196,7 +1088,7 @@ export class FakeGitHub {
 
   /** `PUT /repos/{owner}/{repo}/pulls/{number}/merge`. */
   private mergeRoute(request: RecordedRequest): Response | undefined {
-    const { method, path, auth } = request;
+    const { method, path } = request;
     const match = /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/merge$/.exec(path);
     if (method !== 'PUT' || !match) {
       return undefined;
@@ -1212,12 +1104,6 @@ export class FakeGitHub {
     );
     if (!found || !pull) {
       return json(404, { message: 'Not Found' });
-    }
-    if (
-      !this.allows(auth, found.repository, 'pull_requests', 'write') ||
-      !this.allows(auth, found.repository, 'contents', 'write')
-    ) {
-      return json(403, { message: 'Resource not accessible by integration' });
     }
     const body = (request.body ?? {}) as {
       sha?: string;
@@ -1253,33 +1139,73 @@ export class FakeGitHub {
     return json(200, { sha: 'f'.repeat(40), merged: true, message: 'Merged' });
   }
 
-  /** Token check for repository endpoints. */
-  private allows(
-    auth: RecordedRequest['auth'],
-    repository: FakeRepository,
-    permission: keyof GitHubPermissionSet,
-    level: 'read' | 'write',
-  ): boolean {
-    if (auth === 'jwt' || auth === 'none' || auth.revoked) {
-      return false;
+  /**
+   * The owner's account: `GET /user` (with `X-OAuth-Scopes`), `/user/orgs`,
+   * `/user/repos`, and creating repositories (`POST /user/repos`,
+   * `/orgs/{org}/repos`).
+   */
+  private accountRoute(request: RecordedRequest): Response | undefined {
+    const { method, path } = request;
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    if (method === 'GET' && path === '/user') {
+      return json(
+        200,
+        { login: this.login, type: 'User' },
+        this.scopes === null ? {} : { 'x-oauth-scopes': this.scopes },
+      );
     }
-    const installation = this.installations.find(
-      (entry) => entry.id === auth.installationId,
-    );
-    const granted = auth.permissions[permission];
-    return (
-      !!installation?.repositories.includes(repository) &&
-      (auth.repositoryIds === null ||
-        auth.repositoryIds.includes(repository.id)) &&
-      (granted === 'write' || granted === level)
-    );
+    if (method === 'GET' && path === '/user/orgs') {
+      return this.page(
+        request,
+        this.organizations.map((login) => ({ login })),
+        this.pageSize,
+      );
+    }
+    if (method === 'GET' && path === '/user/repos') {
+      return this.page(
+        request,
+        this.repositories.map((repository) => this.rawRepository(repository)),
+        this.pageSize,
+      );
+    }
+    const org = /^\/orgs\/([^/]+)\/repos$/.exec(path);
+    if (method !== 'POST' || (!org && path !== '/user/repos')) {
+      return undefined;
+    }
+    const owner = org
+      ? this.organizations.find(
+          (login) =>
+            login.toLowerCase() === decodeURIComponent(org[1]).toLowerCase(),
+        )
+      : this.login;
+    if (!owner) {
+      return json(404, { message: 'Not Found' });
+    }
+    const name = String(body['name'] ?? '');
+    if (this.repositoryByName(owner, name)) {
+      return json(422, {
+        message: 'Repository creation failed.',
+        errors: [
+          {
+            resource: 'Repository',
+            code: 'custom',
+            field: 'name',
+            message: 'name already exists on this account',
+          },
+        ],
+      });
+    }
+    const repository = this.addRepository(owner, name, {
+      private: body['private'] !== false,
+      description:
+        typeof body['description'] === 'string' ? body['description'] : null,
+    });
+    return json(201, this.rawRepository(repository));
   }
 
   private route(request: RecordedRequest): Response {
-    const { method, path, auth } = request;
+    const { method, path } = request;
     const body = (request.body ?? {}) as Record<string, unknown>;
-    const denied = () =>
-      json(403, { message: 'Resource not accessible by integration' });
     let match: RegExpExecArray | null;
 
     const automationResponse =
@@ -1295,126 +1221,9 @@ export class FakeGitHub {
     if (issueResponse) {
       return issueResponse;
     }
-    if (method === 'GET' && path === '/app') {
-      return auth === 'jwt'
-        ? json(200, {
-            name: 'Test App',
-            slug: 'test-app',
-            html_url: 'https://github.com/apps/test-app',
-            permissions: this.appPermissions,
-            events: this.appEvents,
-          })
-        : json(401, { message: 'Bad credentials' });
-    }
-    if (method === 'GET' && path === '/app/installations') {
-      if (auth !== 'jwt') {
-        return json(401, { message: 'Bad credentials' });
-      }
-      return json(
-        200,
-        this.installations.map((installation) => ({
-          id: installation.id,
-          account: { login: installation.account, type: installation.type },
-          repository_selection: 'selected',
-          html_url: `https://github.com/settings/installations/${installation.id}`,
-          permissions: installation.permissions ?? this.appPermissions,
-          events: installation.events ?? this.appEvents,
-        })),
-      );
-    }
-    if (
-      method === 'POST' &&
-      (match = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path))
-    ) {
-      if (auth !== 'jwt') {
-        return json(401, { message: 'Bad credentials' });
-      }
-      const installation = this.installations.find(
-        (entry) => entry.id === Number(match?.[1]),
-      );
-      if (!installation) {
-        return json(404, { message: 'Not Found' });
-      }
-      const ids = body['repository_ids'] as number[] | undefined;
-      if (
-        ids &&
-        ids.some(
-          (id) => !installation.repositories.some((entry) => entry.id === id),
-        )
-      ) {
-        return json(422, {
-          message:
-            'There is at least one repository that does not exist or is not accessible to the parent installation.',
-        });
-      }
-      const token: MintedToken = {
-        token: `ghs_fake${this.tokens.length + 1}`,
-        installationId: installation.id,
-        repositoryIds: ids ?? null,
-        permissions: body['permissions'] as GitHubPermissionSet,
-        revoked: false,
-      };
-      this.tokens.push(token);
-      return json(201, {
-        token: token.token,
-        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-        permissions: token.permissions,
-      });
-    }
-    if (method === 'DELETE' && path === '/installation/token') {
-      if (auth === 'jwt' || auth === 'none') {
-        return json(401, { message: 'Bad credentials' });
-      }
-      auth.revoked = true;
-      return json(204, null);
-    }
-    if (method === 'GET' && path === '/installation/repositories') {
-      if (auth === 'jwt' || auth === 'none' || auth.revoked) {
-        return json(401, { message: 'Bad credentials' });
-      }
-      const installation = this.installations.find(
-        (entry) => entry.id === auth.installationId,
-      ) as FakeInstallation;
-      const all = installation.repositories.filter(
-        (repository) =>
-          auth.repositoryIds === null ||
-          auth.repositoryIds.includes(repository.id),
-      );
-      const perPage = Math.min(
-        Number(request.query.get('per_page') ?? 30),
-        this.pageSize,
-      );
-      const page = Number(request.query.get('page') ?? 1);
-      const items = all.slice((page - 1) * perPage, page * perPage);
-      const headers: Record<string, string> = {};
-      if (page * perPage < all.length) {
-        headers['link'] =
-          `<https://api.github.com/installation/repositories?per_page=${perPage}&page=${page + 1}>; rel="next"`;
-      }
-      return json(
-        200,
-        {
-          total_count: all.length,
-          repositories: items.map((repository) =>
-            this.rawRepository(repository),
-          ),
-        },
-        headers,
-      );
-    }
-    if (
-      method === 'GET' &&
-      (match = /^\/repos\/([^/]+)\/([^/]+)\/installation$/.exec(path))
-    ) {
-      const found = this.repositoryByName(
-        decodeURIComponent(match[1]),
-        decodeURIComponent(match[2]),
-      );
-      return auth !== 'jwt'
-        ? json(401, { message: 'Bad credentials' })
-        : found
-          ? json(200, { id: found.installation.id })
-          : json(404, { message: 'Not Found' });
+    const accountResponse = this.accountRoute(request);
+    if (accountResponse) {
+      return accountResponse;
     }
     if (
       method === 'GET' &&
@@ -1426,9 +1235,6 @@ export class FakeGitHub {
       );
       if (!found) {
         return json(404, { message: 'Not Found' });
-      }
-      if (!this.allows(auth, found.repository, 'contents', 'read')) {
-        return json(403, { message: 'Resource not accessible by integration' });
       }
       const branch = match[3].split('/').map(decodeURIComponent).join('/');
       let commit: string;
@@ -1451,24 +1257,6 @@ export class FakeGitHub {
         return json(404, { message: 'Not Found' });
       }
       const { repository } = found;
-      const write = method === 'POST';
-      if (
-        !this.allows(
-          auth,
-          repository,
-          'pull_requests',
-          write ? 'write' : 'read',
-        ) ||
-        (write && !this.allows(auth, repository, 'contents', 'read'))
-      ) {
-        // Creating needs to read the refs too.
-        return write
-          ? json(422, {
-              message: 'Validation Failed',
-              errors: [{ message: 'not all refs are readable' }],
-            })
-          : denied();
-      }
       if (method === 'GET' && match[3]) {
         const pull = this.pulls.find(
           (entry) =>
@@ -1541,38 +1329,6 @@ export class FakeGitHub {
       };
       this.pulls.push(pull);
       return json(201, this.rawPull(pull));
-    }
-    if (
-      method === 'POST' &&
-      ((match = /^\/orgs\/([^/]+)\/repos$/.exec(path)) ||
-        path === '/user/repos')
-    ) {
-      if (auth === 'jwt' || auth === 'none' || auth.revoked) {
-        return json(401, { message: 'Bad credentials' });
-      }
-      const installation = this.installations.find(
-        (entry) => entry.id === auth.installationId,
-      ) as FakeInstallation;
-      const organization = match !== null;
-      if (
-        auth.permissions.administration !== 'write' ||
-        (organization &&
-          (installation.type !== 'Organization' ||
-            installation.account.toLowerCase() !==
-              decodeURIComponent(match?.[1] ?? '').toLowerCase())) ||
-        // What GitHub answered for this app's installation token.
-        !organization
-      ) {
-        return denied();
-      }
-      const repository = this.addRepository(
-        installation,
-        String(body['name']),
-        {
-          private: body['private'] !== false,
-        },
-      );
-      return json(201, this.rawRepository(repository));
     }
     return json(404, { message: `Fake GitHub: no route ${method} ${path}` });
   }

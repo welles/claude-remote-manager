@@ -11,7 +11,6 @@ import { MatCardModule } from '@angular/material/card';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import type {
   AppSettingsDto,
-  GitHubInstallationDto,
   GitHubStatusDto,
   HealthResponse,
 } from '@claude-remote-manager/shared-types';
@@ -40,8 +39,8 @@ export function displayVersion(health: HealthResponse): string {
 
 /**
  * Settings of the app: the commit identity of session clones (read-only,
- * from the server's environment), notifications, the state of the
- * GitHub App and the server's status and version.
+ * from the server's environment), notifications, the GitHub login the app
+ * works with and the server's status and version.
  */
 @Component({
   selector: 'app-settings-page',
@@ -103,18 +102,12 @@ export class SettingsPage implements OnInit {
     this.loadGitHub();
   }
 
-  /** What an installation has not accepted, e.g. "permissions checks, actions". */
-  protected acceptance(installation: GitHubInstallationDto): string {
-    const parts: string[] = [];
-    if (installation.missingPermissions.length > 0) {
-      parts.push(
-        `permissions ${installation.missingPermissions.map((gap) => gap.permission).join(', ')}`,
-      );
-    }
-    if (installation.missingEvents.length > 0) {
-      parts.push(`webhook events ${installation.missingEvents.join(', ')}`);
-    }
-    return parts.join(' and ');
+  /** The owner's organizations, e.g. "acme, other". */
+  protected organizations(status: GitHubStatusDto): string {
+    return status.accounts
+      .filter((account) => account.type === 'Organization')
+      .map((account) => account.login)
+      .join(', ');
   }
 
   protected loadGitHub(refresh = false): void {

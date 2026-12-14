@@ -74,8 +74,10 @@ describe('PermissionCard', () => {
       element.querySelector('[data-testid="addition-repository"]')?.textContent,
     ).toBe('acme/nixos-config');
     expect(
-      element.querySelector('[data-testid="addition-source"]')?.textContent,
-    ).toContain("GitHub, through the app's installation, not registered yet");
+      element
+        .querySelector('[data-testid="addition-source"]')
+        ?.textContent?.trim(),
+    ).toBe('GitHub, not registered yet');
     expect(
       element.querySelector('[data-testid="addition-base"]')?.textContent,
     ).toContain('main (default branch)');

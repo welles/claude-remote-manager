@@ -64,7 +64,7 @@ export interface AddSessionRepositoryRequest {
 
 /**
  * Where a repository Claude asks for comes from:
- * - `github`: one of the GitHub App installations' repositories;
+ * - `github`: one of the repositories the owner can access on GitHub;
  * - `url`: registered (or to be registered) by clone URL;
  * - `project`: a local project of this app.
  */

@@ -583,7 +583,7 @@ describe('GitService', () => {
       await mkdir(join(path, '.github', 'workflows'), { recursive: true });
       await commitFile(path, '.github/workflows/ci.yml', 'on: push');
       const commit = await commitFile(path, 'work.txt', 'w');
-      const asked: boolean[] = [];
+      let asked = 0;
 
       expect(
         await service.pushSessionBranch({
@@ -591,13 +591,13 @@ describe('GitService', () => {
           clonePath: path,
           branch: 'claude/push',
           baseCommit: base,
-          auth: async (workflows) => {
-            asked.push(workflows);
+          auth: async () => {
+            asked++;
             return null;
           },
         }),
       ).toBe(commit);
-      expect(asked).toEqual([true]);
+      expect(asked).toBe(1);
       expect(await git(origin, 'rev-parse', 'refs/heads/claude/push')).toBe(
         commit,
       );

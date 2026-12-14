@@ -63,7 +63,7 @@ export const repositories = sqliteTable(
     setupScript: text('setup_script'),
     /** GitHub repository ID, for the GitHub integration. */
     githubRepositoryId: integer('github_repository_id'),
-    /** GitHub App installation that grants access to the repository. */
+    /** Unused since the GitHub App was removed (2026-12-14). */
     githubInstallationId: integer('github_installation_id'),
     /** When the mirror was created; `null` while it does not exist. */
     clonedAt: timestamp('cloned_at'),
@@ -344,14 +344,36 @@ export const deletedSessions = sqliteTable('deleted_sessions', {
 });
 
 /**
- * GitHub webhook deliveries already processed (`X-GitHub-Delivery`), so a
- * redelivery or duplicate does nothing. Pruned after a week.
+ * GitHub webhook deliveries already processed (`X-GitHub-Delivery`). Unused
+ * since the GitHub App and its webhook were removed (2026-12-14); kept so
+ * the schema matches the published migrations.
  */
 export const webhookDeliveries = sqliteTable('webhook_deliveries', {
   id: text('id').primaryKey(),
   event: text('event').notNull(),
   receivedAt: timestamp('received_at').notNull(),
 });
+
+/**
+ * When the turns of a session ran (`ended_at` null while one runs). The
+ * app works on GitHub as the owner, so comments Claude writes with `gh`
+ * during a turn carry the owner's login: the PR automation does not count
+ * the owner's comments made while a turn of the pull request's session ran.
+ */
+export const sessionTurns = sqliteTable(
+  'session_turns',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    startedAt: timestamp('started_at').notNull(),
+    endedAt: timestamp('ended_at'),
+  },
+  (table) => [
+    index('session_turns_session').on(table.sessionId, table.startedAt),
+  ],
+);
 
 /**
  * Directories of a session in order: position 0 is the working directory,
@@ -431,7 +453,7 @@ export const sessionDirectories = sqliteTable(
  * Pull requests of session clones: a session can have several, one (or,
  * over time, more) per repository it changed. Created by the user (button)
  * or by Claude (tool `create_pull_request`); the state is refreshed from
- * GitHub (later also by webhooks, for the PR automation).
+ * GitHub (also by the PR automation's polling).
  */
 export const pullRequests = sqliteTable(
   'pull_requests',

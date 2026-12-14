@@ -4,8 +4,8 @@ import type {
   MessageContextResponse,
   SessionDto,
 } from '@claude-remote-manager/shared-types';
-import { GitHubAppCredentials } from '../github/github-app-credentials';
 import { GITHUB_FETCH } from '../github/github-http';
+import { GitHubToken } from '../github/github-token';
 import { FakeGitHub } from '../github/testing/fake-github';
 import { waitFor } from '../sessions/testing/fake-agent';
 import {
@@ -27,17 +27,14 @@ describe('GitHub references REST API', () => {
           builder
             .overrideProvider(GITHUB_FETCH)
             .useValue(github.fetch)
-            .overrideProvider(GitHubAppCredentials)
-            .useValue(github.credentials),
+            .overrideProvider(GitHubToken)
+            .useValue(github.tokens),
       },
     );
 
   it('suggests, previews and attaches issues; shows what Claude got', async () => {
     const github = new FakeGitHub();
-    const repository = github.addRepository(
-      github.addInstallation('acme'),
-      'app',
-    );
+    const repository = github.addRepository('acme', 'app');
     github.addIssue(repository, { title: 'Login fails', body: 'Details' });
     app = await start(github);
 
@@ -102,7 +99,7 @@ describe('GitHub references REST API', () => {
     });
   });
 
-  it('says why when GitHub is not configured', async () => {
+  it('says why when GitHub is off', async () => {
     app = await startTestApp();
     const search = await rawRequest(
       app.port,
@@ -111,9 +108,7 @@ describe('GitHub references REST API', () => {
     );
     expect(search.json<GitHubReferenceSearchResponse>()).toEqual({
       results: [],
-      errors: [
-        'acme/app: The GitHub App is not configured: GITHUB_APP_ID is not set',
-      ],
+      errors: ['acme/app: GitHub is off (GITHUB=off)'],
     });
   });
 });

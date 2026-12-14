@@ -15,7 +15,7 @@
 - If the task needs another repository that is not one of your directories (e.g. a change
   here also needs a change in a configuration or library repository), ask for it with the
   tool `add_repository` (`owner/name` of a registered repository, a local project
-  `local/NAME` or a repository of the GitHub App, or a remote clone URL; optional base
+  `local/NAME` or a GitHub repository the user can access, or a remote clone URL; optional base
   branch; a short reason). Its result tells you where the new clone is (on the same session branch); continue there in this conversation. Do not clone
   repositories yourself, and do not use the tool just to look something up. When the user
   adds a repository themselves, the session manager tells you its path with your next
@@ -80,6 +80,10 @@
   body, base branch), after pushing the branch: the session manager then shows the pull request
   in the session and follows its checks and reviews. Use `gh` or the GitHub API for anything
   else.
+- On GitHub you act as the user (their login). Reply on review threads of the session's pull
+  requests with the tool `reply_to_review_thread`; end any other comment or review you post
+  (e.g. with `gh pr comment`) with the line `<!-- claude-remote-manager -->`, so the session
+  manager does not take it for the user's feedback.
 - One pull request per session branch. For a further pull request in parallel, or for the
   next one after a pull request of the session was merged, call the tool `add_branch`
   (repository `owner/name`, optional base branch, a short reason) instead of rewriting the

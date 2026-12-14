@@ -56,6 +56,7 @@ describe('openDatabase', () => {
       'search_sessions',
       'session_directories',
       'session_events',
+      'session_turns',
       'sessions',
       'shown_files',
       'usage_records',

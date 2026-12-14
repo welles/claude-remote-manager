@@ -22,7 +22,6 @@ interface PickerInternals {
 
 const githubRepository: GitHubRepositoryDto = {
   id: 99,
-  installationId: 1,
   owner: 'acme',
   name: 'app',
   fullName: 'acme/app',
@@ -88,7 +87,6 @@ describe('GitHubRepositoryPicker', () => {
       page: 1,
       perPage: 20,
       fetchedAt: '2026-01-01T00:00:00Z',
-      errors: [],
     });
     expect(picker.results()).toEqual([githubRepository]);
 
@@ -110,7 +108,7 @@ describe('GitHubRepositoryPicker', () => {
     http.expectNone((request) => request.url === '/api/github/repositories');
   });
 
-  it('says when GitHub is not configured', () => {
+  it("shows GitHub's error", () => {
     const { picker } = render();
     picker.search('');
     vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
@@ -118,10 +116,10 @@ describe('GitHubRepositoryPicker', () => {
       .expectOne((request) => request.url === '/api/github/repositories')
       .flush(
         {
-          message: 'The GitHub App is not configured: GITHUB_APP_ID is not set',
+          message: 'gh is not logged in',
         },
         { status: 503, statusText: 'Service Unavailable' },
       );
-    expect(picker.message()).toContain('not configured');
+    expect(picker.message()).toContain('gh is not logged in');
   });
 });

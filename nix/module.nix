@@ -93,14 +93,6 @@ let
   # them as root (so sops-nix may keep them root-only) and provides copies
   # for the service user under $CREDENTIALS_DIRECTORY.
   secrets = lib.filterAttrs (_: v: v.file != null) {
-    github-app-key = {
-      file = cfg.github.privateKeyFile;
-      variable = "GITHUB_APP_PRIVATE_KEY_FILE";
-    };
-    github-webhook-secret = {
-      file = cfg.github.webhookSecretFile;
-      variable = "GITHUB_WEBHOOK_SECRET_FILE";
-    };
     ntfy-token = {
       file = cfg.ntfy.tokenFile;
       variable = "NTFY_TOKEN_FILE";
@@ -114,8 +106,8 @@ let
   secretPaths = lib.mapAttrsToList (_: v: v.file) secrets ++ cfg.environmentFiles;
 
   # Appended to Claude Code's system prompt in every session
-  # (SESSION_INSTRUCTIONS_FILE): this machine, then the rules shared with
-  # the image, then the consumer's own text. Not a machine-wide
+  # (SESSION_INSTRUCTIONS_FILE): this machine, then the shared rules, then
+  # the consumer's own text. Not a machine-wide
   # /etc/claude-code/CLAUDE.md, which Claude Code in the user's terminal
   # would load as well.
   instructions = pkgs.runCommand "claude-remote-manager-instructions" { } ''
@@ -234,7 +226,12 @@ let
     NTFY_URL = cfg.ntfy.url;
     NTFY_TOPIC = cfg.ntfy.topic;
   }
-  // optionalAttrs (cfg.github.appId != null) { GITHUB_APP_ID = toString cfg.github.appId; }
+  // (
+    if cfg.github.enable then
+      { GH_EXECUTABLE = "${cfg.github.package}/bin/gh"; }
+    else
+      { GITHUB = "off"; }
+  )
   // optionalAttrs (cfg.github.trustedBots != [ ]) {
     PR_TRUSTED_BOTS = list cfg.github.trustedBots;
   }
@@ -264,6 +261,18 @@ let
       Sessions now run as services.claude-remote-manager.user, with that user's own
       ~/.claude, credentials and rights, and without a sandbox. ${why}
     '';
+  githubAppRemoved =
+    name:
+    lib.mkRemovedOptionModule
+      (opt [
+        "github"
+        name
+      ])
+      ''
+        The GitHub App was removed: the app works on GitHub with the gh login of
+        services.claude-remote-manager.user (run `gh auth login` as that user) and
+        polls pull requests instead of receiving webhooks. Remove this option.
+      '';
 in
 {
   imports = [
@@ -282,9 +291,15 @@ in
     (removed [ "sessionUser" "extraGroups" ] "Give the user its groups where it is defined.")
     (removed [ "sessionUser" "writablePaths" ] "Sessions can write what the user can write.")
     (removed [ "hiddenPaths" ] "Nothing is hidden from sessions any more.")
-    (removed [
-      "claudeConfigDir"
-    ] "Sessions use the user's ~/.claude; old transcripts are copied there at startup from <dataDir>/claude only. If you had set claudeConfigDir elsewhere, move that directory to <dataDir>/claude before the first start (the start step gives it to the user).")
+    (removed
+      [
+        "claudeConfigDir"
+      ]
+      "Sessions use the user's ~/.claude; old transcripts are copied there at startup from <dataDir>/claude only. If you had set claudeConfigDir elsewhere, move that directory to <dataDir>/claude before the first start (the start step gives it to the user)."
+    )
+    (githubAppRemoved "appId")
+    (githubAppRemoved "privateKeyFile")
+    (githubAppRemoved "webhookSecretFile")
   ];
 
   options.services.claude-remote-manager = {
@@ -476,22 +491,23 @@ in
     };
 
     github = {
-      appId = mkOption {
-        type = types.nullOr (types.either types.ints.positive types.str);
-        default = null;
-        description = "App ID of the GitHub App; null runs without GitHub.";
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = ''
+          Whether the app works with GitHub: as the `gh` login of `user`
+          (`gh auth token`), so it clones, pushes, opens and merges pull
+          requests and replies on review threads as that user. Log in with
+          `gh auth login` as `user`; the token must be readable without a
+          desktop keyring (e.g. `gh auth login --insecure-storage`, or a
+          keyring the service can reach).
+        '';
       };
-      privateKeyFile = mkOption {
-        type = secretFileType;
-        default = null;
-        example = "/run/secrets/crm/github-app-key";
-        description = "File with the GitHub App's private key (PEM).";
-      };
-      webhookSecretFile = mkOption {
-        type = secretFileType;
-        default = null;
-        example = "/run/secrets/crm/github-webhook-secret";
-        description = "File with the GitHub App's webhook secret (PR automation).";
+      package = mkOption {
+        type = types.package;
+        default = pkgs.gh;
+        defaultText = lib.literalExpression "pkgs.gh";
+        description = "The GitHub CLI the app asks for the token.";
       };
       trustedBots = mkOption {
         # Brackets as bracket expressions: Nix's regular expressions
@@ -611,22 +627,13 @@ in
         message = "services.claude-remote-manager: set both gitAuthor.name and gitAuthor.email, or neither.";
       }
       {
-        assertion = cfg.github.privateKeyFile == null || cfg.github.appId != null;
-        message = "services.claude-remote-manager: github.privateKeyFile needs github.appId.";
-      }
-      {
-        assertion =
-          cfg.github.appId == null || cfg.github.privateKeyFile != null || cfg.environmentFiles != [ ];
-        message = "services.claude-remote-manager: github.appId needs github.privateKeyFile.";
-      }
-      {
         assertion =
           cfg.vapid.publicKey == null || cfg.vapid.privateKeyFile != null || cfg.environmentFiles != [ ];
         message = "services.claude-remote-manager: vapid.publicKey needs vapid.privateKeyFile.";
       }
       {
         assertion = lib.all isSecretPath secretPaths;
-        message = "services.claude-remote-manager: secret files (github.privateKeyFile, github.webhookSecretFile, ntfy.tokenFile, vapid.privateKeyFile, environmentFiles) must be absolute paths outside the Nix store, e.g. sops-nix's /run/secrets/...";
+        message = "services.claude-remote-manager: secret files (ntfy.tokenFile, vapid.privateKeyFile, environmentFiles) must be absolute paths outside the Nix store, e.g. sops-nix's /run/secrets/...";
       }
       {
         assertion = lib.hasPrefix "/" cfg.dataDir;

@@ -6,7 +6,7 @@ import type {
   GitHubStatusDto,
 } from '@claude-remote-manager/shared-types';
 
-/** REST client for the GitHub App's status and repositories. */
+/** REST client for the GitHub login's status and repositories. */
 @Injectable({ providedIn: 'root' })
 export class GitHubApi {
   private readonly http = inject(HttpClient);

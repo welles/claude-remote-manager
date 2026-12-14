@@ -20,7 +20,7 @@ import { RouterLink } from '@angular/router';
 import type {
   ConnectGitHubRequest,
   CreateRepositoryRequest,
-  GitHubInstallationDto,
+  GitHubAccountDto,
   RepositoryDto,
   SessionCloneDto,
 } from '@claude-remote-manager/shared-types';
@@ -94,7 +94,7 @@ export class RepositoryList implements OnInit {
 
   /** Local project being put on GitHub, and the form fields. */
   protected readonly publishing = signal<string | null>(null);
-  protected readonly owners = signal<GitHubInstallationDto[]>([]);
+  protected readonly owners = signal<GitHubAccountDto[]>([]);
   protected publishMode: 'create' | 'attach' = 'create';
   protected publishOwner = '';
   protected publishName = '';
@@ -162,16 +162,15 @@ export class RepositoryList implements OnInit {
         if (!status.configured) {
           this.actionError.set({
             id: repository.id,
-            message: `GitHub is not configured: ${status.problem}`,
+            message: 'GitHub is off',
           });
+        } else if (status.problem) {
+          this.actionError.set({ id: repository.id, message: status.problem });
         }
-        // The app can create repositories only in organizations.
-        const organizations = status.installations.filter(
-          (installation) => installation.accountType === 'Organization',
-        );
-        this.owners.set(organizations);
-        this.publishOwner ||= organizations[0]?.account ?? '';
-        if (organizations.length === 0) {
+        // Your own account first, then your organizations.
+        this.owners.set(status.accounts);
+        this.publishOwner ||= status.accounts[0]?.login ?? '';
+        if (status.accounts.length === 0) {
           this.publishMode = 'attach';
         }
       },
@@ -216,7 +215,7 @@ export class RepositoryList implements OnInit {
         if (!found) {
           fail({
             error: {
-              message: `${this.publishExisting.trim()} is not accessible to the GitHub App`,
+              message: `${this.publishExisting.trim()} is not accessible to your GitHub account`,
             },
           });
           return;

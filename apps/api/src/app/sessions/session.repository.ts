@@ -697,22 +697,6 @@ export class SessionRepository {
     );
   }
 
-  /**
-   * Pull requests of the repository with this GitHub ID, all or those with
-   * the given numbers.
-   */
-  pullRequestsOfGitHubRepository(
-    githubRepositoryId: number,
-    numbers?: number[],
-  ): PullRequestRecord[] {
-    return this.pullRequestsWhere(
-      and(
-        eq(repositories.githubRepositoryId, githubRepositoryId),
-        numbers ? inArray(pullRequests.number, numbers) : undefined,
-      ),
-    );
-  }
-
   /** After a restart no autofix run is going on any more. */
   clearAutofixRunning(): void {
     this.db

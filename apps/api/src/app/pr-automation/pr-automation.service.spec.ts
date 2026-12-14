@@ -9,6 +9,7 @@ import type {
 } from '@claude-remote-manager/shared-types';
 import { DevServers } from '../dev-servers/dev-servers';
 import { commitFile, git } from '../git/testing/git-fixtures';
+import { withAppMarker } from '../github/app-marker';
 import type {
   FakeRepository,
   FakeReviewItem,
@@ -111,6 +112,7 @@ describe('PrAutomationService', () => {
       harness.hooks,
       devServers,
       checksView,
+      harness.turns,
     );
     automation.onModuleInit();
   };
@@ -123,11 +125,9 @@ describe('PrAutomationService', () => {
     const repository = await harness.addRepository('alice', 'app');
     origin = repository.origin;
     repositoryId = repository.id;
-    const installation = harness.github.addInstallation('alice');
-    remote = harness.github.addRepository(installation, 'app');
+    remote = harness.github.addRepository('alice', 'app');
     harness.repositoryRecords.update(repository.id, {
       githubRepositoryId: remote.id,
-      githubInstallationId: installation.id,
     });
     harness.github.headSha = (_, head) =>
       execFileSync('git', ['rev-parse', `refs/heads/${head}`], {
@@ -1068,6 +1068,134 @@ describe('PrAutomationService', () => {
       await automation.check(pull.id);
 
       expect(appMessages()).toHaveLength(0);
+    });
+
+    describe("the owner's login (the app works on GitHub as the owner)", () => {
+      it('does not count what the owner wrote during a turn of the session', async () => {
+        const { session, pull } = await sessionWithPullRequest();
+        enableAutofix(session.id, pull);
+        // Claude comments with `gh` (as the owner) in a turn.
+        await harness.service.sendMessage(session.id, { text: 'Comment' });
+        await waitFor(
+          () => harness.service.get(session.id).status === 'running',
+        );
+        const during = new Date().toISOString();
+        addReview(pull, {
+          author: 'alice',
+          body: 'Claude via gh',
+          createdAt: during,
+        });
+        addReview(pull, {
+          kind: 'comment',
+          author: 'Alice',
+          body: 'Claude via gh, in the conversation',
+          createdAt: during,
+        });
+        addReview(pull, {
+          kind: 'review',
+          author: 'alice',
+          body: 'Claude asks for changes',
+          state: 'CHANGES_REQUESTED',
+          createdAt: during,
+        });
+        harness.runner.last.emit(resultMessage(10, 0.01));
+        await waitFor(
+          () => harness.service.get(session.id).waitingFor === 'message',
+        );
+
+        await automation.check(pull.id);
+
+        expect(appMessages()).toHaveLength(0);
+        expect(record(pull).autofixRunning).toBe(false);
+      });
+
+      it('gives what the owner wrote during a turn to the next run as context', async () => {
+        const { session, pull } = await sessionWithPullRequest();
+        enableAutofix(session.id, pull);
+        await harness.service.sendMessage(session.id, { text: 'Comment' });
+        await waitFor(
+          () => harness.service.get(session.id).status === 'running',
+        );
+        addReview(pull, {
+          author: 'alice',
+          body: 'The owner remarks during the turn',
+          createdAt: new Date().toISOString(),
+        });
+        harness.runner.last.emit(resultMessage(10, 0.01));
+        await waitFor(
+          () => harness.service.get(session.id).waitingFor === 'message',
+        );
+        await automation.check(pull.id);
+        expect(appMessages()).toHaveLength(0);
+
+        // Later feedback that counts starts a run: both go along.
+        addReview(pull, {
+          author: 'maintainer',
+          body: 'Please rename it',
+          createdAt: later(120),
+        });
+        await automation.check(pull.id);
+
+        const messages = appMessages();
+        expect(messages).toHaveLength(1);
+        expect(messages[0].context?.text).toContain('Please rename it');
+        expect(messages[0].context?.text).toContain(
+          'The owner remarks during the turn',
+        );
+      });
+
+      it("never counts what carries the app's marker", async () => {
+        const { session, pull } = await sessionWithPullRequest();
+        enableAutofix(session.id, pull);
+        // Long after any turn, by the owner and by someone else.
+        addReview(pull, {
+          author: 'alice',
+          body: withAppMarker('Fixed in abc123'),
+          createdAt: later(120),
+        });
+        addReview(pull, {
+          kind: 'comment',
+          author: 'maintainer',
+          body: withAppMarker('Copied from the app'),
+          createdAt: later(120),
+        });
+        addReview(pull, {
+          kind: 'review',
+          author: 'alice',
+          body: withAppMarker('Changes'),
+          state: 'CHANGES_REQUESTED',
+          createdAt: later(120),
+        });
+
+        await automation.check(pull.id);
+
+        expect(appMessages()).toHaveLength(0);
+      });
+
+      it('counts what the owner wrote outside turns', async () => {
+        const { session, pull } = await sessionWithPullRequest();
+        enableAutofix(session.id, pull);
+        // Past the grace time after the first turn ended.
+        addReview(pull, {
+          author: 'alice',
+          body: 'The owner asks for a rename',
+          createdAt: later(120),
+        });
+        addReview(pull, {
+          author: 'alice',
+          body: withAppMarker('An app reply'),
+          createdAt: later(120),
+        });
+
+        await automation.check(pull.id);
+
+        const messages = appMessages();
+        expect(messages).toHaveLength(1);
+        expect(messages[0].context?.text).toContain(
+          'The owner asks for a rename',
+        );
+        expect(messages[0].context?.text).not.toContain('An app reply');
+      });
     });
 
     it('does nothing with autofix off', async () => {
@@ -2700,7 +2828,10 @@ describe('PrAutomationService', () => {
             ? new Response(
                 JSON.stringify({
                   errors: [
-                    { message: 'Resource not accessible by integration' },
+                    {
+                      message:
+                        'Resource not accessible by personal access token',
+                    },
                   ],
                 }),
                 {
@@ -2715,7 +2846,7 @@ describe('PrAutomationService', () => {
         expect(record(pull).automergeFailedSha).toBe(head);
         expect(notifications.automerge).toHaveLength(1);
         expect(notifications.automerge[0].detail).toContain(
-          '"Merge queues: Read and write"',
+          'not accessible by personal access token',
         );
       });
 
@@ -3449,11 +3580,9 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('waits for the other open pull requests of the session', async () => {
       const second = await harness.addRepository('alice', 'lib');
-      const installation = harness.github.installations[0];
-      const remoteLib = harness.github.addRepository(installation, 'lib');
+      const remoteLib = harness.github.addRepository('alice', 'lib');
       harness.repositoryRecords.update(second.id, {
         githubRepositoryId: remoteLib.id,
-        githubInstallationId: installation.id,
       });
       harness.github.headSha = (repository, head) =>
         execFileSync('git', ['rev-parse', `refs/heads/${head}`], {
@@ -4202,13 +4331,9 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it("retires a repository's only clone in a session with another repository, and add_branch brings it back", async () => {
       const lib = await harness.addRepository('alice', 'lib');
-      const libRemote = harness.github.addRepository(
-        harness.github.installations[0],
-        'lib',
-      );
+      const libRemote = harness.github.addRepository('alice', 'lib');
       harness.repositoryRecords.update(lib.id, {
         githubRepositoryId: libRemote.id,
-        githubInstallationId: harness.github.installations[0].id,
       });
       harness.github.headSha = (repository, head) =>
         execFileSync('git', ['rev-parse', `refs/heads/${head}`], {
@@ -4316,66 +4441,6 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
     });
   });
 
-  describe('webhook deliveries', () => {
-    it('checks the pull requests a delivery names', async () => {
-      const { session, pull } = await sessionWithPullRequest();
-      harness.github.checkRuns.set(fakePull(pull.number).headSha, [
-        {
-          id: 81,
-          name: 'test',
-          status: 'completed',
-          conclusion: 'failure',
-          app: 'ci',
-        },
-      ]);
-      enableAutofix(session.id, pull);
-      await waitFor(() => appMessages().length === 1);
-      harness.runner.last.emit(resultMessage(60, 0.06));
-      await waitFor(() => !record(pull).autofixRunning);
-      const requests = harness.github.requests.length;
-
-      // Another repository: nothing is read.
-      automation.onWebhook('check_suite', { repository: { id: 999 } });
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      expect(harness.github.requests.length).toBe(requests);
-
-      // A comment on an issue (not a pull request) is not followed.
-      automation.onWebhook('issue_comment', {
-        repository: { id: remote.id },
-        issue: { number: pull.number },
-      });
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      expect(harness.github.requests.length).toBe(requests);
-
-      addReview(pull, { body: 'One more thing' });
-      automation.onWebhook('issue_comment', {
-        repository: { id: remote.id },
-        issue: { number: pull.number, pull_request: {} },
-      });
-      automation.onWebhook('pull_request_review_comment', {
-        repository: { id: remote.id },
-        pull_request: { number: pull.number },
-      });
-      automation.onWebhook('pull_request_review', {
-        repository: { id: remote.id },
-        pull_request: { number: pull.number },
-      });
-      await waitFor(() => appMessages().length === 2);
-      expect(appMessages()[1].context?.text).toContain('One more thing');
-    });
-
-    it('checks a pull request when one of its review threads was resolved', async () => {
-      const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      const requests = harness.github.requests.length;
-      automation.onWebhook('pull_request_review_thread', {
-        repository: { id: remote.id },
-        pull_request: { number: pull.number },
-      });
-      await waitFor(() => harness.github.requests.length > requests);
-    });
-  });
   describe('after the usage limit', () => {
     /** Claude Code ends the turn because the usage limit rejected it. */
     const hitLimit = () =>

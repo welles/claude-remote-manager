@@ -41,7 +41,7 @@ const text = (input: Record<string, unknown>, name: string): string | null =>
 /**
  * Checks Claude's `add_repository` calls against what the new-session form
  * allows: a registered repository or local project (by `owner/name`), a
- * repository of the GitHub App's installations (by `owner/name`), or a clone
+ * repository the owner can access on GitHub (by `owner/name`), or a clone
  * URL under the form's rules (https, ssh, scp-like). Local paths and
  * `file://` URLs are refused: Claude names no paths on this machine. A
  * repository that is part of the session already is refused with a clear
@@ -162,7 +162,7 @@ export class RepositoryAdditions {
     if (!found) {
       throw new AdditionRefused(
         this.repositories.githubConfigured
-          ? `${name} is neither registered in the session manager nor accessible to its GitHub App. The user can install the app on it or register it.`
+          ? `${name} is neither registered in the session manager nor accessible to the user's GitHub account. The user can register it.`
           : `${name} is not registered in the session manager, and GitHub is not configured. Name a registered repository or give a clone URL.`,
       );
     }

@@ -191,16 +191,14 @@
           </mat-form-field>
           @if (publishMode === 'create') {
           <mat-form-field appearance="outline" subscriptSizing="dynamic">
-            <mat-label>Organization</mat-label>
+            <mat-label>Account</mat-label>
             <mat-select
               name="publishOwner"
               [(ngModel)]="publishOwner"
               data-testid="publish-owner"
             >
-              @for (owner of owners(); track owner.account) {
-              <mat-option [value]="owner.account"
-                >{{ owner.account }}</mat-option
-              >
+              @for (owner of owners(); track owner.login) {
+              <mat-option [value]="owner.login">{{ owner.login }}</mat-option>
               }
             </mat-select>
           </mat-form-field>
@@ -217,10 +215,6 @@
             >Private</mat-checkbox
           >
           } @else {
-          <p class="text-on-surface-variant" data-testid="attach-hint">
-            For your personal account, create an empty repository on GitHub
-            first (the app cannot create it there) and enter it here.
-          </p>
           <mat-form-field appearance="outline" subscriptSizing="dynamic">
             <mat-label>Repository (owner/name)</mat-label>
             <input

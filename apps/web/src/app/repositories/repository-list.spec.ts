@@ -5,7 +5,10 @@ import {
 } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import type { RepositoryDto } from '@claude-remote-manager/shared-types';
+import type {
+  GitHubStatusDto,
+  RepositoryDto,
+} from '@claude-remote-manager/shared-types';
 import { words } from '../testing/text';
 import { ACTIVITY_POLL_MS, RepositoryList } from './repository-list';
 import { Toasts } from '../ui/toasts';
@@ -62,7 +65,7 @@ interface ListInternals {
   publishMode: 'create' | 'attach';
   publishOwner: string;
   publishExisting: string;
-  owners(): { account: string }[];
+  owners(): { login: string; type: string }[];
 }
 
 describe('RepositoryList', () => {
@@ -279,20 +282,51 @@ describe('RepositoryList', () => {
         local: true,
         clones: [],
       });
-    const status = (accounts: [string, string][]) => ({
+    const status = (
+      accounts: [string, 'User' | 'Organization'][],
+      overrides: Partial<GitHubStatusDto> = {},
+    ): GitHubStatusDto => ({
       configured: true,
-      installations: accounts.map(([account, accountType], id) => ({
-        id,
-        account,
-        accountType,
-        repositorySelection: 'all',
-        repositoryCount: 1,
-        settingsUrl: null,
-        error: null,
-      })),
+      problem: null,
+      login: accounts[0]?.[0] ?? null,
+      scopes: ['repo', 'read:org'],
+      missingScopes: [],
+      accounts: accounts.map(([login, type]) => ({ login, type })),
+      repositoryCount: 1,
+      error: null,
+      ...overrides,
     });
 
-    it('creates repositories only in organizations', async () => {
+    it('offers the personal account first, then organizations, for a new repository', async () => {
+      const { list, fixture, element } = await render([project()]);
+      list.openPublish(project());
+      http.expectOne('/api/github/status').flush(
+        status([
+          ['alice', 'User'],
+          ['acme', 'Organization'],
+        ]),
+      );
+      fixture.detectChanges();
+      expect(list.owners().map((owner) => owner.login)).toEqual([
+        'alice',
+        'acme',
+      ]);
+      expect(list.publishMode).toBe('create');
+      expect(list.publishOwner).toBe('alice');
+      expect(words(element)).toContain('Account');
+      expect(element.querySelector('[data-testid="attach-hint"]')).toBeNull();
+      list.publish(project());
+      const request = http.expectOne('/api/repositories/p1/github');
+      expect(request.request.body).toEqual({
+        mode: 'create',
+        owner: 'alice',
+        name: 'tool',
+        private: true,
+      });
+      request.flush(project());
+    });
+
+    it('creates the repository in a chosen organization', async () => {
       const { list } = await render([project()]);
       list.openPublish(project());
       http.expectOne('/api/github/status').flush(
@@ -301,28 +335,42 @@ describe('RepositoryList', () => {
           ['acme', 'Organization'],
         ]),
       );
-      expect(list.owners().map((owner) => owner.account)).toEqual(['acme']);
-      expect(list.publishMode).toBe('create');
+      list.publishOwner = 'acme';
       list.publish(project());
       const request = http.expectOne('/api/repositories/p1/github');
-      expect(request.request.body).toEqual({
+      expect(request.request.body).toMatchObject({
         mode: 'create',
         owner: 'acme',
-        name: 'tool',
-        private: true,
       });
       request.flush(project());
     });
 
-    it('offers only attaching when the app is installed on the personal account alone', async () => {
-      const { list, fixture, all } = await render([project()]);
+    it("shows GitHub's problem and offers only attaching without accounts", async () => {
+      const { list, fixture, element } = await render([project()]);
       list.openPublish(project());
-      http.expectOne('/api/github/status').flush(status([['alice', 'User']]));
+      http
+        .expectOne('/api/github/status')
+        .flush(status([], { problem: 'gh is not logged in' }));
       fixture.detectChanges();
       expect(list.publishMode).toBe('attach');
-      expect(all('attach-hint')[0]).toContain(
-        'create an empty repository on GitHub',
-      );
+      expect(words(element)).toContain('gh is not logged in');
+    });
+
+    it('says when GitHub is off', async () => {
+      const { list, fixture, element } = await render([project()]);
+      list.openPublish(project());
+      http
+        .expectOne('/api/github/status')
+        .flush(status([], { configured: false }));
+      fixture.detectChanges();
+      expect(words(element)).toContain('GitHub is off');
+    });
+
+    it('attaches an existing repository the account can access', async () => {
+      const { list } = await render([project()]);
+      list.openPublish(project());
+      http.expectOne('/api/github/status').flush(status([['alice', 'User']]));
+      list.publishMode = 'attach';
       list.publishExisting = 'alice/tool';
       list.publish(project());
       http
@@ -333,7 +381,6 @@ describe('RepositoryList', () => {
           page: 1,
           perPage: 100,
           fetchedAt: '',
-          errors: [],
         });
       const attach = http.expectOne('/api/repositories/p1/github');
       expect(attach.request.body).toEqual({
@@ -341,6 +388,28 @@ describe('RepositoryList', () => {
         githubRepositoryId: 7,
       });
       attach.flush(project());
+    });
+
+    it('says when the repository to attach is not accessible', async () => {
+      const { list, fixture, element } = await render([project()]);
+      list.openPublish(project());
+      http.expectOne('/api/github/status').flush(status([['alice', 'User']]));
+      list.publishMode = 'attach';
+      list.publishExisting = 'bob/tool';
+      list.publish(project());
+      http
+        .expectOne((request) => request.url === '/api/github/repositories')
+        .flush({
+          repositories: [],
+          total: 0,
+          page: 1,
+          perPage: 100,
+          fetchedAt: '',
+        });
+      fixture.detectChanges();
+      expect(words(element)).toContain(
+        'bob/tool is not accessible to your GitHub account',
+      );
     });
   });
 });

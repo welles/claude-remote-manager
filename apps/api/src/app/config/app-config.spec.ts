@@ -85,7 +85,7 @@ describe('loadAppConfig', () => {
       apiGitConfigGlobal: null,
       memoryDir: join(devData, 'memory'),
       gitIdentity: null,
-      github: null,
+      github: { ghExecutable: 'gh' },
       isolation: {},
       auth: { mode: 'none' },
       notifications: {
@@ -95,7 +95,6 @@ describe('loadAppConfig', () => {
         vapid: { publicKey: null, privateKeyFile: null, subject: null },
       },
       prAutomation: {
-        webhookSecretFile: null,
         pollIntervalMs: null,
         trustedBots: [],
       },
@@ -105,40 +104,35 @@ describe('loadAppConfig', () => {
 
   it('reads the image environment', () => {
     expect(
-      loadAppConfig(
-        {
-          DB_DIR: '/data/db',
-          WORKSPACE_DIR: '/data/workspace/',
-          SETUP_SCRIPT_TIMEOUT_MINUTES: '5',
-          SESSION_IDLE_TIMEOUT_MINUTES: '0',
-          CLAUDE_CODE_EXECUTABLE: '/usr/local/bin/claude',
-          CODEX_EXECUTABLE: '/usr/local/bin/codex',
-          CODEX_INSTRUCTIONS_FILE: '/etc/claude-code/CLAUDE.md',
-          NODE_ENV: 'production',
-          ALLOWED_ORIGINS:
-            'https://crm.example.com/, https://other.example:8443',
-          ALLOWED_HOSTS: 'crm.example.com,crm.internal',
-          PORT: '8080',
-          CLAUDE_CONFIG_DIR: '/data/claude',
-          CRM_GIT_AUTHOR_NAME: 'Jane Doe',
-          CRM_GIT_AUTHOR_EMAIL: 'jane@example.com',
-          GITHUB_APP_ID: '12345',
-          GITHUB_APP_PRIVATE_KEY_FILE: '/run/secrets/github-app-key',
-          AUTH_MODE: 'cloudflare-access',
-          CF_ACCESS_TEAM_DOMAIN: 'acme',
-          CF_ACCESS_AUD: 'aud-1, aud-2',
-          CF_ACCESS_ALLOWED_EMAILS: 'Ada@Example.com',
-          PUBLIC_URL: 'https://crm.example.com/',
-          SESSION_STALL_MINUTES: '20',
-          NTFY_URL: 'https://ntfy.example.com',
-          NTFY_TOPIC: 'crm-alerts',
-          NTFY_TOKEN_FILE: '/run/secrets/ntfy-token',
-          VAPID_SUBJECT: 'mailto:admin@example.com',
-          GITHUB_WEBHOOK_SECRET_FILE: '/run/secrets/github-webhook-secret',
-          PR_POLL_INTERVAL_SECONDS: '300',
-          PR_TRUSTED_BOTS: 'my-reviewer[bot], ci-helper[bot]',
-        },
-      ),
+      loadAppConfig({
+        DB_DIR: '/data/db',
+        WORKSPACE_DIR: '/data/workspace/',
+        SETUP_SCRIPT_TIMEOUT_MINUTES: '5',
+        SESSION_IDLE_TIMEOUT_MINUTES: '0',
+        CLAUDE_CODE_EXECUTABLE: '/usr/local/bin/claude',
+        CODEX_EXECUTABLE: '/usr/local/bin/codex',
+        CODEX_INSTRUCTIONS_FILE: '/etc/claude-code/CLAUDE.md',
+        NODE_ENV: 'production',
+        ALLOWED_ORIGINS: 'https://crm.example.com/, https://other.example:8443',
+        ALLOWED_HOSTS: 'crm.example.com,crm.internal',
+        PORT: '8080',
+        CLAUDE_CONFIG_DIR: '/data/claude',
+        CRM_GIT_AUTHOR_NAME: 'Jane Doe',
+        CRM_GIT_AUTHOR_EMAIL: 'jane@example.com',
+        GH_EXECUTABLE: '/run/current-system/sw/bin/gh',
+        AUTH_MODE: 'cloudflare-access',
+        CF_ACCESS_TEAM_DOMAIN: 'acme',
+        CF_ACCESS_AUD: 'aud-1, aud-2',
+        CF_ACCESS_ALLOWED_EMAILS: 'Ada@Example.com',
+        PUBLIC_URL: 'https://crm.example.com/',
+        SESSION_STALL_MINUTES: '20',
+        NTFY_URL: 'https://ntfy.example.com',
+        NTFY_TOPIC: 'crm-alerts',
+        NTFY_TOKEN_FILE: '/run/secrets/ntfy-token',
+        VAPID_SUBJECT: 'mailto:admin@example.com',
+        PR_POLL_INTERVAL_SECONDS: '300',
+        PR_TRUSTED_BOTS: 'my-reviewer[bot], ci-helper[bot]',
+      }),
     ).toEqual({
       dbDir: '/data/db',
       environmentKeyFile: '/data/db/environment.key',
@@ -162,10 +156,7 @@ describe('loadAppConfig', () => {
       apiGitConfigGlobal: null,
       memoryDir: '/data/claude/repository-memory',
       gitIdentity: { name: 'Jane Doe', email: 'jane@example.com' },
-      github: {
-        appId: '12345',
-        privateKeyFile: '/run/secrets/github-app-key',
-      },
+      github: { ghExecutable: '/run/current-system/sw/bin/gh' },
       isolation: {},
       auth: {
         mode: 'cloudflare-access',
@@ -190,7 +181,6 @@ describe('loadAppConfig', () => {
         },
       },
       prAutomation: {
-        webhookSecretFile: '/run/secrets/github-webhook-secret',
         pollIntervalMs: 300_000,
         trustedBots: ['my-reviewer[bot]', 'ci-helper[bot]'],
       },
@@ -218,9 +208,13 @@ describe('loadAppConfig', () => {
     }
   });
 
-  it('rejects a GitHub App ID that is not numeric', () => {
-    expect(() => loadAppConfig({ ...DEV, GITHUB_APP_ID: 'Iv23abc' })).toThrow(
-      'GITHUB_APP_ID',
+  it('turns GitHub off with GITHUB=off, and accepts only on and off', () => {
+    expect(loadAppConfig({ ...DEV, GITHUB: 'off' }).github).toBeNull();
+    expect(loadAppConfig({ ...DEV, GITHUB: 'on' }).github).toEqual({
+      ghExecutable: 'gh',
+    });
+    expect(() => loadAppConfig({ ...DEV, GITHUB: 'yes' })).toThrow(
+      'GITHUB must be on or off',
     );
   });
 

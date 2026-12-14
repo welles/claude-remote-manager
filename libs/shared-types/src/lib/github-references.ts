@@ -3,7 +3,7 @@
  * `owner/repo#123`). The input offers them with `#` autocomplete
  * (`GET /api/github/references`), shows them as chips, and sends them with
  * the message (`references`); the API fetches title, description and, on
- * request, comments and the diff through the GitHub App and gives them to
+ * request, comments and the diff with the owner's token and gives them to
  * Claude as untrusted context together with the message.
  */
 

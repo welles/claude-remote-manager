@@ -25,20 +25,14 @@ export const AUTH_MODES = ['cloudflare-access', 'none'] as const;
 
 /**
  * Routes without Access token, each with its own protection:
- * - the health check (no data);
- * - the GitHub webhook (signature over the body with the webhook secret;
- *   see `pr-automation/webhook.controller.ts`). Sessions may not call it:
- *   they have no reason to.
+ * - the health check (no data).
  * `sessions`: whether processes of sessions may call it.
  */
 export const AUTH_EXEMPT_ROUTES: readonly {
   method: string;
   path: string;
   sessions: boolean;
-}[] = [
-  { method: 'GET', path: '/api/health', sessions: true },
-  { method: 'POST', path: '/api/github/webhook', sessions: false },
-];
+}[] = [{ method: 'GET', path: '/api/health', sessions: true }];
 
 export type AuthVerdict =
   | { ok: true; email: string | null }

@@ -3,6 +3,7 @@ import { AttachmentsModule } from '../attachments/attachments.module';
 import { GitHubReferencesModule } from '../github-references/github-references.module';
 import { MessageContextRepository } from './message-context.repository';
 import { MessageTimeRepository } from './message-time.repository';
+import { SessionTurnRepository } from './session-turn.repository';
 import { PreviewsModule } from '../previews/previews.module';
 import { PreviewsService } from '../previews/previews.service';
 import { ShownFilesModule } from '../shown-files/shown-files.module';
@@ -99,6 +100,7 @@ const logger = new Logger('SessionsModule');
     SessionEventRepository,
     MessageContextRepository,
     MessageTimeRepository,
+    SessionTurnRepository,
     UsageRepository,
     SessionsService,
     SessionManagementService,
@@ -166,6 +168,7 @@ const logger = new Logger('SessionsModule');
     AgentRunner,
     ViewerPresence,
     SessionRepository,
+    SessionTurnRepository,
     SessionGitService,
     SessionAutomationHooks,
     TranscriptReader,

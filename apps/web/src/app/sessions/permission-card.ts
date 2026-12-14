@@ -133,7 +133,7 @@ export class PermissionCard {
     const registered = addition.registered ? '' : ', not registered yet';
     switch (addition.source) {
       case 'github':
-        return `GitHub, through the app's installation${registered}`;
+        return `GitHub${registered}`;
       case 'project':
         return 'Local project';
       default:

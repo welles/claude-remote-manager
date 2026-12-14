@@ -81,6 +81,7 @@ import {
   type MessageContextSummary,
 } from './message-context.repository';
 import { MessageTimeRepository } from './message-time.repository';
+import { SessionTurnRepository } from './session-turn.repository';
 import {
   ToolApprover,
   type PermissionResolvedInput,
@@ -232,7 +233,7 @@ export interface SessionMessageInput {
   /** Uploaded images (`POST /api/attachments`). */
   attachmentIds?: string[];
   /**
-   * GitHub issues and pull requests to fetch through the GitHub App and
+   * GitHub issues and pull requests to fetch with the owner's token and
    * give Claude as untrusted context.
    */
   references?: MessageReferenceRequest[];
@@ -789,6 +790,10 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     // Without it messages show no time after the history is rebuilt.
     @Optional()
     private readonly messageTimes?: MessageTimeRepository,
+    // Without it no turn times are kept (the PR automation then counts
+    // every comment of the owner).
+    @Optional()
+    private readonly turns?: SessionTurnRepository,
   ) {}
 
   /**
@@ -864,6 +869,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * cut off are rolled back and their sessions marked failed.
    */
   async onModuleInit(): Promise<void> {
+    // No turn survives a restart.
+    this.turns?.endAll();
     // Sessions waiting for an account's limit follow when their account
     // changes without a switch (removed, another default).
     this.accounts?.changes$.subscribe(() => {
@@ -1003,6 +1010,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           text: RESTART_NOTICE,
         });
         this.sessions.update(live.id, { status: 'waiting' });
+        this.turns?.end(live.id);
       }
       live.closing = 'shutdown';
       this.closeRun(live, live.run);
@@ -4798,6 +4806,11 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       return false;
     }
     const updated = this.sessions.update(live.id, { status, lastError });
+    if (status === 'running') {
+      this.turns?.start(live.id);
+    } else if (record.status === 'running') {
+      this.turns?.end(live.id);
+    }
     if (status !== 'waiting') {
       live.suggestionOpen = false;
       // A turn runs: background work reported back or is waited for anew,

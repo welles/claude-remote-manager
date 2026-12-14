@@ -127,7 +127,7 @@ function errorText(error: unknown): string {
  * session view's buttons (the user's click is the approval) and by
  * Claude's tools `create_pull_request` and `reply_to_review_thread` (asked
  * as the session's permission mode says). Pushes and pull requests of GitHub
- * repositories use installation tokens for exactly that repository;
+ * repositories use the owner's GitHub token;
  * repositories registered by clone URL push with the server's own git
  * credentials; local projects have no remote to push to.
  */
@@ -265,8 +265,7 @@ export class SessionGitService {
           branch: directory.branch,
           baseCommit: directory.baseCommit,
           lease: options.lease,
-          auth: (workflows) =>
-            this.credentials.writeAuth(repository, { workflows }),
+          auth: () => this.credentials.writeAuth(repository),
         });
       } catch (error) {
         throw this.pushError(error, directory.branch, !!options.lease);
@@ -362,8 +361,6 @@ export class SessionGitService {
       }
     }
     const info = await this.github.createPullRequest(
-      repository.githubInstallationId,
-      repository.githubRepositoryId,
       `${repository.owner}/${repository.name}`,
       {
         title: title || session.title || directory.branch,
@@ -434,8 +431,6 @@ export class SessionGitService {
       throw new ConflictException('The pull request is not on GitHub');
     }
     return this.github.branchCommit(
-      repository.githubInstallationId,
-      repository.githubRepositoryId,
       `${repository.owner}/${repository.name}`,
       pull.baseBranch,
     );
@@ -459,8 +454,6 @@ export class SessionGitService {
       return null;
     }
     const info = await this.github.getPullRequest(
-      repository.githubInstallationId,
-      repository.githubRepositoryId,
       `${repository.owner}/${repository.name}`,
       pull.number,
     );
@@ -536,15 +529,12 @@ export class SessionGitService {
   private async readMergeQueue(
     pull: PullRequestRecord,
     repository: RepositoryRecord & {
-      githubInstallationId: number;
       githubRepositoryId: number;
     },
     headSha: string | null,
   ): Promise<PullRequestPatch> {
     try {
       const read = await this.github.mergeQueueState(
-        repository.githubInstallationId,
-        repository.githubRepositoryId,
         `${repository.owner}/${repository.name}`,
         pull.number,
       );
@@ -640,14 +630,13 @@ export class SessionGitService {
   }
 
   /**
-   * Merges a pull request with an installation token, exactly at `sha`
+   * Merges a pull request as the owner, exactly at `sha`
    * (see {@link GitHubService.mergePullRequest}); where the base branch
    * requires a merge queue, it is added to the queue and recorded so.
    */
   async mergeOrEnqueue(
     pull: PullRequestRecord,
     repository: RepositoryRecord & {
-      githubInstallationId: number;
       githubRepositoryId: number;
     },
     sha: string,
@@ -657,8 +646,6 @@ export class SessionGitService {
     | { kind: 'queued'; already: boolean; position: number | null }
   > {
     const result = await this.github.mergePullRequest(
-      repository.githubInstallationId,
-      repository.githubRepositoryId,
       `${repository.owner}/${repository.name}`,
       pull.number,
       sha,
@@ -725,13 +712,9 @@ export class SessionGitService {
         `${fullName}#${number} is not a pull request of this session (${own.length > 0 ? `its pull requests there: ${own.join(', ')}` : `it has none in ${fullName}`}); only the session's own pull requests can be answered`,
       );
     }
-    const installation = repository.githubInstallationId;
-    const githubId = repository.githubRepositoryId;
     // Also checks that the comment belongs to this pull request; GitHub
     // takes replies only to a thread's first comment.
     const thread = await this.github.findReviewThread(
-      installation,
-      githubId,
       fullName,
       number,
       commentId,
@@ -745,8 +728,6 @@ export class SessionGitService {
     if (body !== null) {
       try {
         reply = await this.github.replyToReviewComment(
-          installation,
-          githubId,
           fullName,
           number,
           thread.rootCommentId,
@@ -787,7 +768,7 @@ export class SessionGitService {
       };
     }
     try {
-      await this.github.resolveReviewThread(installation, githubId, thread.id);
+      await this.github.resolveReviewThread(thread.id);
     } catch (error) {
       if (reply) {
         throw new BadGatewayException(
@@ -805,7 +786,7 @@ export class SessionGitService {
 
   /**
    * Merges one of the session's own open pull requests (Claude's tool
-   * `merge_pull_request`) with an installation token for that repository:
+   * `merge_pull_request`) as the owner:
    * exactly the head commit `sha` (the one a check saw), else the head
    * GitHub reports now. With `method`, only that way; else as automerge
    * does (rebase, else squash, a merge commit only when neither is
@@ -906,11 +887,7 @@ export class SessionGitService {
       return null;
     }
     const fullName = `${repository.owner}/${repository.name}`;
-    const installation = repository.githubInstallationId;
-    const githubId = repository.githubRepositoryId;
     const thread = await this.github.findReviewThread(
-      installation,
-      githubId,
       fullName,
       number,
       commentId,
@@ -918,12 +895,7 @@ export class SessionGitService {
     if (!thread?.lastOtherCommentAt) {
       return null;
     }
-    const info = await this.github.getPullRequest(
-      installation,
-      githubId,
-      fullName,
-      number,
-    );
+    const info = await this.github.getPullRequest(fullName, number);
     if (
       info.state !== 'open' ||
       info.headBranch !== directory.branch ||
@@ -931,12 +903,7 @@ export class SessionGitService {
     ) {
       return null;
     }
-    const push = await this.github.latestBranchPush(
-      installation,
-      githubId,
-      fullName,
-      info.headBranch,
-    );
+    const push = await this.github.latestBranchPush(fullName, info.headBranch);
     return push !== null &&
       push.after === info.headSha &&
       push.at.getTime() > thread.lastOtherCommentAt.getTime() &&

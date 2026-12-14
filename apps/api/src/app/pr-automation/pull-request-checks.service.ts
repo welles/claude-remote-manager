@@ -37,7 +37,7 @@ export interface PullRequestChecksTiming {
   pollMs: number;
   /** Settled checks of a viewed session are read again after this time. */
   staleMs: number;
-  /** A read waits this long after the last webhook delivery... */
+  /** A read waits this long after the last request for one... */
   debounceMs: number;
   /** ...but no longer than this after the first one. */
   maxWaitMs: number;
@@ -184,9 +184,8 @@ interface ScheduledRead {
  * Keeps the CI checks of open session pull requests up to date for the
  * view (`PullRequestDto.checks`), for every open pull request, with or
  * without automation: read when a pull request is created or re-read with
- * a new head commit, on webhook deliveries about checks and statuses
- * (debounced; skipped when the PR automation read them meanwhile), by the
- * PR automation's own reads, and every {@link
+ * a new head commit or after a push (debounced; skipped when the PR
+ * automation read them meanwhile), by the PR automation's own reads, and every {@link
  * PullRequestChecksTiming.pollMs} for sessions someone looks at or that
  * wait for CI while checks run (settled ones after {@link
  * PullRequestChecksTiming.staleMs}). Changes are published as session
@@ -296,21 +295,6 @@ export class PullRequestChecksService implements OnModuleInit, OnModuleDestroy {
       clearTimeout(scheduled.timer);
     }
     this.timers.clear();
-  }
-
-  /**
-   * A webhook delivery about checks or statuses of a repository: its open
-   * pull requests with these numbers (all without numbers) are re-read.
-   */
-  onDelivery(githubRepositoryId: number, numbers?: number[]): void {
-    for (const pull of this.records.pullRequestsOfGitHubRepository(
-      githubRepositoryId,
-      numbers,
-    )) {
-      if (pull.state === 'open') {
-        this.schedule(pull.id);
-      }
-    }
   }
 
   /**
@@ -565,7 +549,6 @@ export class PullRequestChecksService implements OnModuleInit, OnModuleDestroy {
     const startedAt = new Date();
     const checks = await this.feedback.checks(
       {
-        installationId: repository.githubInstallationId,
         githubRepositoryId: repository.githubRepositoryId,
         fullName: `${repository.owner}/${repository.name}`,
       },

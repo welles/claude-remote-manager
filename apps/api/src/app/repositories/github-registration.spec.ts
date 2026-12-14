@@ -1,5 +1,6 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import type { MirrorUpdateOptions } from '../git/git.service';
+import { FAKE_TOKEN } from '../github/testing/fake-github';
 import { waitFor } from '../sessions/testing/fake-agent';
 import { WorkspaceHarness } from '../workspaces/testing/workspace-harness';
 
@@ -25,21 +26,15 @@ describe('repositories from GitHub', () => {
   });
   afterEach(() => harness.close());
 
-  const setup = () => {
-    const user = harness.github.addInstallation('alice');
-    const org = harness.github.addInstallation('acme', 'Organization');
-    return {
-      user,
-      app: harness.github.addRepository(user, 'app'),
-      tool: harness.github.addRepository(org, 'tool', { private: false }),
-      org,
-    };
-  };
+  const setup = () => ({
+    app: harness.github.addRepository('alice', 'app'),
+    tool: harness.github.addRepository('acme', 'tool', { private: false }),
+  });
 
-  it('lists the repositories of all installations, searchable and paginated', async () => {
+  it('lists the repositories the owner can access, searchable and paginated', async () => {
     const { app } = setup();
     const all = await harness.repositories.githubRepositories({});
-    expect(all).toMatchObject({ total: 2, page: 1, perPage: 30, errors: [] });
+    expect(all).toMatchObject({ total: 2, page: 1, perPage: 30 });
     expect(all.repositories.map((repository) => repository.fullName)).toEqual([
       'acme/tool',
       'alice/app',
@@ -60,15 +55,14 @@ describe('repositories from GitHub', () => {
     ).toEqual(['alice/app']);
   });
 
-  it('registers a repository and fetches its mirror with a read token for it alone', async () => {
-    const { app, user } = setup();
+  it("registers a repository and fetches its mirror with the owner's token", async () => {
+    const { app } = setup();
     const registered = await harness.repositories.registerFromGitHub(app.id);
     expect(registered).toMatchObject({
       fullName: 'alice/app',
       cloneUrl: 'https://github.com/alice/app.git',
       github: {
         repositoryId: app.id,
-        installationId: user.id,
         htmlUrl: 'https://github.com/alice/app',
       },
     });
@@ -81,12 +75,7 @@ describe('repositories from GitHub', () => {
     )
       .toString()
       .replace('x-access-token:', '');
-    expect(
-      harness.github.tokens.find((entry) => entry.token === token),
-    ).toMatchObject({
-      repositoryIds: [app.id],
-      permissions: { contents: 'read' },
-    });
+    expect(token).toBe(FAKE_TOKEN);
     expect(updates[0].url).toBe('https://github.com/alice/app.git');
 
     // Registering again returns the same repository.
@@ -116,7 +105,7 @@ describe('repositories from GitHub', () => {
     ).rejects.toThrow(ConflictException);
   });
 
-  it('refuses repositories the installations cannot access', async () => {
+  it('refuses repositories the owner cannot access', async () => {
     setup();
     await expect(
       harness.repositories.registerFromGitHub(123456),
@@ -126,23 +115,14 @@ describe('repositories from GitHub', () => {
     ).rejects.toThrow('positive integer');
   });
 
-  it('follows a repository to its new installation', async () => {
+  it("pushes with the owner's token too", async () => {
     const { app } = setup();
     const registered = await harness.repositories.registerFromGitHub(app.id);
-    await waitFor(() => updates.length === 1);
-    // The app was reinstalled on the account: new installation ID.
-    const moved = harness.github.addInstallation('alice');
-    harness.github.installations[0].repositories = [];
-    moved.repositories.push(app);
-    const token = await harness.credentials.token(
-      harness.repositoryRecords.require(registered.id),
-      { contents: 'read' },
-      { fresh: true },
+    const record = harness.repositoryRecords.require(registered.id);
+    expect(await harness.credentials.token(record)).toBe(FAKE_TOKEN);
+    expect(await harness.credentials.writeAuth(record)).toEqual(
+      await harness.credentials.readAuth(record),
     );
-    expect(token.installationId).toBe(moved.id);
-    expect(
-      harness.repositoryRecords.require(registered.id).githubInstallationId,
-    ).toBe(moved.id);
   });
 
   it('keeps repositories without GitHub registration on the server credentials', async () => {

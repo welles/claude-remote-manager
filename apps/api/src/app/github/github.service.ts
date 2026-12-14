@@ -1,35 +1,26 @@
 import {
-  BadRequestException,
   Injectable,
   Logger,
   type OnApplicationBootstrap,
 } from '@nestjs/common';
 import type {
-  GitHubInstallationDto,
-  GitHubSetupDto,
+  GitHubAccountDto,
   GitHubRepositoryDto,
   GitHubStatusDto,
 } from '@claude-remote-manager/shared-types';
-import { GitHubAppCredentials } from './github-app-credentials';
+import { hasAppMarker, withAppMarker } from './app-marker';
 import { GitHubApiError, GitHubNotConfiguredError } from './github-errors';
 import { GitHubHttp } from './github-http';
-import {
-  InstallationTokens,
-  type GitHubPermissionSet,
-  type InstallationToken,
-} from './installation-tokens';
-import { describeGap, missingEvents, permissionGaps } from './required-setup';
+import type { GitHubToken } from './github-token';
 
-/** Why the app cannot create repositories in personal accounts. */
-export const PERSONAL_ACCOUNT_CREATION =
-  'The GitHub App cannot create repositories in a personal account (GitHub refuses its installation token there). Create an empty repository on GitHub and attach it to the project instead.';
+/** OAuth scopes of the owner's token the app needs (`gh auth login` asks for them). */
+export const REQUIRED_SCOPES = ['repo', 'workflow', 'read:org'] as const;
 
 /** Host of clone URLs of GitHub repositories. */
 export const GITHUB_HOST = 'github.com';
 
-/** How long installations and repository lists are cached. */
+/** How long the repository list and the accounts are cached. */
 export const LIST_CACHE_MS = 60_000;
-const APP_CACHE_MS = 10 * 60_000;
 
 /** `https://github.com/<owner>/<name>.git`. */
 export function githubCloneUrl(owner: string, name: string): string {
@@ -50,27 +41,7 @@ export function githubFullName(url: string | null): string | null {
   return match ? `${match[1]}/${match[2]}` : null;
 }
 
-export interface GitHubInstallation {
-  id: number;
-  account: string;
-  accountType: string;
-  repositorySelection: string;
-  settingsUrl: string | null;
-  /** What the installation accepted (GitHub's maps). */
-  permissions: Record<string, string>;
-  events: string[];
-}
-
-/** The app as GitHub reports it, with its permissions and events. */
-interface AppInfo {
-  name: string;
-  slug: string;
-  url: string;
-  permissions: Record<string, string>;
-  events: string[];
-}
-
-/** A repository as listed by an installation. */
+/** A repository the owner can access. */
 export type GitHubRepository = Omit<
   GitHubRepositoryDto,
   'registeredRepositoryId'
@@ -78,10 +49,16 @@ export type GitHubRepository = Omit<
 
 export interface RepositoryListing {
   repositories: GitHubRepository[];
-  /** Repository counts per installation (`null`: listing failed). */
-  counts: Map<number, number | null>;
-  errors: Map<number, string>;
   fetchedAt: Date;
+}
+
+/** The owner's login and where they can create repositories. */
+export interface GitHubAccounts {
+  login: string;
+  /** OAuth scopes of the token (`X-OAuth-Scopes`); `null` if not reported. */
+  scopes: string[] | null;
+  /** The owner's account first, then their organizations. */
+  accounts: GitHubAccountDto[];
 }
 
 /** Ways GitHub merges a pull request. */
@@ -194,15 +171,6 @@ interface RawPullRequest {
   mergeable_state?: string;
 }
 
-interface RawInstallation {
-  id: number;
-  account: { login: string; type: string } | null;
-  repository_selection: string;
-  html_url?: string;
-  permissions?: Record<string, string>;
-  events?: string[];
-}
-
 /** A review thread of a pull request (GraphQL). */
 export interface ReviewThreadInfo {
   /** GraphQL node ID. */
@@ -214,8 +182,9 @@ export interface ReviewThreadInfo {
    */
   rootCommentId: number;
   /**
-   * When the last comment not written by the app itself (GraphQL
-   * `viewerDidAuthor`, the viewer being the app's installation) appeared:
+   * When the last comment not written by the app itself (by the owner's
+   * login, GraphQL `viewerDidAuthor`, and with the app's marker, see
+   * `app-marker.ts`) appeared:
    * per comment the latest of `createdAt`, `publishedAt` (a comment of a
    * review is created when written, published when the review is
    * submitted) and `lastEditedAt`. `null` (fail closed) when there is
@@ -246,7 +215,7 @@ const REVIEW_THREAD_LOOKUP_QUERY = `query($owner: String!, $name: String!, $numb
           isResolved
           comments(first: 100) {
             totalCount
-            nodes { databaseId createdAt publishedAt lastEditedAt viewerDidAuthor }
+            nodes { databaseId body createdAt publishedAt lastEditedAt viewerDidAuthor }
           }
         }
       }
@@ -317,6 +286,7 @@ type RawThreadLookup = GraphQLResponse<{
             totalCount?: number;
             nodes?: ({
               databaseId?: number | null;
+              body?: string | null;
               createdAt?: string | null;
               publishedAt?: string | null;
               lastEditedAt?: string | null;
@@ -382,6 +352,7 @@ type RawResolveThread = GraphQLResponse<{
 function lastOtherCommentAt(comments: {
   totalCount?: number;
   nodes?: ({
+    body?: string | null;
     createdAt?: string | null;
     publishedAt?: string | null;
     lastEditedAt?: string | null;
@@ -397,7 +368,7 @@ function lastOtherCommentAt(comments: {
     if (!comment || typeof comment.viewerDidAuthor !== 'boolean') {
       return null;
     }
-    if (comment.viewerDidAuthor) {
+    if (comment.viewerDidAuthor && hasAppMarker(comment.body)) {
       continue;
     }
     const created = Date.parse(comment.createdAt ?? '');
@@ -470,17 +441,6 @@ export function mergeQueueRequired(error: unknown): boolean {
   );
 }
 
-/** Names the likely missing permission when GitHub refuses the app. */
-function explainQueuePermission(error: unknown): unknown {
-  const text = errorText(error);
-  if (/not accessible by integration/i.test(text)) {
-    return new Error(
-      `${text} (adding to a merge queue may need the GitHub App's repository permission "Merge queues: Read and write")`,
-    );
-  }
-  return error;
-}
-
 /** `owner/name` with both parts URL-encoded. */
 function repoPath(fullName: string): string {
   return fullName.split('/').map(encodeURIComponent).join('/');
@@ -510,13 +470,9 @@ function toPullRequest(raw: RawPullRequest): PullRequestInfo {
   };
 }
 
-function toRepository(
-  raw: RawRepository,
-  installationId: number,
-): GitHubRepository {
+function toRepository(raw: RawRepository): GitHubRepository {
   return {
     id: raw.id,
-    installationId,
     owner: raw.owner.login,
     name: raw.name,
     fullName: raw.full_name,
@@ -530,146 +486,117 @@ function toRepository(
 }
 
 /**
- * The GitHub App: its installations, the repositories they can access, and
- * the few API operations of the app (pull requests, repository creation).
- * Every call authenticates with the app JWT or with an installation token
- * narrowed to the repository and permissions of the call.
+ * GitHub as the owner: every call authenticates with the owner's own token
+ * (their `gh` login, see {@link GitHubToken}), so the app sees what they
+ * can see and acts as them.
  */
 @Injectable()
 export class GitHubService implements OnApplicationBootstrap {
   private readonly logger = new Logger(GitHubService.name);
-  private app: {
+  private accountsCache: {
     at: number;
-    value: Promise<AppInfo>;
-  } | null = null;
-  /**
-   * Whether GitHub delivers webhooks to the app (a webhook secret is
-   * configured): then its events are checked too. Set by the PR automation.
-   */
-  expectsWebhook = false;
-  private installationCache: {
-    at: number;
-    value: Promise<GitHubInstallation[]>;
+    value: Promise<GitHubAccounts>;
   } | null = null;
   private listingCache: {
     at: number;
     value: Promise<RepositoryListing>;
   } | null = null;
 
+  /**
+   * @param tokens the owner's token; `null` when GitHub is off (tests,
+   * development without `gh`).
+   */
   constructor(
-    readonly credentials: GitHubAppCredentials,
+    readonly tokens: GitHubToken | null,
     private readonly http: GitHubHttp,
-    readonly tokens: InstallationTokens,
     private readonly now: () => number = Date.now,
-  ) {}
-
-  get configured(): boolean {
-    return this.credentials.configured;
+  ) {
+    // A refused token (e.g. after a new `gh auth login`) is read again.
+    http.onUnauthorized = () => tokens?.invalidate();
   }
 
-  /** Throws a clear error when the app is not configured. */
+  get configured(): boolean {
+    return this.tokens !== null;
+  }
+
+  /** Throws a clear error when GitHub is off. */
   requireConfigured(): void {
     if (!this.configured) {
-      throw new GitHubNotConfiguredError(this.credentials.problem ?? undefined);
+      throw new GitHubNotConfiguredError();
     }
   }
 
+  /** The owner's token (throws when `gh` is not logged in). */
+  async token(): Promise<string> {
+    this.requireConfigured();
+    return (this.tokens as GitHubToken).get();
+  }
+
   /**
-   * The app, its installations and what its settings lack; `refresh`
-   * bypasses the caches.
+   * The owner's login, the token's scopes and what is missing, and how
+   * many repositories they can access; `refresh` bypasses the caches.
+   * Never fails: problems are part of the answer.
    */
   async status(refresh = false): Promise<GitHubStatusDto> {
     const base: GitHubStatusDto = {
       configured: this.configured,
-      problem: this.configured ? null : this.credentials.problem,
-      appId: this.credentials.appId,
-      appName: null,
-      appSlug: null,
-      appUrl: null,
-      installUrl: null,
-      installations: [],
-      setup: null,
+      problem: null,
+      login: null,
+      scopes: null,
+      missingScopes: [],
+      accounts: [],
+      repositoryCount: null,
       error: null,
     };
     if (!this.configured) {
-      return base;
+      return { ...base, problem: 'GitHub is off' };
     }
-    let setup: GitHubSetupDto | null = null;
     try {
-      const app = await this.appInfo(refresh);
-      // Kept when the installations cannot be read.
-      setup = this.setupOf(app);
-      const installations = await this.installations(refresh);
+      if (refresh) {
+        this.tokens?.invalidate();
+      }
+      const accounts = await this.accounts(refresh);
       const listing = await this.listing(refresh);
       return {
         ...base,
-        appName: app.name,
-        appSlug: app.slug,
-        appUrl: app.url,
-        installUrl: `https://${GITHUB_HOST}/apps/${app.slug}/installations/new`,
-        installations: installations.map(
-          ({
-            permissions,
-            events,
-            ...installation
-          }): GitHubInstallationDto => ({
-            ...installation,
-            repositoryCount: listing.counts.get(installation.id) ?? null,
-            error: listing.errors.get(installation.id) ?? null,
-            ...this.installationGaps(setup as GitHubSetupDto, {
-              permissions,
-              events,
-            }),
-          }),
-        ),
-        setup,
+        login: accounts.login,
+        scopes: accounts.scopes,
+        missingScopes: missingScopes(accounts.scopes),
+        accounts: accounts.accounts,
+        repositoryCount: listing.repositories.length,
       };
     } catch (error) {
-      return { ...base, setup, error: errorText(error) };
+      if (error instanceof GitHubNotConfiguredError) {
+        return { ...base, problem: errorText(error) };
+      }
+      return { ...base, error: errorText(error) };
     }
-  }
-
-  /** Installations of the app (cached for a minute). */
-  installations(refresh = false): Promise<GitHubInstallation[]> {
-    this.requireConfigured();
-    if (
-      refresh ||
-      !this.installationCache ||
-      this.now() - this.installationCache.at > LIST_CACHE_MS
-    ) {
-      const value = this.http
-        .paginate<RawInstallation[], RawInstallation>(
-          { path: '/app/installations', token: this.credentials.jwt() },
-          (page) => page,
-        )
-        .then((raw) =>
-          raw
-            .filter((installation) => installation.account)
-            .map((installation) => ({
-              id: installation.id,
-              account: installation.account?.login ?? '',
-              accountType: installation.account?.type ?? 'User',
-              repositorySelection: installation.repository_selection,
-              settingsUrl: installation.html_url ?? null,
-              permissions: installation.permissions ?? {},
-              events: installation.events ?? [],
-            })),
-        );
-      this.installationCache = { at: this.now(), value };
-      value.catch(() => {
-        if (this.installationCache?.value === value) {
-          this.installationCache = null;
-        }
-      });
-    }
-    return this.installationCache.value;
   }
 
   /**
-   * All repositories the installations can access, across the user's
-   * account and organizations (cached for a minute). An installation whose
-   * repositories cannot be listed is reported in `errors`; the others are
-   * still listed.
+   * The owner's login and the accounts they can create repositories in:
+   * their own and their organizations (cached for a minute).
+   */
+  accounts(refresh = false): Promise<GitHubAccounts> {
+    if (
+      refresh ||
+      !this.accountsCache ||
+      this.now() - this.accountsCache.at > LIST_CACHE_MS
+    ) {
+      const value = this.fetchAccounts();
+      this.accountsCache = { at: this.now(), value };
+      value.catch(() => {
+        if (this.accountsCache?.value === value) {
+          this.accountsCache = null;
+        }
+      });
+    }
+    return this.accountsCache.value;
+  }
+
+  /**
+   * All repositories the owner can access: their own, as collaborator and
+   * through their organizations (cached for a minute).
    */
   listing(refresh = false): Promise<RepositoryListing> {
     this.requireConfigured();
@@ -678,7 +605,7 @@ export class GitHubService implements OnApplicationBootstrap {
       !this.listingCache ||
       this.now() - this.listingCache.at > LIST_CACHE_MS
     ) {
-      const value = this.fetchListing(refresh);
+      const value = this.fetchListing();
       this.listingCache = { at: this.now(), value };
       value.catch(() => {
         if (this.listingCache?.value === value) {
@@ -689,7 +616,7 @@ export class GitHubService implements OnApplicationBootstrap {
     return this.listingCache.value;
   }
 
-  /** A repository the installations can access, by GitHub ID. */
+  /** A repository the owner can access, by GitHub ID. */
   async findRepository(id: number): Promise<GitHubRepository | null> {
     const cached = (await this.listing()).repositories.find(
       (repository) => repository.id === id,
@@ -704,55 +631,17 @@ export class GitHubService implements OnApplicationBootstrap {
     );
   }
 
-  /** Installation that covers `owner/name` now (it may have changed). */
-  async installationFor(owner: string, name: string): Promise<number | null> {
-    this.requireConfigured();
-    try {
-      const response = await this.http.request<{ id: number }>({
-        path: `/repos/${repoPath(`${owner}/${name}`)}/installation`,
-        token: this.credentials.jwt(),
-      });
-      return response.data.id;
-    } catch (error) {
-      if (error instanceof GitHubApiError && error.githubStatus === 404) {
-        return null;
-      }
-      throw error;
-    }
-  }
-
-  /** A token for one repository with the given permissions. */
-  repositoryToken(
-    installationId: number,
-    repositoryId: number,
-    permissions: GitHubPermissionSet,
-    fresh = false,
-  ): Promise<InstallationToken> {
-    this.requireConfigured();
-    return this.tokens.get({
-      installationId,
-      repositoryIds: [repositoryId],
-      permissions,
-      fresh,
-    });
-  }
-
   /**
    * Creates a pull request. If one exists already for the head branch,
    * returns that one (`existing: true`).
    */
   async createPullRequest(
-    installationId: number,
-    repositoryId: number,
     fullName: string,
     input: CreatePullRequestInput,
   ): Promise<PullRequestInfo & { existing: boolean }> {
     // GitHub also has to read the head and base refs for the token
     // ("not all refs are readable" without contents: read).
-    const { token } = await this.repositoryToken(installationId, repositoryId, {
-      pull_requests: 'write',
-      contents: 'read',
-    });
+    const token = await this.token();
     try {
       const response = await this.http.request<RawPullRequest>({
         method: 'POST',
@@ -799,14 +688,10 @@ export class GitHubService implements OnApplicationBootstrap {
   }
 
   async getPullRequest(
-    installationId: number,
-    repositoryId: number,
     fullName: string,
     number: number,
   ): Promise<PullRequestInfo> {
-    const { token } = await this.repositoryToken(installationId, repositoryId, {
-      pull_requests: 'read',
-    });
+    const token = await this.token();
     const response = await this.http.request<RawPullRequest>({
       path: `/repos/${repoPath(fullName)}/pulls/${number}`,
       token,
@@ -815,15 +700,8 @@ export class GitHubService implements OnApplicationBootstrap {
   }
 
   /** The commit a branch of the repository points at on GitHub. */
-  async branchCommit(
-    installationId: number,
-    repositoryId: number,
-    fullName: string,
-    branch: string,
-  ): Promise<string> {
-    const { token } = await this.repositoryToken(installationId, repositoryId, {
-      contents: 'read',
-    });
+  async branchCommit(fullName: string, branch: string): Promise<string> {
+    const token = await this.token();
     const response = await this.http.request<{
       object?: { sha?: string };
     }>({
@@ -845,14 +723,10 @@ export class GitHubService implements OnApplicationBootstrap {
    * repository itself (not of a fork), newest first, at most 100.
    */
   async pullRequestsFrom(
-    installationId: number,
-    repositoryId: number,
     fullName: string,
     branch: string,
   ): Promise<PullRequestInfo[]> {
-    const { token } = await this.repositoryToken(installationId, repositoryId, {
-      pull_requests: 'read',
-    });
+    const token = await this.token();
     const owner = fullName.split('/')[0];
     const response = await this.http.request<RawPullRequest[]>({
       path: `/repos/${repoPath(fullName)}/pulls`,
@@ -867,14 +741,10 @@ export class GitHubService implements OnApplicationBootstrap {
    * close them), at most 100.
    */
   async openPullRequestsInto(
-    installationId: number,
-    repositoryId: number,
     fullName: string,
     branch: string,
   ): Promise<PullRequestInfo[]> {
-    const { token } = await this.repositoryToken(installationId, repositoryId, {
-      pull_requests: 'read',
-    });
+    const token = await this.token();
     const response = await this.http.request<RawPullRequest[]>({
       path: `/repos/${repoPath(fullName)}/pulls`,
       token,
@@ -892,13 +762,11 @@ export class GitHubService implements OnApplicationBootstrap {
    * {@link replyToReviewComment} need as well.
    */
   async findReviewThread(
-    installationId: number,
-    repositoryId: number,
     fullName: string,
     number: number,
     commentId: number,
   ): Promise<ReviewThreadInfo | null> {
-    const token = await this.reviewToken(installationId, repositoryId);
+    const token = await this.token();
     const [owner, name] = fullName.split('/');
     let after: string | null = null;
     for (let page = 0; page < MAX_REVIEW_THREAD_PAGES; page++) {
@@ -956,15 +824,10 @@ export class GitHubService implements OnApplicationBootstrap {
    * `null` when the latest activity of the branch is no push (or none).
    */
   async latestBranchPush(
-    installationId: number,
-    repositoryId: number,
     fullName: string,
     branch: string,
   ): Promise<BranchPush | null> {
-    const { token } = await this.repositoryToken(installationId, repositoryId, {
-      // GitHub lists the activity endpoint under Contents (read).
-      contents: 'read',
-    });
+    const token = await this.token();
     const response = await this.http.request<RawActivity[]>({
       path: `/repos/${repoPath(fullName)}/activity`,
       token,
@@ -985,12 +848,8 @@ export class GitHubService implements OnApplicationBootstrap {
   }
 
   /** Resolves a review thread (its GraphQL node ID). */
-  async resolveReviewThread(
-    installationId: number,
-    repositoryId: number,
-    threadId: string,
-  ): Promise<void> {
-    const token = await this.reviewToken(installationId, repositoryId);
+  async resolveReviewThread(threadId: string): Promise<void> {
+    const token = await this.token();
     const response = await this.http.request<RawResolveThread>({
       method: 'POST',
       path: '/graphql',
@@ -1012,19 +871,17 @@ export class GitHubService implements OnApplicationBootstrap {
    * the comment's thread. Returns the reply's URL.
    */
   async replyToReviewComment(
-    installationId: number,
-    repositoryId: number,
     fullName: string,
     number: number,
     commentId: number,
     body: string,
   ): Promise<{ id: number; url: string }> {
-    const token = await this.reviewToken(installationId, repositoryId);
+    const token = await this.token();
     const response = await this.http.request<{ id: number; html_url: string }>({
       method: 'POST',
       path: `/repos/${repoPath(fullName)}/pulls/${number}/comments/${commentId}/replies`,
       token,
-      body: { body },
+      body: { body: withAppMarker(body) },
     });
     return { id: response.data.id, url: response.data.html_url };
   }
@@ -1041,17 +898,12 @@ export class GitHubService implements OnApplicationBootstrap {
    * method then.
    */
   async mergePullRequest(
-    installationId: number,
-    repositoryId: number,
     fullName: string,
     number: number,
     sha: string,
     methods: readonly MergeMethod[] = MERGE_METHODS,
   ): Promise<MergeResult> {
-    const { token } = await this.repositoryToken(installationId, repositoryId, {
-      pull_requests: 'write',
-      contents: 'write',
-    });
+    const token = await this.token();
     let refusal: unknown = null;
     for (const method of methods) {
       try {
@@ -1121,27 +973,23 @@ export class GitHubService implements OnApplicationBootstrap {
     if (pull.isInMergeQueue) {
       return { ...queueEntry(pull.mergeQueueEntry), already: true };
     }
-    try {
-      const response = await this.http.request<RawEnqueue>({
-        method: 'POST',
-        path: '/graphql',
-        token,
-        body: {
-          query: ENQUEUE_PULL_REQUEST_MUTATION,
-          variables: { pullRequestId: pull.id, expectedHeadOid: sha },
-        },
-      });
-      const data = graphqlData(
-        response.data,
-        'add the pull request to the merge queue',
-      );
-      return {
-        ...queueEntry(data.enqueuePullRequest?.mergeQueueEntry),
-        already: false,
-      };
-    } catch (error) {
-      throw explainQueuePermission(error);
-    }
+    const response = await this.http.request<RawEnqueue>({
+      method: 'POST',
+      path: '/graphql',
+      token,
+      body: {
+        query: ENQUEUE_PULL_REQUEST_MUTATION,
+        variables: { pullRequestId: pull.id, expectedHeadOid: sha },
+      },
+    });
+    const data = graphqlData(
+      response.data,
+      'add the pull request to the merge queue',
+    );
+    return {
+      ...queueEntry(data.enqueuePullRequest?.mergeQueueEntry),
+      already: false,
+    };
   }
 
   /**
@@ -1149,16 +997,11 @@ export class GitHubService implements OnApplicationBootstrap {
    * latest time it was removed from one, with GitHub's reason.
    */
   async mergeQueueState(
-    installationId: number,
-    repositoryId: number,
     fullName: string,
     number: number,
   ): Promise<MergeQueueState> {
     // The entry and the removal name commits: contents too.
-    const { token } = await this.repositoryToken(installationId, repositoryId, {
-      pull_requests: 'read',
-      contents: 'read',
-    });
+    const token = await this.token();
     const [owner, name] = fullName.split('/');
     const response = await this.http.request<RawMergeQueueState>({
       method: 'POST',
@@ -1197,216 +1040,115 @@ export class GitHubService implements OnApplicationBootstrap {
   }
 
   /**
-   * Creates an empty repository in an organization the app is installed
-   * on: `POST /orgs/{org}/repos` with an installation token (needs the
-   * Administration permission). Personal accounts are refused before
-   * asking GitHub: GitHub's documentation lists `POST /user/repos` for
-   * installation tokens, but tried with this app it answered 403 ("Rate
-   * Limit Exceeded", with `x-accepted-github-permissions: administration=
-   * write; repository_creation=write`), so creating a repository there
-   * needs a user access token. Attach an existing empty repository instead.
+   * Creates an empty repository as the owner: `POST /user/repos` in their
+   * own account, `POST /orgs/{org}/repos` in one of their organizations.
    */
   async createRepository(input: {
-    installation: GitHubInstallation;
+    owner: string;
     name: string;
     private: boolean;
     description: string | null;
   }): Promise<CreatedRepository> {
-    const { installation } = input;
-    if (installation.accountType !== 'Organization') {
-      throw new BadRequestException(PERSONAL_ACCOUNT_CREATION);
-    }
-    const { token } = await this.tokens.get({
-      installationId: installation.id,
-      permissions: { administration: 'write', metadata: 'read' },
-      fresh: true,
+    const token = await this.token();
+    const { login } = await this.accounts();
+    const own = input.owner.toLowerCase() === login.toLowerCase();
+    const response = await this.http.request<RawRepository>({
+      method: 'POST',
+      path: own
+        ? '/user/repos'
+        : `/orgs/${encodeURIComponent(input.owner)}/repos`,
+      token,
+      body: {
+        name: input.name,
+        private: input.private,
+        ...(input.description ? { description: input.description } : {}),
+        auto_init: false,
+      },
     });
-    try {
-      const response = await this.http.request<RawRepository>({
-        method: 'POST',
-        path: `/orgs/${encodeURIComponent(installation.account)}/repos`,
-        token,
-        body: {
-          name: input.name,
-          private: input.private,
-          ...(input.description ? { description: input.description } : {}),
-          auto_init: false,
-        },
-      });
-      this.listingCache = null;
-      return {
-        id: response.data.id,
-        owner: response.data.owner.login,
-        name: response.data.name,
-        defaultBranch: response.data.default_branch ?? null,
-        htmlUrl: response.data.html_url,
-      };
-    } finally {
-      this.tokens.revoke(token).catch(() => undefined);
-    }
+    this.listingCache = null;
+    return {
+      id: response.data.id,
+      owner: response.data.owner.login,
+      name: response.data.name,
+      defaultBranch: response.data.default_branch ?? null,
+      htmlUrl: response.data.html_url,
+    };
   }
 
   // -------------------------------------------------------------------------
 
-  /** Token for replying on and resolving review threads of one repository. */
-  private async reviewToken(
-    installationId: number,
-    repositoryId: number,
-  ): Promise<string> {
-    return (
-      await this.repositoryToken(installationId, repositoryId, {
-        pull_requests: 'write',
-      })
-    ).token;
-  }
-
-  /**
-   * Checks the app's settings on GitHub once at startup and logs what is
-   * missing (also shown on the Settings page). Never fails the start.
-   */
+  /** Logs as whom the app works on GitHub. Never fails the start. */
   onApplicationBootstrap(): void {
     if (!this.configured) {
       return;
     }
-    void this.checkSetup().catch((error: unknown) =>
-      this.logger.warn(
-        `Could not check the GitHub App's permissions: ${errorText(error)}`,
-      ),
-    );
-  }
-
-  /** Logs missing permissions and events of the app and its installations. */
-  async checkSetup(): Promise<void> {
-    const app = await this.appInfo(true);
-    const setup = this.setupOf(app);
-    const problems = [
-      ...setup.permissions.map(
-        (gap) => `the app lacks the permission ${describeGap(gap)}`,
-      ),
-      ...setup.events.map(
-        (event) => `the app does not subscribe to the webhook event ${event}`,
-      ),
-    ];
-    for (const installation of await this.installations(true)) {
-      const gaps = this.installationGaps(setup, installation);
-      problems.push(
-        ...gaps.missingPermissions.map(
-          (gap) =>
-            `the installation on ${installation.account} has not accepted ${describeGap(gap)}`,
-        ),
-        ...gaps.missingEvents.map(
-          (event) =>
-            `the installation on ${installation.account} has not accepted the webhook event ${event}`,
-        ),
-      );
-    }
-    if (problems.length === 0) {
-      this.logger.log('The GitHub App has every permission and event it needs');
-      return;
-    }
-    for (const problem of problems) {
-      this.logger.warn(`GitHub App setup: ${problem}`);
-    }
-  }
-
-  /** What the app's settings lack. */
-  private setupOf(app: AppInfo): GitHubSetupDto {
-    return {
-      permissions: permissionGaps(app.permissions),
-      events: this.expectsWebhook ? missingEvents(app.events) : [],
-      webhook: this.expectsWebhook,
-    };
-  }
-
-  /**
-   * What an installation has not accepted yet, of what the app has (gaps
-   * of the app itself are reported once, for the app).
-   */
-  private installationGaps(
-    setup: GitHubSetupDto,
-    installation: { permissions: Record<string, string>; events: string[] },
-  ): Pick<GitHubInstallationDto, 'missingPermissions' | 'missingEvents'> {
-    const appGaps = new Set(setup.permissions.map((gap) => gap.permission));
-    return {
-      missingPermissions: permissionGaps(installation.permissions).filter(
-        (gap) => !appGaps.has(gap.permission),
-      ),
-      missingEvents: setup.webhook
-        ? missingEvents(installation.events).filter(
-            (event) => !setup.events.includes(event),
-          )
-        : [],
-    };
-  }
-
-  private appInfo(refresh = false): Promise<AppInfo> {
-    if (refresh || !this.app || this.now() - this.app.at > APP_CACHE_MS) {
-      const value = this.http
-        .request<{
-          name: string;
-          slug: string;
-          html_url: string;
-          permissions?: Record<string, string>;
-          events?: string[];
-        }>({
-          path: '/app',
-          token: this.credentials.jwt(),
-        })
-        .then(({ data }) => ({
-          name: data.name,
-          slug: data.slug,
-          url: data.html_url,
-          permissions: data.permissions ?? {},
-          events: data.events ?? [],
-        }));
-      this.app = { at: this.now(), value };
-      value.catch(() => {
-        if (this.app?.value === value) {
-          this.app = null;
-        }
-      });
-    }
-    return this.app.value;
-  }
-
-  private async fetchListing(refresh: boolean): Promise<RepositoryListing> {
-    const installations = await this.installations(refresh);
-    const counts = new Map<number, number | null>();
-    const errors = new Map<number, string>();
-    const lists = await Promise.all(
-      installations.map(async (installation) => {
-        try {
-          // Listing only needs metadata; the token covers the whole
-          // installation but cannot read or write code.
-          const { token } = await this.tokens.get({
-            installationId: installation.id,
-            permissions: { metadata: 'read' },
-          });
-          const repositories = await this.http.paginate<
-            { repositories: RawRepository[] },
-            RawRepository
-          >(
-            { path: '/installation/repositories', token },
-            (page) => page.repositories,
-          );
-          counts.set(installation.id, repositories.length);
-          return repositories.map((raw) => toRepository(raw, installation.id));
-        } catch (error) {
-          counts.set(installation.id, null);
-          errors.set(
-            installation.id,
-            `${installation.account}: ${errorText(error)}`,
-          );
+    void this.accounts(true)
+      .then(({ login, scopes }) => {
+        this.logger.log(`Working on GitHub as ${login}`);
+        const missing = missingScopes(scopes);
+        if (missing.length > 0) {
           this.logger.warn(
-            `Listing the repositories of installation ${installation.id} failed: ${errorText(error)}`,
+            `The GitHub token lacks the scopes ${missing.join(', ')}; run \`gh auth refresh -s ${missing.join(',')}\``,
           );
-          return [];
         }
-      }),
+      })
+      .catch((error: unknown) =>
+        this.logger.warn(`GitHub is not usable: ${errorText(error)}`),
+      );
+  }
+
+  private async fetchAccounts(): Promise<GitHubAccounts> {
+    const token = await this.token();
+    const user = await this.http.request<{ login: string }>({
+      path: '/user',
+      token,
+    });
+    const header = user.headers.get('x-oauth-scopes');
+    const orgs = await this.http.paginate<
+      { login: string }[],
+      { login: string }
+    >({ path: '/user/orgs', token }, (page) => page);
+    return {
+      login: user.data.login,
+      scopes:
+        header === null
+          ? null
+          : header
+              .split(',')
+              .map((scope) => scope.trim())
+              .filter(Boolean),
+      accounts: [
+        { login: user.data.login, type: 'User' },
+        ...orgs
+          .map(
+            (org): GitHubAccountDto => ({
+              login: org.login,
+              type: 'Organization',
+            }),
+          )
+          .sort((a, b) =>
+            a.login.localeCompare(b.login, 'en', { sensitivity: 'base' }),
+          ),
+      ],
+    };
+  }
+
+  private async fetchListing(): Promise<RepositoryListing> {
+    const token = await this.token();
+    const raw = await this.http.paginate<RawRepository[], RawRepository>(
+      {
+        path: '/user/repos',
+        token,
+        query: {
+          affiliation: 'owner,collaborator,organization_member',
+          per_page: 100,
+        },
+      },
+      (page) => page,
     );
     const seen = new Set<number>();
-    const repositories = lists
-      .flat()
+    const repositories = raw
+      .map(toRepository)
       .filter((repository) => {
         if (seen.has(repository.id)) {
           return false;
@@ -1417,8 +1159,26 @@ export class GitHubService implements OnApplicationBootstrap {
       .sort((a, b) =>
         a.fullName.localeCompare(b.fullName, 'en', { sensitivity: 'base' }),
       );
-    return { repositories, counts, errors, fetchedAt: new Date(this.now()) };
+    return { repositories, fetchedAt: new Date(this.now()) };
   }
+}
+
+/**
+ * Scopes of {@link REQUIRED_SCOPES} the token lacks (`repo` covers private
+ * repositories, `workflow` pushing workflow files, `read:org` listing
+ * organizations). Fine-grained tokens report no scopes: nothing missing.
+ */
+export function missingScopes(scopes: string[] | null): string[] {
+  if (scopes === null) {
+    return [];
+  }
+  const has = new Set(scopes);
+  return REQUIRED_SCOPES.filter(
+    (scope) =>
+      !has.has(scope) &&
+      // `admin:org` and `write:org` include `read:org`.
+      !(scope === 'read:org' && (has.has('admin:org') || has.has('write:org'))),
+  );
 }
 
 /**

@@ -41,6 +41,7 @@ import { SessionAutomationHooks } from '../../sessions/session-automation-hooks'
 import { MessageContextRepository } from '../../sessions/message-context.repository';
 import { SessionGitService } from '../../sessions/session-git.service';
 import { RepositoryCredentials } from '../../repositories/repository-credentials';
+import { SessionTurnRepository } from '../../sessions/session-turn.repository';
 import { SettingsService } from '../../settings/settings.service';
 import { SetupScriptRunner } from '../setup-script-runner';
 
@@ -87,12 +88,11 @@ export class WorkspaceHarness {
   readonly runner = new FakeAgentRunner();
   readonly transcripts = new FakeTranscriptReader();
   readonly sessions = new SessionRepository(this.db);
+  /** When the sessions' turns ran (the PR automation reads it). */
+  readonly turns = new SessionTurnRepository(this.db);
   readonly repositoryRecords = new RepositoryRepository(this.db);
   readonly github = new FakeGitHub();
-  readonly credentials = new RepositoryCredentials(
-    this.github.service,
-    this.repositoryRecords,
-  );
+  readonly credentials = new RepositoryCredentials(this.github.service);
   readonly events: SessionEventEnvelope[] = [];
   readonly config: AppConfig = testAppConfig(this.dir, {
     gitIdentity: TEST_IDENTITY,
@@ -182,6 +182,11 @@ export class WorkspaceHarness {
       this.additions,
       undefined,
       this.environments,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      this.turns,
     );
     const service = this.service;
     this.shownFiles.shown$.subscribe(({ sessionId, toolUseId, file }) =>

@@ -385,11 +385,9 @@ describe('SessionManagementService', () => {
 
     /** Registers the repository as one from (fake) GitHub. */
     const fromGitHub = () => {
-      const installation = harness.github.addInstallation('acme');
-      const remote = harness.github.addRepository(installation, 'app');
+      const remote = harness.github.addRepository('acme', 'app');
       harness.repositoryRecords.update(repository.id, {
         githubRepositoryId: remote.id,
-        githubInstallationId: installation.id,
       });
       return remote;
     };

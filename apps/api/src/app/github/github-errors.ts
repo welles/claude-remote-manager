@@ -6,13 +6,11 @@ import { HttpException, HttpStatus } from '@nestjs/common';
  * outside requests (tools, background work) they are ordinary errors.
  */
 
-/** The GitHub App is not configured (or its key could not be read). */
+/** GitHub is off, or the owner's `gh` login gives no token. */
 export class GitHubNotConfiguredError extends HttpException {
   constructor(detail?: string) {
     super(
-      detail
-        ? `The GitHub App is not configured: ${detail}`
-        : 'The GitHub App is not configured (set GITHUB_APP_ID and the private key)',
+      detail ? `GitHub is not usable: ${detail}` : 'GitHub is off (GITHUB=off)',
       HttpStatus.SERVICE_UNAVAILABLE,
     );
     this.name = 'GitHubNotConfiguredError';
@@ -29,7 +27,7 @@ export class GitHubApiError extends HttpException {
   ) {
     super(
       `GitHub: ${message}${details.length ? ` (${details.join('; ')})` : ''}`,
-      // 404 stays 404 (repository or installation gone), everything else
+      // 404 stays 404 (repository gone or not visible), everything else
       // is a failed upstream request.
       githubStatus === 404 ? HttpStatus.NOT_FOUND : HttpStatus.BAD_GATEWAY,
     );

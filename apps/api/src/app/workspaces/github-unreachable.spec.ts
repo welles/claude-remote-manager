@@ -1,3 +1,5 @@
+import { rename } from 'node:fs/promises';
+import { GitHubNotConfiguredError } from '../github/github-errors';
 import { WorkspaceHarness } from './testing/workspace-harness';
 
 describe('sessions when GitHub is not reachable', () => {
@@ -9,30 +11,23 @@ describe('sessions when GitHub is not reachable', () => {
   });
   afterEach(() => harness.close());
 
-  it('start from the mirror fetched before, with a warning', async () => {
+  /** A GitHub repository whose mirror was fetched once. */
+  const fetchedOnce = async () => {
     const repository = await harness.addRepository('alice', 'app');
-    const installation = harness.github.addInstallation('alice');
-    const remote = harness.github.addRepository(installation, 'app');
+    const remote = harness.github.addRepository('alice', 'app');
     harness.repositoryRecords.update(repository.id, {
       githubRepositoryId: remote.id,
-      githubInstallationId: installation.id,
     });
-    // Cloned while GitHub was there (with a read token for the mirror).
+    // Cloned while GitHub was there (with the owner's token).
     await harness.repositories.update(repository.id);
-    expect(harness.github.tokens.at(-1)?.permissions).toEqual({
-      contents: 'read',
-    });
+    expect(harness.github.tokenReads).toBe(1);
+    return repository;
+  };
 
-    harness.github.intercept = () => {
-      throw new TypeError('fetch failed', {
-        cause: new Error('getaddrinfo EAI_AGAIN api.github.com'),
-      });
-    };
-    // Tokens are cached briefly; a new installation-token request is needed.
-    harness.github.installationTokens.invalidate(installation.id);
+  const startsFromMirror = async (repositoryId: string, reason: string) => {
     const session = await harness.service.create({
       prompt: 'Work',
-      repositories: [{ repositoryId: repository.id }],
+      repositories: [{ repositoryId }],
     });
     await harness.prepared(session.id);
 
@@ -44,9 +39,25 @@ describe('sessions when GitHub is not reachable', () => {
     const failed = harness
       .eventsOfType(session.id, 'prepare.progress')
       .find((event) => event.step === 'fetch' && event.state === 'failed');
-    expect(failed?.message).toContain('GitHub is not reachable');
-    expect(
-      harness.repositoryRecords.require(repository.id).lastError,
-    ).toContain('EAI_AGAIN');
+    expect(failed?.message).toContain(reason);
+    expect(harness.repositoryRecords.require(repositoryId).lastError).toContain(
+      reason,
+    );
+  };
+
+  it('start from the mirror fetched before, with a warning', async () => {
+    const repository = await fetchedOnce();
+    // The remote is gone (stands in for an unreachable github.com).
+    await rename(repository.origin, `${repository.origin}-gone`);
+    await startsFromMirror(repository.id, 'Could not read from remote');
+  });
+
+  it('start from the mirror when `gh` gives no token', async () => {
+    const repository = await fetchedOnce();
+    harness.github.tokens.invalidate();
+    harness.github.tokenError = new GitHubNotConfiguredError(
+      '`gh auth token` failed (not logged in)',
+    );
+    await startsFromMirror(repository.id, 'not logged in');
   });
 });
