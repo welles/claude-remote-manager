@@ -239,7 +239,7 @@ export interface SessionDirectoryDto {
   state: SessionDirectoryState;
   /**
    * Repository of a clone; `github` when it is registered from GitHub (push
-   * and pull requests through the GitHub App).
+   * and pull requests with the owner's GitHub token).
    */
   repository: {
     id: string;
@@ -327,7 +327,7 @@ export interface PullRequestCheckDto {
 
 /**
  * The checks of a pull request's head commit, failed first, then running,
- * then the rest (by name each). Re-read on webhook deliveries and, while
+ * then the rest (by name each). Re-read after pushes and, while
  * the session is viewed, every 30 seconds while checks run.
  */
 export interface PullRequestChecksDto {

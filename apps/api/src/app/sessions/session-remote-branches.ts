@@ -168,16 +168,12 @@ export class SessionRemoteBranches {
     if (isGitHubRepository(mirror)) {
       try {
         const pulls = await this.github.pullRequestsFrom(
-          mirror.githubInstallationId,
-          mirror.githubRepositoryId,
           base.name,
           directory.branch,
         );
         // Open pull requests from the branch, and into it (e.g. of a
         // session started on this branch): deleting it closes both.
         const into = await this.github.openPullRequestsInto(
-          mirror.githubInstallationId,
-          mirror.githubRepositoryId,
           base.name,
           directory.branch,
         );
@@ -267,7 +263,6 @@ export class SessionRemoteBranches {
         () =>
           this.credentials.writeAuth(
             this.repositoryRecords.get(repository.id) ?? repository,
-            { workflows: false },
           ),
       );
     } catch (error) {

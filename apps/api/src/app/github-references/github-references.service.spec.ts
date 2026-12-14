@@ -13,13 +13,9 @@ describe('GitHubReferencesService', () => {
 
   beforeEach(() => {
     github = new FakeGitHub();
-    const alice = github.addInstallation('alice');
-    app = github.addRepository(alice, 'app');
-    lib = github.addRepository(
-      github.addInstallation('acme', 'Organization'),
-      'lib',
-    );
-    github.addRepository(alice, 'other');
+    app = github.addRepository('alice', 'app');
+    lib = github.addRepository('acme', 'lib');
+    github.addRepository('alice', 'other');
     service = new GitHubReferencesService(
       new GitHubIssues(github.service, github.http),
     );
@@ -96,24 +92,19 @@ describe('GitHubReferencesService', () => {
       ]);
       expect(results.length).toBeGreaterThan(0);
       expect(errors).toEqual([
-        'stranger/repo: The GitHub App cannot access stranger/repo (not installed there, or the repository does not exist)',
+        'stranger/repo: Your GitHub account cannot access stranger/repo (or it does not exist)',
       ]);
       await expect(service.search('x', ['evil.com/x'])).rejects.toThrow(
         'not a GitHub repository name',
       );
     });
 
-    it('reads with a token for one repository that can only read issues and pull requests', async () => {
+    it("reads with the owner's token", async () => {
       await service.search('login', ['alice/app']);
-      const tokens = github.tokens.filter(
-        (token) => token.repositoryIds !== null,
+      expect(github.requests.length).toBeGreaterThan(0);
+      expect(github.requests.every((request) => request.auth === 'owner')).toBe(
+        true,
       );
-      expect(tokens).toEqual([
-        expect.objectContaining({
-          repositoryIds: [app.id],
-          permissions: { issues: 'read', pull_requests: 'read' },
-        }),
-      ]);
     });
 
     it('caches answers briefly', async () => {
@@ -257,7 +248,7 @@ describe('GitHubReferencesService', () => {
       expect(context?.items[1].content).toContain('[The diff was cut after');
     });
 
-    it('reads diffs with a token that can read the code, and tells Claude when one fails', async () => {
+    it('tells Claude when a diff fails', async () => {
       const pull = github.addIssue(app, { pull: true });
       await service.resolve([
         {
@@ -268,19 +259,10 @@ describe('GitHubReferencesService', () => {
         },
       ]);
       expect(
-        github.tokens.filter((token) => token.repositoryIds !== null),
-      ).toEqual([
-        expect.objectContaining({
-          permissions: { issues: 'read', pull_requests: 'read' },
-        }),
-        expect.objectContaining({
-          permissions: {
-            issues: 'read',
-            pull_requests: 'read',
-            contents: 'read',
-          },
-        }),
-      ]);
+        github
+          .requestsTo('GET', /\/pulls\/1$/)
+          .map((request) => request.accept),
+      ).toContain('application/vnd.github.diff');
       github.intercept = (request) =>
         request.accept === 'application/vnd.github.diff'
           ? new Response(JSON.stringify({ message: 'Server Error' }), {
@@ -342,10 +324,10 @@ describe('GitHubReferencesService', () => {
       expect(
         references.map((reference) => [reference.status, reference.error]),
       ).toEqual([
-        ['failed', 'Not found on GitHub (or the GitHub App cannot see it)'],
+        ['failed', 'Not found on GitHub (or your account cannot see it)'],
         [
           'failed',
-          'The GitHub App cannot access stranger/x (not installed there, or the repository does not exist)',
+          'Your GitHub account cannot access stranger/x (or it does not exist)',
         ],
         ['resolved', null],
       ]);

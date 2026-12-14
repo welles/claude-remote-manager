@@ -684,8 +684,8 @@ export class SessionAgentSupportService extends SessionAgentSupport {
   /**
    * The tool `reply_to_review_thread` of a session: a reply on a review
    * thread of one of the session's own pull requests and/or its
-   * resolution, done by the backend with an installation token for that
-   * repository (`gh` in sessions stays read-only). Asks as the permission
+   * resolution, done by the backend with the owner's token (the reply
+   * carries the app's marker, see `app-marker.ts`). Asks as the permission
    * mode says, except during an Autofix run (see `SessionsService`).
    */
   replyToReviewThreadTool(sessionId: string): AgentTool {
@@ -698,7 +698,8 @@ export class SessionAgentSupportService extends SessionAgentSupport {
         'comment-id the session manager gives with review feedback). Use it after fixing a ' +
         'review finding: reply with what changed (name the commit) and resolve the thread. ' +
         'For a finding you did not fix, reply with the reason and leave the thread unresolved. ' +
-        'Only pull requests of this session; gh itself can only read.',
+        'Only pull requests of this session. Prefer it over `gh` for replies: its replies are ' +
+        "marked as yours, so the PR automation does not take them for the user's feedback.",
       inputSchema: (z) => ({
         repository: z
           .string()
@@ -796,8 +797,7 @@ export class SessionAgentSupportService extends SessionAgentSupport {
 
   /**
    * The tool `merge_pull_request` of a session: merges one of the session's
-   * own pull requests, done by the backend with an installation token for
-   * that repository. Asks as the permission mode says; unasked when
+   * own pull requests, done by the backend with the owner's token. Asks as the permission mode says; unasked when
    * automerge is on for the pull request and it is ready (see
    * `SessionsService`), and then merges exactly the head commit checked.
    */

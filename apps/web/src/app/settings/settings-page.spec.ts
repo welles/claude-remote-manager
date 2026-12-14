@@ -27,36 +27,15 @@ const health = (overrides: Partial<HealthResponse> = {}): HealthResponse => ({
 const status = (overrides: Partial<GitHubStatusDto> = {}): GitHubStatusDto => ({
   configured: true,
   problem: null,
-  appId: '42',
-  appName: 'My App',
-  appSlug: 'my-app',
-  appUrl: 'https://github.com/apps/my-app',
-  installUrl: 'https://github.com/apps/my-app/installations/new',
-  installations: [
-    {
-      id: 1,
-      account: 'alice',
-      accountType: 'User',
-      repositorySelection: 'all',
-      repositoryCount: 12,
-      settingsUrl: 'https://github.com/settings/installations/1',
-      error: null,
-      missingPermissions: [],
-      missingEvents: [],
-    },
-    {
-      id: 2,
-      account: 'acme',
-      accountType: 'Organization',
-      repositorySelection: 'selected',
-      repositoryCount: 3,
-      settingsUrl: null,
-      error: null,
-      missingPermissions: [],
-      missingEvents: [],
-    },
+  login: 'alice',
+  scopes: ['repo', 'read:org', 'workflow'],
+  missingScopes: [],
+  accounts: [
+    { login: 'alice', type: 'User' },
+    { login: 'acme', type: 'Organization' },
+    { login: 'other', type: 'Organization' },
   ],
-  setup: { permissions: [], events: [], webhook: true },
+  repositoryCount: 15,
   error: null,
   ...overrides,
 });
@@ -140,91 +119,90 @@ describe('SettingsPage', () => {
     expect(element.querySelector('[data-testid="save-identity"]')).toBeNull();
   });
 
-  it('shows the GitHub App with its installations and an install link', async () => {
-    const { element, all } = await render({
-      gitAuthorName: 'Ada',
-      gitAuthorEmail: 'ada@example.com',
-      timeZone: 'UTC',
-    });
-    expect(all('github-app')).toEqual(['My App']);
-    expect(all('installation')).toEqual([
-      'alice account · all repositories · 12 accessible Configure',
-      'acme organization · selected repositories · 3 accessible',
-    ]);
+  it('shows the GitHub login, repository count and organizations', async () => {
+    const { element, all } = await render();
+    expect(all('github-login')).toEqual(['alice']);
     expect(
       (
         element.querySelector(
-          '[data-testid="install-app"]',
+          '[data-testid="github-login"] a',
         ) as HTMLAnchorElement
       ).href,
-    ).toBe('https://github.com/apps/my-app/installations/new');
+    ).toBe('https://github.com/alice');
+    expect(all('github-repository-count')).toEqual(['15 accessible']);
+    expect(all('github-organizations')).toEqual(['acme, other']);
+    expect(all('github-missing-scopes')).toEqual([]);
+    expect(all('github-problem')).toEqual([]);
+    expect(all('github-error')).toEqual([]);
   });
 
-  it("lists what the app's settings lack and what installations have not accepted", async () => {
-    const base = status();
+  it('leaves out organizations and an unknown repository count', async () => {
     const { all } = await render(
-      { gitAuthorName: null, gitAuthorEmail: null, timeZone: 'UTC' },
+      undefined,
       status({
-        setup: {
-          permissions: [
-            {
-              permission: 'actions',
-              needed: 'read',
-              granted: null,
-              usedFor: 'logs of failed GitHub Actions jobs (autofix)',
-            },
-          ],
-          events: ['pull_request_review_thread'],
-          webhook: true,
-        },
-        installations: [
-          {
-            ...base.installations[0],
-            missingPermissions: [
-              {
-                permission: 'checks',
-                needed: 'read',
-                granted: null,
-                usedFor: 'CI checks',
-              },
-            ],
-            missingEvents: ['status'],
-          },
-          base.installations[1],
-        ],
+        accounts: [{ login: 'alice', type: 'User' }],
+        repositoryCount: null,
       }),
     );
-    // (The helper puts a space between the code element and the colon.)
-    expect(all('github-missing-permission')).toEqual([
-      'Permission actions : read needed, none granted (logs of failed GitHub Actions jobs (autofix))',
-    ]);
-    expect(all('github-missing-event')).toEqual([
-      'Webhook event pull_request_review_thread not subscribed (the PR automation follows it)',
-    ]);
-    expect(all('installation-not-accepted')).toEqual([
-      "Has not accepted the app's new permissions checks and webhook events status: review the request in Configure",
-    ]);
+    expect(all('github-login')).toEqual(['alice']);
+    expect(all('github-repository-count')).toEqual([]);
+    expect(all('github-organizations')).toEqual([]);
   });
 
-  it('shows no setup warning when nothing is missing', async () => {
-    const { all } = await render();
-    expect(all('github-setup')).toEqual([]);
-    expect(all('installation-not-accepted')).toEqual([]);
+  it('says which scopes the token lacks and how to add them', async () => {
+    const { all } = await render(
+      undefined,
+      status({
+        scopes: ['repo'],
+        missingScopes: ['read:org', 'workflow'],
+      }),
+    );
+    const text = all('github-missing-scopes')[0];
+    expect(text).toContain('read:org, workflow');
+    expect(text).toContain('gh auth refresh -s read:org,workflow');
   });
 
-  it('says when GitHub is not configured', async () => {
+  it('shows why GitHub cannot be asked', async () => {
+    const { all } = await render(
+      undefined,
+      status({ error: 'GitHub rate limit exceeded' }),
+    );
+    expect(all('github-error')).toEqual(['GitHub rate limit exceeded']);
+    expect(all('github-login')).toEqual(['alice']);
+  });
+
+  it('shows the problem and how to log in when gh is not usable', async () => {
+    const { all } = await render(
+      undefined,
+      status({
+        problem: 'gh is not logged in',
+        login: null,
+        scopes: null,
+        accounts: [],
+        repositoryCount: null,
+      }),
+    );
+    const text = all('github-problem')[0];
+    expect(text).toContain('gh is not logged in');
+    expect(text).toContain('gh auth login');
+    expect(all('github-login')).toEqual([]);
+    expect(all('github-not-configured')).toEqual([]);
+  });
+
+  it('says when GitHub is off', async () => {
     const { all } = await render(
       undefined,
       status({
         configured: false,
-        problem: 'GITHUB_APP_ID is not set',
-        installations: [],
-        installUrl: null,
+        login: null,
+        scopes: null,
+        accounts: [],
+        repositoryCount: null,
       }),
     );
-    expect(all('github-not-configured')[0]).toContain(
-      'GITHUB_APP_ID is not set',
-    );
+    expect(all('github-not-configured')[0]).toContain('GitHub is off');
+    expect(all('github-login')).toEqual([]);
+    expect(all('github-problem')).toEqual([]);
   });
 
   it('shows the server status, version, commit and date in a card', async () => {

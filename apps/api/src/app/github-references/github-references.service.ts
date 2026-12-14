@@ -167,7 +167,7 @@ export function referenceError(error: unknown): string {
     return error.message;
   }
   if (error instanceof GitHubApiError && error.githubStatus === 404) {
-    return 'Not found on GitHub (or the GitHub App cannot see it)';
+    return 'Not found on GitHub (or your account cannot see it)';
   }
   if (error instanceof GitHubRateLimitError) {
     return `GitHub's rate limit was reached; try again after ${error.resetAt.toISOString().slice(11, 16)} UTC`;
@@ -247,8 +247,8 @@ function commentHeading(comment: IssueComment): string {
 }
 
 /**
- * Resolves GitHub references for messages and the `#` autocomplete: through
- * the GitHub App's installations only (see {@link GitHubIssues}), and turns
+ * Resolves GitHub references for messages and the `#` autocomplete: only in
+ * repositories the owner can access (see {@link GitHubIssues}), and turns
  * them into untrusted context for Claude with limits on its size.
  */
 @Injectable()

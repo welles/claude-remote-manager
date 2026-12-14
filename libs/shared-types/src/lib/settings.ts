@@ -1,6 +1,6 @@
 /**
  * Settings of the app shown on the Settings page, read-only: they come from
- * the API's environment. Secrets (GitHub App key, tokens) are never
+ * the API's environment. Secrets (tokens, keys) are never
  * settings.
  */
 export interface AppSettingsDto {

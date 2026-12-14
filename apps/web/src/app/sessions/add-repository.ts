@@ -36,7 +36,7 @@ export type AdditionSource = 'registered' | 'github' | 'url' | 'project';
 /**
  * "Add repository" in the session details: the same choices as the
  * new-session form (a registered repository or local project, one from
- * GitHub through the GitHub App, one by clone URL, a new local project)
+ * GitHub, one by clone URL, a new local project)
  * and the base branch. Repositories from GitHub, by URL and new projects
  * are registered first through the same routes as there. The session then
  * prepares the clone in the background (its progress is in the history).

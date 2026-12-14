@@ -15,9 +15,9 @@ const API_VERSION = '2022-11-28';
 
 export interface GitHubRequest {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
-  /** Path below the API URL, e.g. `/app/installations`. */
+  /** Path below the API URL, e.g. `/user/repos`. */
   path: string;
-  /** App JWT or installation token. */
+  /** The owner's token. */
   token: string;
   query?: Record<string, string | number | undefined>;
   body?: unknown;
@@ -130,6 +130,11 @@ export class GitHubHttp {
   private readonly timeoutMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
+  /**
+   * Called when GitHub refuses a token (401), e.g. so the owner's token is
+   * read again after a new `gh auth login` (see `GitHubService`).
+   */
+  onUnauthorized: (() => void) | null = null;
 
   constructor(
     private readonly fetchImpl: FetchLike = (url, init) => fetch(url, init),
@@ -156,7 +161,7 @@ export class GitHubHttp {
 
   /**
    * All items of a paginated list. `select` picks the items from a page
-   * (installation endpoints wrap them in an object). Stops after `maxPages`.
+   *. Stops after `maxPages`.
    */
   async paginate<P, T>(
     request: GitHubRequest,
@@ -242,6 +247,9 @@ export class GitHubHttp {
           continue;
         }
         throw new GitHubUnavailableError(`HTTP ${response.status}`);
+      }
+      if (response.status === 401) {
+        this.onUnauthorized?.();
       }
       throw new GitHubApiError(response.status, body.message, body.details);
     }

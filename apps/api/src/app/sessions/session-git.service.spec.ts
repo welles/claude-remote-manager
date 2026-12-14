@@ -1,10 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import { ConflictException } from '@nestjs/common';
 import type { SessionDto } from '@claude-remote-manager/shared-types';
 import { commitFile, git } from '../git/testing/git-fixtures';
-import type { FakeRepository } from '../github/testing/fake-github';
+import { FAKE_TOKEN, type FakeRepository } from '../github/testing/fake-github';
 import { WorkspaceHarness } from '../workspaces/testing/workspace-harness';
 import { SessionGitService } from './session-git.service';
 
@@ -34,11 +32,9 @@ describe('SessionGitService', () => {
    */
   const githubRepository = async () => {
     const repository = await harness.addRepository('alice', 'app');
-    const installation = harness.github.addInstallation('alice');
-    const remote = harness.github.addRepository(installation, 'app');
+    const remote = harness.github.addRepository('alice', 'app');
     harness.repositoryRecords.update(repository.id, {
       githubRepositoryId: remote.id,
-      githubInstallationId: installation.id,
     });
     // GitHub knows a head branch when the remote has it.
     harness.github.headExists = (_: FakeRepository, head: string) => {
@@ -65,10 +61,11 @@ describe('SessionGitService', () => {
     return harness.service.get(session.id);
   };
 
-  it('pushes the session branch with a write token for the repository', async () => {
+  it("pushes the session branch with the owner's token", async () => {
     const repository = await githubRepository();
     const session = await startSession(repository.id);
     const commit = await commitFile(session.cwd, 'work.txt', 'w');
+    const push = jest.spyOn(harness.git, 'pushSessionBranch');
 
     expect(await service.push(session.id, repository.id)).toBe(commit);
 
@@ -79,11 +76,10 @@ describe('SessionGitService', () => {
         `refs/heads/claude/${session.slug}`,
       ),
     ).toBe(commit);
-    const token = harness.github.tokens.at(-1);
-    expect(token).toMatchObject({
-      repositoryIds: [repository.remote.id],
-      permissions: { contents: 'write' },
-    });
+    const auth = await push.mock.calls[0][0].auth();
+    expect(JSON.stringify(auth?.env)).toContain(
+      Buffer.from(`x-access-token:${FAKE_TOKEN}`).toString('base64'),
+    );
     expect(harness.service.get(session.id).directories[0]).toMatchObject({
       pushedCommit: commit,
       pushedAt: expect.any(String),
@@ -91,19 +87,10 @@ describe('SessionGitService', () => {
     expect(changed).toContain(session.id);
     // Nothing of the token is left in the clone.
     const config = await git(session.cwd, 'config', '--list', '--local');
-    expect(config).not.toContain(token?.token ?? 'x');
-  });
-
-  it('asks for the workflows permission only when workflow files change', async () => {
-    const repository = await githubRepository();
-    const session = await startSession(repository.id);
-    await mkdir(join(session.cwd, '.github', 'workflows'), { recursive: true });
-    await commitFile(session.cwd, '.github/workflows/ci.yml', 'on: push');
-    await service.push(session.id, repository.id);
-    expect(harness.github.tokens.at(-1)?.permissions).toEqual({
-      contents: 'write',
-      workflows: 'write',
-    });
+    expect(config).not.toContain(FAKE_TOKEN);
+    expect(config).not.toContain(
+      Buffer.from(`x-access-token:${FAKE_TOKEN}`).toString('base64'),
+    );
   });
 
   it('explains pushes that are not fast-forwards and branches without commits', async () => {
@@ -151,10 +138,6 @@ describe('SessionGitService', () => {
       url: 'https://github.com/alice/app/pull/1',
     });
     expect(harness.github.pulls[0]).toMatchObject({ body: 'Details' });
-    expect(harness.github.tokens.at(-1)?.permissions).toEqual({
-      pull_requests: 'write',
-      contents: 'read',
-    });
     expect(harness.service.get(session.id).pullRequests).toEqual([pull]);
 
     // The same branch again: the open pull request is returned.
@@ -238,7 +221,7 @@ describe('SessionGitService', () => {
         `refs/heads/claude/${session.slug}`,
       ),
     ).toBe(commit);
-    expect(harness.github.tokens).toHaveLength(0);
+    expect(harness.github.tokenReads).toBe(0);
     await expect(
       service.createPullRequest(session.id, repository.id, {}, 'user'),
     ).rejects.toThrow('registered from GitHub');

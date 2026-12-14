@@ -525,9 +525,8 @@ describe('adding repositories to a running session', () => {
       expect(added(session.id)).toBeUndefined();
     });
 
-    it('offers repositories of the GitHub App by name', async () => {
-      const installation = harness.github.addInstallation('octo');
-      harness.github.addRepository(installation, 'tools');
+    it('offers repositories the owner can access on GitHub by name', async () => {
+      harness.github.addRepository('octo', 'tools');
       const { session, run } = await runningSession();
       void call(run, { repository: 'octo/tools', reason: 'r' });
       const request = await pending(session.id);

@@ -26,8 +26,8 @@ export const SEARCH_DEBOUNCE_MS = 250;
 const PAGE_SIZE = 20;
 
 /**
- * Search field over all repositories the GitHub App's installations can
- * access (personal account and organizations). Choosing one registers it
+ * Search field over all repositories your GitHub account can access
+ * (your own, as collaborator and of your organizations). Choosing one registers it
  * (idempotent; cloning starts in the background) and emits the registered
  * repository.
  */
@@ -77,12 +77,7 @@ export class GitHubRepositoryPicker {
       .subscribe(({ response, error }) => {
         this.results.set(response?.repositories ?? []);
         this.total.set(response?.total ?? 0);
-        this.message.set(
-          error ??
-            (response && response.errors.length > 0
-              ? response.errors.join('; ')
-              : null),
-        );
+        this.message.set(error);
       });
     inject(DestroyRef).onDestroy(() => subscription.unsubscribe());
   }

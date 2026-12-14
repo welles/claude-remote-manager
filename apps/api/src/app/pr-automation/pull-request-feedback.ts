@@ -1,15 +1,13 @@
 import { GitHubApiError } from '../github/github-errors';
 import type { GitHubHttp } from '../github/github-http';
 import type { GitHubService } from '../github/github.service';
-import type { GitHubPermissionSet } from '../github/installation-tokens';
 import { TtlCache } from '../github/ttl-cache';
 
 /**
  * What the PR automation reads from GitHub about a pull request: the
  * check runs and commit statuses of its head commit, its reviews and
  * review comments, the permission of their authors, and the end of a
- * failed GitHub Actions job's log. Everything with one installation token
- * per repository, limited to reading.
+ * failed GitHub Actions job's log. Everything with the owner's token.
  *
  * All text in the results (check names and output, log lines, comments) was
  * written by other people and goes to Claude only as untrusted context.
@@ -17,7 +15,6 @@ import { TtlCache } from '../github/ttl-cache';
 
 /** A repository registered from GitHub. */
 export interface FeedbackRepository {
-  installationId: number;
   githubRepositoryId: number;
   /** `owner/name`. */
   fullName: string;
@@ -147,16 +144,6 @@ export const PERMISSION_CACHE_MS = 10 * 60_000;
 export const LOG_TAIL_BYTES = 256 * 1024;
 export const LOG_MAX_READ_BYTES = 32 * 1024 * 1024;
 
-const TOKEN_PERMISSIONS: GitHubPermissionSet = {
-  metadata: 'read',
-  checks: 'read',
-  statuses: 'read',
-  pull_requests: 'read',
-  actions: 'read',
-  // Conversation comments of pull requests are issue comments.
-  issues: 'read',
-};
-
 interface RawCheckRun {
   id: number;
   name: string;
@@ -227,7 +214,7 @@ export class PullRequestFeedback {
     if (!/^[0-9a-f]{40}$/.test(sha)) {
       throw new Error('Not a commit SHA');
     }
-    const token = await this.token(repository);
+    const token = await this.token();
     const base = `/repos/${repoPath(repository.fullName)}/commits/${sha}`;
     const runs = await this.http.paginate<
       { check_runs: RawCheckRun[] },
@@ -281,7 +268,7 @@ export class PullRequestFeedback {
     number: number,
     since: Date = new Date(0),
   ): Promise<ReviewFeedback[]> {
-    const token = await this.token(repository);
+    const token = await this.token();
     const base = `/repos/${repoPath(repository.fullName)}/pulls/${number}`;
     const reviews = await this.http.paginate<RawReview[], RawReview>(
       { path: `${base}/reviews`, token },
@@ -366,7 +353,7 @@ export class PullRequestFeedback {
     repository: FeedbackRepository,
     number: number,
   ): Promise<ReviewThread[]> {
-    const token = await this.token(repository);
+    const token = await this.token();
     const [owner, name] = repository.fullName.split('/');
     const threads: ReviewThread[] = [];
     let after: string | null = null;
@@ -445,7 +432,7 @@ export class PullRequestFeedback {
     repository: FeedbackRepository,
     login: string,
   ): Promise<string> {
-    const token = await this.token(repository);
+    const token = await this.token();
     try {
       const response = await this.http.request<{
         permission?: string;
@@ -476,7 +463,7 @@ export class PullRequestFeedback {
     repository: FeedbackRepository,
     jobId: number,
   ): Promise<string | null> {
-    const token = await this.token(repository);
+    const token = await this.token();
     try {
       const response = await this.http.request<string>({
         path: `/repos/${repoPath(repository.fullName)}/actions/jobs/${jobId}/logs`,
@@ -496,13 +483,7 @@ export class PullRequestFeedback {
     }
   }
 
-  private async token(repository: FeedbackRepository): Promise<string> {
-    return (
-      await this.github.repositoryToken(
-        repository.installationId,
-        repository.githubRepositoryId,
-        TOKEN_PERMISSIONS,
-      )
-    ).token;
+  private token(): Promise<string> {
+    return this.github.token();
   }
 }

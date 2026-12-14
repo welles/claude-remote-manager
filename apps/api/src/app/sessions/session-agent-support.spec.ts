@@ -5,6 +5,7 @@ import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
 import type { SessionDto } from '@claude-remote-manager/shared-types';
 import type { AgentTool } from '../agent/agent-runner';
 import { commitFile, git } from '../git/testing/git-fixtures';
+import { APP_MARKER, withAppMarker } from '../github/app-marker';
 import type { FakeReviewThread } from '../github/testing/fake-github';
 import { WorkspaceHarness } from '../workspaces/testing/workspace-harness';
 import {
@@ -28,11 +29,9 @@ describe('session integrations (tools, memory, pushes)', () => {
   /** A GitHub repository whose remote is a local repository. */
   const githubRepository = async (name = 'app') => {
     const repository = await harness.addRepository('alice', name);
-    const installation = harness.github.addInstallation('alice');
-    const remote = harness.github.addRepository(installation, name);
+    const remote = harness.github.addRepository('alice', name);
     harness.repositoryRecords.update(repository.id, {
       githubRepositoryId: remote.id,
-      githubInstallationId: installation.id,
     });
     harness.github.headExists = (_, head) => {
       try {
@@ -367,7 +366,8 @@ describe('session integrations (tools, memory, pushes)', () => {
           repositoryId: remoteId,
           number: 1,
           commentId: 501,
-          body: 'Fixed in abc123',
+          // Marked as the app's own (it posts as the owner).
+          body: `Fixed in abc123\n\n${APP_MARKER}`,
         }),
       ]);
       expect(threads[0].resolved).toBe(false);
@@ -406,20 +406,13 @@ describe('session integrations (tools, memory, pushes)', () => {
       });
       expect(harness.github.resolvedThreads).toHaveLength(2);
 
-      // With tokens for exactly this repository, writing pull requests only.
-      const tokens = harness.github.requests
-        .filter(
-          (request) =>
-            /\/replies$/.test(request.path) || request.path === '/graphql',
-        )
-        .map((request) => request.auth);
-      expect(tokens.length).toBeGreaterThan(0);
-      for (const auth of tokens) {
-        expect(auth).toMatchObject({
-          repositoryIds: [remoteId],
-          permissions: { pull_requests: 'write' },
-        });
-      }
+      // With the owner's token.
+      const calls = harness.github.requests.filter(
+        (request) =>
+          /\/replies$/.test(request.path) || request.path === '/graphql',
+      );
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls.every((request) => request.auth === 'owner')).toBe(true);
     });
 
     it('refuses pull requests of others and calls without a reply or resolve', async () => {
@@ -501,7 +494,10 @@ describe('session integrations (tools, memory, pushes)', () => {
       });
       expect(replied.isError).toBeUndefined();
       expect(harness.github.reviewReplies).toEqual([
-        expect.objectContaining({ commentId: 601, body: 'Fixed in abc123' }),
+        expect.objectContaining({
+          commentId: 601,
+          body: withAppMarker('Fixed in abc123'),
+        }),
       ]);
     });
 
@@ -836,7 +832,18 @@ describe('session integrations (tools, memory, pushes)', () => {
         await expect(resolve()).resolves.toEqual(asks);
         threads[0].totalCount = undefined;
         threads[0].appCommentIds = [501];
+        threads[0].body = withAppMarker('Fix this');
         await expect(resolve()).resolves.toEqual(asks);
+      });
+
+      it("counts the owner's own comments without the app's marker", async () => {
+        const { push, resolve, threads, asks } = await inAutofix();
+        push(at(1));
+        // Written with the owner's token after the push, but not by the app.
+        threads[1].replyDates = [at(2)];
+        threads[1].replyBodies = ['Please also rename it'];
+        threads[1].appCommentIds = [602];
+        await expect(resolve(601)).resolves.toEqual(asks);
       });
 
       it('asks when the check fails', async () => {
@@ -853,29 +860,6 @@ describe('session integrations (tools, memory, pushes)', () => {
         // An unknown comment asks as well (the tool refuses it then).
         harness.github.intercept = null;
         await expect(resolve(999)).resolves.toEqual(asks);
-      });
-
-      it('reads the activity with a token for contents', async () => {
-        const { repository, push, resolve, unasked } = await inAutofix();
-        push(at(1));
-        await expect(resolve()).resolves.toEqual(unasked);
-        const activity = harness.github.requestsTo('GET', /\/activity$/);
-        expect(activity.at(-1)?.auth).toMatchObject({
-          permissions: { contents: 'read' },
-        });
-        // The fake refuses it without contents, as GitHub does.
-        const record = harness.repositoryRecords.get(repository.id);
-        const { token } = await harness.github.service.repositoryToken(
-          record?.githubInstallationId as number,
-          record?.githubRepositoryId as number,
-          { metadata: 'read' },
-        );
-        await expect(
-          harness.github.http.request({
-            path: '/repos/alice/app/activity',
-            token,
-          }),
-        ).rejects.toThrow('Resource not accessible by integration');
       });
 
       it('checks again right before resolving', async () => {

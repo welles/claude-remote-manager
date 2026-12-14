@@ -77,13 +77,13 @@ import {
   type ReviewFeedback,
   type ReviewThread,
 } from './pull-request-feedback';
-import { WebhookHandler } from './webhook.controller';
+import { hasAppMarker } from '../github/app-marker';
+import { SessionTurnRepository } from '../sessions/session-turn.repository';
 
-/** Polling without webhook secret, and as backstop with one. */
+/** How often pull requests with automation are read from GitHub. */
 export const DEFAULT_POLL_MS = 2 * 60_000;
-export const BACKSTOP_POLL_MS = 15 * 60_000;
-/** Deliveries for one pull request within this time cause one check. */
-export const WEBHOOK_DEBOUNCE_MS = 15_000;
+/** Reasons to check one pull request within this time cause one check. */
+export const DEBOUNCE_MS = 15_000;
 /** A check after the session became idle again (events wait meanwhile). */
 export const IDLE_RECHECK_MS = 3_000;
 /**
@@ -114,15 +114,10 @@ export interface PrAutomationTiming {
 }
 
 /** Timing from the configuration (tests pass their own). */
-export function automationTiming(
-  config: AppConfig,
-  webhookConfigured: boolean,
-): PrAutomationTiming {
+export function automationTiming(config: AppConfig): PrAutomationTiming {
   return {
-    pollMs:
-      config.prAutomation.pollIntervalMs ??
-      (webhookConfigured ? BACKSTOP_POLL_MS : DEFAULT_POLL_MS),
-    debounceMs: WEBHOOK_DEBOUNCE_MS,
+    pollMs: config.prAutomation.pollIntervalMs ?? DEFAULT_POLL_MS,
+    debounceMs: DEBOUNCE_MS,
     idleRecheckMs: IDLE_RECHECK_MS,
     ciSettleMs: CI_SETTLE_MS,
     ciRecheckMs: CI_RECHECK_MS,
@@ -178,7 +173,11 @@ interface Triggers {
   failed: FailedCheck[];
   /** New reviews and comments that may ask for changes. */
   feedback: ReviewFeedback[];
-  /** New approvals with text: context of a run, never its cause. */
+  /**
+   * New approvals with text, and comments of the owner's login written
+   * during a turn of the session (maybe Claude's own, see {@link counts}):
+   * context of a run, never its cause.
+   */
   approvals: ReviewFeedback[];
   /** The head commit is ready to merge, see `passed` (not told yet). */
   ready: boolean;
@@ -291,16 +290,12 @@ export function reviewLoopWaiting(pull: PullRequestRecord): string | null {
 
 /**
  * The PR automation of session pull requests (see
- * `PullRequestAutomationDto`): learns about changes from webhook deliveries
- * and polling, reads the current state from GitHub, starts autofix runs,
+ * `PullRequestAutomationDto`): learns about changes by polling, reads the current state from GitHub, starts autofix runs,
  * pushes the session branch for Claude during autofix, and closes sessions
  * whose pull requests were merged or closed.
  */
 @Injectable()
-export class PrAutomationService
-  extends WebhookHandler
-  implements OnModuleInit, OnModuleDestroy
-{
+export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('PrAutomation');
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>();
   /** Checks running per pull request, and whether another one is due. */
@@ -364,8 +359,9 @@ export class PrAutomationService
     private readonly hooks: SessionAutomationHooks,
     private readonly devServers: DevServers,
     @Optional() private readonly checksView?: PullRequestChecksService,
+    // Without it the owner's comments count during turns too.
+    @Optional() private readonly turns?: SessionTurnRepository,
   ) {
-    super();
     this.trustedBots = new Set(
       config.prAutomation.trustedBots.map((login) => login.toLowerCase()),
     );
@@ -956,84 +952,6 @@ export class PrAutomationService
 
   // --- Events --------------------------------------------------------------
 
-  /** A webhook delivery that passed the signature check. */
-  onWebhook(event: string, payload: unknown): void {
-    const data = (payload ?? {}) as Record<string, unknown>;
-    const repository = data['repository'] as { id?: unknown } | undefined;
-    if (typeof repository?.id !== 'number') {
-      return;
-    }
-    const numbers = new Set<number>();
-    const add = (value: unknown) => {
-      if (typeof value === 'number' && Number.isInteger(value) && value > 0) {
-        numbers.add(value);
-      }
-    };
-    const pullsOf = (container: unknown) => {
-      const pulls = (container as { pull_requests?: unknown } | undefined)
-        ?.pull_requests;
-      if (Array.isArray(pulls)) {
-        pulls
-          .slice(0, 50)
-          .forEach((pull) => add((pull as { number?: unknown })?.number));
-      }
-    };
-    switch (event) {
-      case 'pull_request':
-      case 'pull_request_review':
-      case 'pull_request_review_comment':
-      case 'pull_request_review_thread':
-        add((data['pull_request'] as { number?: unknown } | undefined)?.number);
-        break;
-      case 'issue_comment': {
-        // Comments of pull requests (issues are not followed).
-        const issue = data['issue'] as
-          | { number?: unknown; pull_request?: unknown }
-          | undefined;
-        if (!issue?.pull_request) {
-          return;
-        }
-        add(issue.number);
-        break;
-      }
-      case 'check_run':
-        pullsOf(data['check_run']);
-        break;
-      case 'check_suite':
-        pullsOf(data['check_suite']);
-        break;
-    }
-    if (
-      event === 'check_run' ||
-      event === 'check_suite' ||
-      event === 'status'
-    ) {
-      // The view shows the checks of every open pull request.
-      this.checksView?.onDelivery(
-        repository.id,
-        numbers.size > 0 ? [...numbers] : undefined,
-      );
-    }
-    // Statuses (and checks of forks) name no pull request: every pull
-    // request of the repository that the automation follows is checked.
-    const candidates = this.records
-      .pullRequestsOfGitHubRepository(
-        repository.id,
-        numbers.size > 0 ? [...numbers] : undefined,
-      )
-      .filter(
-        (pull) =>
-          pull.state === 'open' &&
-          (pull.autofix ||
-            pull.autoclose ||
-            pull.mergeQueuedSha !== null ||
-            event === 'pull_request'),
-      );
-    for (const pull of candidates) {
-      this.schedule(pull.id, this.timing.debounceMs);
-    }
-  }
-
   /** Checks every open pull request with automation (polling). */
   poll(): Promise<void> {
     if (!this.polling) {
@@ -1351,7 +1269,7 @@ export class PrAutomationService
       );
       const counting: ReviewThread[] = [];
       for (const thread of threads) {
-        if (await this.counts(repository, thread)) {
+        if (await this.counts(repository, thread, pull.sessionId)) {
           counting.push(thread);
         }
       }
@@ -1524,7 +1442,8 @@ export class PrAutomationService
       new Date(after),
     );
     if (
-      (await this.reviewVerdict(repository, items, headSha)).changesRequested
+      (await this.reviewVerdict(repository, items, headSha, pull.sessionId))
+        .changesRequested
     ) {
       return null;
     }
@@ -1537,7 +1456,7 @@ export class PrAutomationService
             item.state === 'DISMISSED' ||
             item.state === 'APPROVED')
         ) &&
-        (await this.counts(repository, item))
+        (await this.counts(repository, item, pull.sessionId))
       ) {
         // New feedback may ask for changes first.
         return null;
@@ -1648,7 +1567,15 @@ export class PrAutomationService
       )
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     for (const item of fresh) {
-      if (!(await this.counts(repository, item))) {
+      if (!(await this.counts(repository, item, pull.sessionId))) {
+        // The owner may have written it during a turn: Claude sees it with
+        // the next run (it starts none itself).
+        if (
+          !hasAppMarker(item.body) &&
+          (await this.ownerDuringTurn(item, pull.sessionId))
+        ) {
+          approvals.push(item);
+        }
         continue;
       }
       // An approval asks for nothing; its text goes along as context.
@@ -1661,7 +1588,7 @@ export class PrAutomationService
     const green = headSha !== null && allPassed(checks);
     const verdict =
       green && headSha
-        ? await this.reviewVerdict(repository, items, headSha)
+        ? await this.reviewVerdict(repository, items, headSha, pull.sessionId)
         : { approved: false, changesRequested: false };
     // Automerge needs no approval (the owner's decision), but CI.
     const passed =
@@ -1875,13 +1802,21 @@ export class PrAutomationService
 
   /**
    * Whether a review or comment counts: by a trusted bot, or by a person
-   * (not a bot) with write access to the repository.
+   * (not a bot) with write access to the repository. The app works on
+   * GitHub as the owner, so what it posts itself carries the owner's login:
+   * nothing with the app's marker counts, and nothing of the owner's login
+   * written while a turn of the pull request's session ran (Claude, e.g.
+   * with `gh`; Claude sees such comments in its next turn anyway).
    */
   private async counts(
     repository: FeedbackRepository,
-    item: Pick<ReviewFeedback, 'author' | 'authorType'>,
+    item: Pick<ReviewFeedback, 'author' | 'authorType' | 'body' | 'createdAt'>,
+    sessionId: string,
   ): Promise<boolean> {
-    if (item.author === null) {
+    if (item.author === null || hasAppMarker(item.body)) {
+      return false;
+    }
+    if (await this.ownerDuringTurn(item, sessionId)) {
       return false;
     }
     if (this.trustedBots.has(item.author.toLowerCase())) {
@@ -1894,6 +1829,32 @@ export class PrAutomationService
   }
 
   /**
+   * Whether a comment is by the owner's login and was written while a turn
+   * of the session ran (Claude may have written it with `gh`). When the
+   * owner's login cannot be read, it is taken as not (the comment counts).
+   */
+  private async ownerDuringTurn(
+    item: Pick<ReviewFeedback, 'author' | 'createdAt'>,
+    sessionId: string,
+  ): Promise<boolean> {
+    if (
+      item.author === null ||
+      !this.turns?.during(sessionId, new Date(item.createdAt))
+    ) {
+      return false;
+    }
+    try {
+      const { login } = await this.github.accounts();
+      return item.author.toLowerCase() === login.toLowerCase();
+    } catch (error) {
+      this.logger.warn(
+        `Could not read the GitHub login, so a comment of ${item.author} counts: ${errorText(error)}`,
+      );
+      return false;
+    }
+  }
+
+  /**
    * Whether the head commit is approved (someone who counts, see
    * {@link counts}, approved exactly this commit with their latest deciding
    * review, and nobody who counts requests changes), and whether someone
@@ -1903,6 +1864,7 @@ export class PrAutomationService
     repository: FeedbackRepository,
     items: ReviewFeedback[],
     headSha: string,
+    sessionId: string,
   ): Promise<{ approved: boolean; changesRequested: boolean }> {
     const latest = new Map<string, ReviewFeedback>();
     for (const item of [...items].sort((a, b) =>
@@ -1924,7 +1886,7 @@ export class PrAutomationService
       if (review.state !== 'CHANGES_REQUESTED' && !approves) {
         continue;
       }
-      if (!(await this.counts(repository, review))) {
+      if (!(await this.counts(repository, review, sessionId))) {
         continue;
       }
       if (review.state === 'CHANGES_REQUESTED') {
@@ -3167,7 +3129,6 @@ export class PrAutomationService
       return null;
     }
     return {
-      installationId: repository.githubInstallationId,
       githubRepositoryId: repository.githubRepositoryId,
       fullName: `${repository.owner}/${repository.name}`,
     };

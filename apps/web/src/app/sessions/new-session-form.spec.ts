@@ -469,7 +469,7 @@ describe('NewSessionForm', () => {
     const { fixture, form, element } = await render([
       {
         ...repository('r1', 'acme/app'),
-        github: { repositoryId: 1, installationId: 2, htmlUrl: '' },
+        github: { repositoryId: 1, htmlUrl: '' },
       },
       repository('r2', 'acme/plain'),
     ]);

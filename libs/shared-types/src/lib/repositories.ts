@@ -38,13 +38,12 @@ export interface RepositoryDto {
   /** Local project: no remote, the mirror is the main repository. */
   local: boolean;
   /**
-   * Registered from GitHub: fetched, cloned and pushed with the GitHub
-   * App's installation tokens. `null` for repositories registered by clone
-   * URL (they use the server's own git credentials) and local projects.
+   * Registered from GitHub: fetched, cloned and pushed with the owner's
+   * GitHub token. `null` for repositories registered by clone URL (they
+   * use the server's own git credentials) and local projects.
    */
   github: {
     repositoryId: number;
-    installationId: number;
     htmlUrl: string;
   } | null;
   /** Default branch; `null` until cloned or if the remote is empty. */

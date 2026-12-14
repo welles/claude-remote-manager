@@ -9,8 +9,8 @@ user's own `~/.claude`, git and GitHub credentials and rights; the app adds sess
 per-session clones, PR automation, notifications, previews and the mobile UI on top. See
 [docs/specification.md](docs/specification.md) (German) for the full specification.
 
-Current state: repositories are chosen from GitHub through the app's GitHub App (or registered
-by clone URL), local projects by name; sessions run through the Claude Agent SDK in their own
+Current state: repositories are chosen from GitHub, which the app uses as the owner with
+their `gh` login (or registered by clone URL), local projects by name; sessions run through the Claude Agent SDK in their own
 clones of one or more repositories (or in a scratch directory) and stream to the chat view,
 where Claude's approval requests, questions and plans are answered; model and permission mode
 are chosen per session and switchable while it runs; messages sent while Claude works are
@@ -86,15 +86,16 @@ npm start                        # then open http://localhost:4200
 ```
 
 Set the git author name and email first, `CRM_GIT_AUTHOR_NAME=… CRM_GIT_AUTHOR_EMAIL=… npm start`
-(commits in session clones are made with them). Add a repository on the Repositories page (from GitHub if the GitHub App is
-configured, see [GitHub](#github); or any clone URL git can use with the credentials of your
+(commits in session clones are made with them). Add a repository on the Repositories page (from GitHub if `gh`
+is logged in, see [GitHub](#github); or any clone URL git can use with the credentials of your
 shell, or a local path), then start a session on it with a short prompt (choose Haiku to
 keep it cheap), watch the answer stream in, send a follow-up, restart the API and send another
 message: the session is resumed. Mirrors, session clones and scratch directories live in
 `~/.local/share/claude-remote-manager/workspace` by default, outside this repository; the
 database lives in `data/db` of this repository (gitignored).
 
-For GitHub, start it with `GITHUB_APP_ID=… GITHUB_APP_PRIVATE_KEY_FILE=/path/to/key.pem`.
+For GitHub, log in with `gh auth login` first (the API uses that login); `GITHUB=off` starts
+it without GitHub.
 
 In development the API and the sessions run as you, with
 your `~/.claude` and your global git configuration: credentials, and settings such as commit
@@ -108,65 +109,60 @@ session's `CLAUDE_*`/`ANTHROPIC_*` variables and passes them on to the sessions 
 
 ### Environment variables of the API
 
-| Variable                            | Default (development)                                                                            | Purpose                                                                                                  |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `PORT`                              | `3000`                                                                                           | HTTP and WebSocket port                                                                                  |
-| `DB_DIR`                            | `data/db` in the working directory                                                               | SQLite database `claude-remote-manager.sqlite`                                                           |
-| `FILES_DIR`                         | `$DB_DIR/files`                                                                                  | The API's own files: attachments, snapshots of shown files (not for sessions)                            |
-| `WORKSPACE_DIR`                     | `~/.local/share/claude-remote-manager/workspace`                                                 | `repos/`, `sessions/`, `scratch/` on one filesystem; `attachments/` (attached files for sessions)        |
-| `SETUP_SCRIPT_TIMEOUT_MINUTES`      | `15`                                                                                             | Setup scripts are stopped after this long                                                                |
-| `SESSION_IDLE_TIMEOUT_MINUTES`      | `60`                                                                                             | Close Claude Code processes idle this long (never while the session has previews); `0` keeps them        |
-| `CLAUDE_CODE_EXECUTABLE`            | the binary bundled with the Agent SDK                                                            | Other Claude Code executable for the sessions                                                            |
-| `CLAUDE_CONFIG_DIR`                 | `~/.claude`                                                                                      | Read by Claude Code: login, settings, skills, plugins, MCP servers, transcripts                          |
-| `CODEX_EXECUTABLE`                  | the binary of the pinned `@openai/codex`, else `codex` on the PATH                               | Other Codex executable for Codex sessions (see [Codex](#codex))                                          |
-| `CODEX_HOME`                        | `~/.codex`                                                                                       | Codex home the ChatGPT accounts share; their own homes are below it                                      |
-| `CODEX_INSTRUCTIONS_FILE`           | none                                                                                             | Rules for all sessions that Codex gets first in its developer instructions                               |
-| `MEMORY_DIR`                        | `$CLAUDE_CONFIG_DIR/repository-memory`, without it `~/.local/share/claude-remote-manager/memory` | Claude Code's auto-memory per repository (NixOS module: `<dataDir>/memory`)                              |
-| `CRM_GIT_AUTHOR_NAME`               | none (sessions with repositories are refused)                                                    | Author name of the commits in session clones (with `CRM_GIT_AUTHOR_EMAIL`)                               |
-| `CRM_GIT_AUTHOR_EMAIL`              | none                                                                                             | Author email of the commits in session clones                                                            |
-| `GITHUB_APP_ID`                     | none (GitHub not configured)                                                                     | App ID of the GitHub App (plain configuration)                                                           |
-| `GITHUB_APP_PRIVATE_KEY_FILE`       | none                                                                                             | File with the app's private key (PEM), e.g. a sops-nix secret                                            |
-| `CRM_SECRET_GITHUB_APP_PRIVATE_KEY` | none                                                                                             | The private key itself, instead of the file                                                              |
-| `AUTH_MODE`                         | none, required                                                                                   | `cloudflare-access` or `none`, see [Authentication](#authentication)                                     |
-| `CF_ACCESS_TEAM_DOMAIN`             | none                                                                                             | Team domain (`<team>.cloudflareaccess.com`) for `cloudflare-access`                                      |
-| `CF_ACCESS_AUD`                     | none                                                                                             | Application Audience (AUD) tag(s), comma-separated                                                       |
-| `CF_ACCESS_ALLOWED_EMAILS`          | none (everyone Access lets in)                                                                   | Optional comma-separated email allowlist                                                                 |
-| `SESSION_PATH`                      | the API's `PATH`                                                                                 | `PATH` of session processes (the user's profiles; may hold directories sessions can write)               |
-| `LISTEN_ADDRESS`                    | all interfaces                                                                                   | Address the server listens on                                                                            |
-| `INTERNAL_API_URL`                  | `http://127.0.0.1:$PORT`                                                                         | How processes on this machine reach the API; its port is never exposed as a preview                      |
-| `SESSION_INSTRUCTIONS_FILE`         | none                                                                                             | Markdown appended to Claude Code's system prompt in every session (the NixOS module's instructions)      |
-| `API_GIT_CONFIG_GLOBAL`             | none (the environment's `GIT_CONFIG_GLOBAL`)                                                     | `GIT_CONFIG_GLOBAL` of the API's own git commands on mirrors only                                        |
-| `LEGACY_CLAUDE_CONFIG_DIR`          | none                                                                                             | Old configuration directory: its transcripts are copied to Claude Code's current one once, at startup    |
-| `WEB_ROOT`                          | `public` next to the bundle                                                                      | Built web app served by the API                                                                          |
-| `ALLOWED_HOSTS`                     | none (loopback names are always allowed)                                                         | Comma-separated host names the server answers to                                                         |
-| `ALLOWED_ORIGINS`                   | `http://localhost:4200` outside production                                                       | Comma-separated origins besides the server's own                                                         |
-| `PUBLIC_URL`                        | none                                                                                             | Public URL of the app, e.g. `https://crm.example.com`: ntfy links open sessions there                    |
-| `SESSION_STALL_MINUTES`             | `15`                                                                                             | A running turn without any event this long "hangs" (notification); `0` never                             |
-| `NTFY_URL`                          | none (ntfy off)                                                                                  | ntfy server, e.g. `https://ntfy.example.com`                                                             |
-| `NTFY_TOPIC`                        | none                                                                                             | ntfy topic (letters, digits, `_`, `-`)                                                                   |
-| `NTFY_TOKEN_FILE`                   | none                                                                                             | File with the ntfy access token (required with `NTFY_URL`), e.g. a sops-nix secret                       |
-| `CRM_SECRET_NTFY_TOKEN`             | none                                                                                             | The ntfy access token itself, instead of the file                                                        |
-| `VAPID_PRIVATE_KEY_FILE`            | none (keys generated into `DB_DIR`)                                                              | File with the VAPID private key (base64url), to use own keys                                             |
-| `CRM_SECRET_VAPID_PRIVATE_KEY`      | none                                                                                             | The VAPID private key itself, instead of the file                                                        |
-| `ENVIRONMENT_KEY_FILE`              | `$DB_DIR/environment.key` (created on first use)                                                 | Key (32 bytes, Base64 or hex) of the environments' secrets                                               |
-| `CRM_SECRET_ENVIRONMENT_KEY`        | none                                                                                             | The key itself, instead of the file                                                                      |
-| `ENVIRONMENT_FILES_DIR`             | `$TMPDIR/crm-environment-files`                                                                  | Files of environments per session process; emptied at startup                                            |
-| `VAPID_PUBLIC_KEY`                  | derived from the private key                                                                     | Optional; checked against the private key                                                                |
-| `VAPID_SUBJECT`                     | `PUBLIC_URL` if https, else a placeholder `mailto:`                                              | Contact for the push services (`mailto:` or `https:`)                                                    |
-| `GITHUB_WEBHOOK_SECRET_FILE`        | none (webhook refuses everything)                                                                | File with the GitHub App's webhook secret (at least 16 characters), e.g. a sops-nix secret               |
-| `CRM_SECRET_GITHUB_WEBHOOK_SECRET`  | none                                                                                             | The webhook secret itself, instead of the file                                                           |
-| `PR_TRUSTED_BOTS`                   | none                                                                                             | Bot logins (`name[bot]`, comma-separated) that count like write access (autofix)                         |
-| `PR_POLL_INTERVAL_SECONDS`          | `120` without webhook secret, `900` with one                                                     | How often open pull requests with automation are read from GitHub; `0` off, else >= 30                   |
-| `PREVIEW_URL`                       | none (previews off; `npm start`: `http://preview.localhost:3000`)                                | Base of preview host names, e.g. `https://preview.example.com`, see [Previews](#previews-of-dev-servers) |
-| `PREVIEW_ACCESS_AUD`                | none, required with `cloudflare-access` and `PREVIEW_URL`                                        | Audience tag(s) of the previews' own Access application; never one of `CF_ACCESS_AUD`                    |
+| Variable                       | Default (development)                                                                            | Purpose                                                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `PORT`                         | `3000`                                                                                           | HTTP and WebSocket port                                                                                  |
+| `DB_DIR`                       | `data/db` in the working directory                                                               | SQLite database `claude-remote-manager.sqlite`                                                           |
+| `FILES_DIR`                    | `$DB_DIR/files`                                                                                  | The API's own files: attachments, snapshots of shown files (not for sessions)                            |
+| `WORKSPACE_DIR`                | `~/.local/share/claude-remote-manager/workspace`                                                 | `repos/`, `sessions/`, `scratch/` on one filesystem; `attachments/` (attached files for sessions)        |
+| `SETUP_SCRIPT_TIMEOUT_MINUTES` | `15`                                                                                             | Setup scripts are stopped after this long                                                                |
+| `SESSION_IDLE_TIMEOUT_MINUTES` | `60`                                                                                             | Close Claude Code processes idle this long (never while the session has previews); `0` keeps them        |
+| `CLAUDE_CODE_EXECUTABLE`       | the binary bundled with the Agent SDK                                                            | Other Claude Code executable for the sessions                                                            |
+| `CLAUDE_CONFIG_DIR`            | `~/.claude`                                                                                      | Read by Claude Code: login, settings, skills, plugins, MCP servers, transcripts                          |
+| `CODEX_EXECUTABLE`             | the binary of the pinned `@openai/codex`, else `codex` on the PATH                               | Other Codex executable for Codex sessions (see [Codex](#codex))                                          |
+| `CODEX_HOME`                   | `~/.codex`                                                                                       | Codex home the ChatGPT accounts share; their own homes are below it                                      |
+| `CODEX_INSTRUCTIONS_FILE`      | none                                                                                             | Rules for all sessions that Codex gets first in its developer instructions                               |
+| `MEMORY_DIR`                   | `$CLAUDE_CONFIG_DIR/repository-memory`, without it `~/.local/share/claude-remote-manager/memory` | Claude Code's auto-memory per repository (NixOS module: `<dataDir>/memory`)                              |
+| `CRM_GIT_AUTHOR_NAME`          | none (sessions with repositories are refused)                                                    | Author name of the commits in session clones (with `CRM_GIT_AUTHOR_EMAIL`)                               |
+| `CRM_GIT_AUTHOR_EMAIL`         | none                                                                                             | Author email of the commits in session clones                                                            |
+| `GITHUB`                       | `on`                                                                                             | `off` runs without GitHub (no `gh` needed)                                                               |
+| `GH_EXECUTABLE`                | `gh` on the PATH                                                                                 | The GitHub CLI the API asks for the owner's token (`gh auth token`)                                      |
+| `AUTH_MODE`                    | none, required                                                                                   | `cloudflare-access` or `none`, see [Authentication](#authentication)                                     |
+| `CF_ACCESS_TEAM_DOMAIN`        | none                                                                                             | Team domain (`<team>.cloudflareaccess.com`) for `cloudflare-access`                                      |
+| `CF_ACCESS_AUD`                | none                                                                                             | Application Audience (AUD) tag(s), comma-separated                                                       |
+| `CF_ACCESS_ALLOWED_EMAILS`     | none (everyone Access lets in)                                                                   | Optional comma-separated email allowlist                                                                 |
+| `SESSION_PATH`                 | the API's `PATH`                                                                                 | `PATH` of session processes (the user's profiles; may hold directories sessions can write)               |
+| `LISTEN_ADDRESS`               | all interfaces                                                                                   | Address the server listens on                                                                            |
+| `INTERNAL_API_URL`             | `http://127.0.0.1:$PORT`                                                                         | How processes on this machine reach the API; its port is never exposed as a preview                      |
+| `SESSION_INSTRUCTIONS_FILE`    | none                                                                                             | Markdown appended to Claude Code's system prompt in every session (the NixOS module's instructions)      |
+| `API_GIT_CONFIG_GLOBAL`        | none (the environment's `GIT_CONFIG_GLOBAL`)                                                     | `GIT_CONFIG_GLOBAL` of the API's own git commands on mirrors only                                        |
+| `LEGACY_CLAUDE_CONFIG_DIR`     | none                                                                                             | Old configuration directory: its transcripts are copied to Claude Code's current one once, at startup    |
+| `WEB_ROOT`                     | `public` next to the bundle                                                                      | Built web app served by the API                                                                          |
+| `ALLOWED_HOSTS`                | none (loopback names are always allowed)                                                         | Comma-separated host names the server answers to                                                         |
+| `ALLOWED_ORIGINS`              | `http://localhost:4200` outside production                                                       | Comma-separated origins besides the server's own                                                         |
+| `PUBLIC_URL`                   | none                                                                                             | Public URL of the app, e.g. `https://crm.example.com`: ntfy links open sessions there                    |
+| `SESSION_STALL_MINUTES`        | `15`                                                                                             | A running turn without any event this long "hangs" (notification); `0` never                             |
+| `NTFY_URL`                     | none (ntfy off)                                                                                  | ntfy server, e.g. `https://ntfy.example.com`                                                             |
+| `NTFY_TOPIC`                   | none                                                                                             | ntfy topic (letters, digits, `_`, `-`)                                                                   |
+| `NTFY_TOKEN_FILE`              | none                                                                                             | File with the ntfy access token (required with `NTFY_URL`), e.g. a sops-nix secret                       |
+| `CRM_SECRET_NTFY_TOKEN`        | none                                                                                             | The ntfy access token itself, instead of the file                                                        |
+| `VAPID_PRIVATE_KEY_FILE`       | none (keys generated into `DB_DIR`)                                                              | File with the VAPID private key (base64url), to use own keys                                             |
+| `CRM_SECRET_VAPID_PRIVATE_KEY` | none                                                                                             | The VAPID private key itself, instead of the file                                                        |
+| `ENVIRONMENT_KEY_FILE`         | `$DB_DIR/environment.key` (created on first use)                                                 | Key (32 bytes, Base64 or hex) of the environments' secrets                                               |
+| `CRM_SECRET_ENVIRONMENT_KEY`   | none                                                                                             | The key itself, instead of the file                                                                      |
+| `ENVIRONMENT_FILES_DIR`        | `$TMPDIR/crm-environment-files`                                                                  | Files of environments per session process; emptied at startup                                            |
+| `VAPID_PUBLIC_KEY`             | derived from the private key                                                                     | Optional; checked against the private key                                                                |
+| `VAPID_SUBJECT`                | `PUBLIC_URL` if https, else a placeholder `mailto:`                                              | Contact for the push services (`mailto:` or `https:`)                                                    |
+| `PR_TRUSTED_BOTS`              | none                                                                                             | Bot logins (`name[bot]`, comma-separated) that count like write access (autofix)                         |
+| `PR_POLL_INTERVAL_SECONDS`     | `120`                                                                                            | How often open pull requests with automation are read from GitHub; `0` off, else >= 30                   |
+| `PREVIEW_URL`                  | none (previews off; `npm start`: `http://preview.localhost:3000`)                                | Base of preview host names, e.g. `https://preview.example.com`, see [Previews](#previews-of-dev-servers) |
+| `PREVIEW_ACCESS_AUD`           | none, required with `cloudflare-access` and `PREVIEW_URL`                                        | Audience tag(s) of the previews' own Access application; never one of `CF_ACCESS_AUD`                    |
 
 Secrets of the app are never passed to the processes it starts (Claude Code, setup scripts,
 its own git commands): every variable named `CRM_SECRET_*` is removed, plus a registry of fixed
 names in `apps/api/src/app/common/child-environment.ts` (`ANTHROPIC_API_KEY`,
 `ANTHROPIC_AUTH_TOKEN`, and `CLAUDE_CODE_OAUTH_TOKEN`, which only Claude Code gets). New
 secrets must use the `CRM_SECRET_` prefix, so a forgotten registration still keeps them out.
-The GitHub App's private key is read once at startup and kept only in the API's memory (see
-[GitHub](#github) for what that does and does not protect).
 
 ### Authentication
 
@@ -191,9 +187,7 @@ port without going through Cloudflare (another process on the machine, the local
 otherwise drive the API, e.g. push a session branch without the user's approval.
 
 Exempt, each with its own protection (`AUTH_EXEMPT_ROUTES` in
-`apps/api/src/app/auth/authenticator.ts`): `GET /api/health` (no data),
-`POST /api/github/webhook` (signature, see [PR automation](#pr-automation); session processes
-are refused there too).
+`apps/api/src/app/auth/authenticator.ts`): only `GET /api/health` (no data).
 The notification routes (settings, devices, tests, the approval buttons) are not exempt.
 
 **Session processes do not call the API.** Connections from a session process are refused
@@ -249,9 +243,8 @@ WebSocket upgrade passes a guard (`apps/api/src/app/security`):
   nothing else (`RAW_BODY_ROUTES`): forms cannot send these types, and a foreign page's `fetch`
   with them needs a CORS preflight, which the API never answers.
 
-Routes that need another protection are exempted in `REQUEST_GUARD_EXEMPT_ROUTES`: only
-`POST /api/github/webhook`, which GitHub calls (no browser headers) and which accepts nothing
-but a raw JSON body with a valid signature. The PWA's share target is not one of them: the operating
+Routes that need another protection would be exempted in `REQUEST_GUARD_EXEMPT_ROUTES`; there
+are none. The PWA's share target needs no exemption: the operating
 system's form post (`POST /share-target`, multipart) is taken by the service worker and never
 reaches the API (see [Web app (PWA)](#web-app-pwa)); without a service worker the post
 finds no route (404).
@@ -380,10 +373,11 @@ browser ──REST /api/sessions──▶ SessionsController ─┐
   with it (`resolve: true`) runs unasked there only when GitHub's own data shows a push in this
   run since the thread's last comment (never the clone's recorded push): the pull request's
   current head (read from GitHub) is the `after` of the branch's latest push or force push in
-  the repository activity (`GET /repos/{owner}/{repo}/activity`, `contents: read`, GitHub's
+  the repository activity (`GET /repos/{owner}/{repo}/activity`, GitHub's
   timestamp), and that push is later than the start of the run (when its message went to
-  Claude Code) and than the thread's last comment not written by the app (GraphQL
-  `viewerDidAuthor`; per comment the latest of `createdAt`, `publishedAt`, which for a review
+  Claude Code) and than the thread's last comment that is not one of the app's own replies
+  (by the owner's login, GraphQL `viewerDidAuthor`, and with the app's marker, see
+  [Identity on GitHub](#identity-on-github); per comment the latest of `createdAt`, `publishedAt`, which for a review
   comment is when the review was submitted, and `lastEditedAt`). Missing or malformed data
   counts as not met. Right before resolving, the tool checks again (no newer comment, the
   same head); if that fails it only replies and says the thread stays open. This is a push
@@ -490,7 +484,7 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
 `POST /api/sessions/:id/unarchive`, `GET /api/sessions/:id/deletion`,
 `POST /api/sessions/:id/delete`, `GET /api/search`, `GET /api/usage`,
 `GET /api/workspace/orphans`, `POST /api/workspace/orphans/remove`,
-`POST /api/workspace/missing/forget`, `POST /api/github/webhook` (GitHub only). WebSocket: `/api/ws` with the versioned protocol in
+`POST /api/workspace/missing/forget`. WebSocket: `/api/ws` with the versioned protocol in
 `libs/shared-types/src/lib/session-events.ts`.
 
 ### Diffs
@@ -643,8 +637,8 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
 Typing `#` in the input (session view and new-session form) offers issues and pull requests
 of the session's GitHub repositories (in the form: the GitHub repositories chosen there), by
 number (prefix) or title words; nothing typed after `#` lists the most recently updated.
-`owner/repo#…` searches that repository instead, if the GitHub App's installations can
-access it. Sessions without a GitHub repository (scratch, local projects) offer nothing for a
+`owner/repo#…` searches that repository instead, if the owner's GitHub account can access
+it. Sessions without a GitHub repository (scratch, local projects) offer nothing for a
 bare `#`. Choosing inserts `#12` when the session has one GitHub repository, else
 `owner/repo#12`. With several, a typed `#12` means the repository that has that number; when
 several have it, the input lists them (title and state) instead of a chip, choosing one writes
@@ -671,12 +665,10 @@ message held back by a failed setup script.
   (`token`, `repository`, `number`, `comments`, `diff`; at most 10),
   `GET /api/sessions/:id/messages/:messageId/context`.
 - **Names and requests**: repository names are checked against GitHub's naming rules
-  (`isRepositoryFullName`) and looked up in the installations' repository list (refreshed at
+  (`isRepositoryFullName`) and looked up in the owner's repository list (refreshed at
   most every 15 s for an unknown name) before anything is requested; a name in a message never
-  makes the API call another host or path. Tokens are minted per repository with
-  `issues: read` + `pull_requests: read` (and `contents: read` only for a pull request's
-  diff, which GitHub renders only for tokens that can read the code); nothing reaches session
-  processes.
+  makes the API call another host or path. The requests use the owner's token (see
+  [GitHub](#github)).
 - **GitHub requests** (cached 60 s each): the 100 most recently updated issues and pull
   requests per repository, the search API for title words, single items (`/issues/:n`, plus
   `/pulls/:n` for pull requests), comments (the latest 100 of issue comments and of review
@@ -1611,8 +1603,8 @@ its branches and tags, and points the existing session clones' `origin` there (s
 
 - `repositories`: owner, name, clone URL (`null` for local projects), default branch (as last
   fetched), path of the mirror, setup script, clone/fetch times and last error;
-  `github_repository_id` and `github_installation_id` for repositories registered from GitHub
-  (fetched, cloned and pushed with installation tokens).
+  `github_repository_id` for repositories registered from GitHub (fetched, cloned and pushed
+  with the owner's token; `github_installation_id` of earlier versions is unused).
 - `sessions`: title, model, permission mode, status, the `slug`, the `pending_message` (the
   first message while it has not been sent to Claude), `archived_at` (archived sessions).
 - `deleted_sessions`: per deleted session its title and repositories as they were, so its
@@ -1651,8 +1643,9 @@ its branches and tags, and points the existing session clones' `origin` there (s
   `checks`: the CI checks of the head commit as last read, for the view (JSON).
 - `sessions.autoclosed_at`: when autoclose ended the session; clones still `ready`
   afterwards were kept because they hold work that is not on GitHub.
-- `webhook_deliveries`: IDs of processed webhook deliveries (a week), so redeliveries do
-  nothing.
+- `session_turns`: when each turn of a session started and ended, so the PR automation can
+  tell comments Claude wrote as the owner during a turn from the owner's own (see
+  [PR automation](#pr-automation)). `webhook_deliveries` of earlier versions is unused.
 - `app_settings`: settings edited in the UI (key, JSON value): under `notifications` which
   events go to which channel. Rows `gitAuthorName`/`gitAuthorEmail` of earlier versions are
   unused (the commit identity comes from the environment).
@@ -1697,7 +1690,7 @@ configuration). Two ways in:
 
 - **By the user**: "Add repository" in the session details (Repositories and pull requests),
   with the choices of the new-session form: a registered repository or local project, one from
-  GitHub through the GitHub App, one by clone URL, a new local project (the last three are
+  GitHub, one by clone URL, a new local project (the last three are
   registered first, through the same routes and validation as in the form), and the base
   branch. `POST /api/sessions/:id/repositories` with `{ repositoryId, baseBranch? }`.
 - **By Claude**: the tool `add_repository` (`repository` as `owner/name`, or `url`; optional
@@ -1705,11 +1698,11 @@ configuration). Two ways in:
   say (it runs without asking in `bypassPermissions`, for example). Before anything is asked,
   the call is checked as the form would check it
   (`apps/api/src/app/workspaces/repository-additions.ts`): a registered repository or local
-  project by name, a repository of the GitHub App's installations by name, or a clone URL
+  project by name, a repository the owner's GitHub account can access by name, or a clone URL
   under the form's rules; local paths and `file://` are refused (Claude names no paths on the
   machine), as are repositories the session has already ("already part of this session: its
   clone is …"); refusals go back to Claude without asking. The approval shows the repository,
-  where it comes from (GitHub App, clone URL, local project; whether it is registered yet), the
+  where it comes from (GitHub, clone URL, local project; whether it is registered yet), the
   base branch (or the default branch) and Claude's reason as plain text (untrusted, never
   rendered). It reads "Approve repository" in the session list and status strip, and the
   notification's Allow and Deny work as for a command. An approved call runs with exactly what
@@ -1777,7 +1770,7 @@ repositories and unused scratch directories are listed as stray. Removing a sess
 fast-forwarding a local project is the cleanup's "merge". Leftovers are listed with what they
 hold and removed on the Workspace cleanup page (see [Managing sessions](#managing-sessions)).
 
-Repositories registered from GitHub are cloned and fetched with installation tokens (see
+Repositories registered from GitHub are cloned and fetched with the owner's GitHub token (see
 [GitHub](#github)). Repositories registered by clone URL use whatever git credentials the
 API's environment has (on the NixOS service the user's SSH keys and agent and the system's
 git configuration; the API's own `API_GIT_CONFIG_GLOBAL` replaces `~/.gitconfig`, so the
@@ -1898,51 +1891,46 @@ Several sessions may work in the same repository at the same time without seeing
 
 ## GitHub
 
-The app talks to GitHub through its own GitHub App. Without configuration it still starts and
-works with local projects and repositories registered by clone URL; the Settings page says
-that GitHub is not configured and why.
+The app works on GitHub as the owner: with the `gh` login of the user the API runs as, the
+same login `gh` and git use in a terminal of that user and in sessions. With `GITHUB=off`
+(NixOS: `github.enable = false`) it starts without GitHub and works with local projects and
+repositories registered by clone URL; the Settings page then says that GitHub is off.
 
 ### Configuration
 
-| Setting                    | How                                                                                                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| App ID                     | `GITHUB_APP_ID` (plain configuration)                                                                                                            |
-| Private key                | `GITHUB_APP_PRIVATE_KEY_FILE`: path of the PEM file, e.g. a sops-nix secret ([NixOS](#fuller-configuration-with-cloudflare-access-and-sops-nix)) |
-| Private key, alternatively | `CRM_SECRET_GITHUB_APP_PRIVATE_KEY`: the PEM itself                                                                                              |
+| Setting  | How                                                                                                    |
+| -------- | ------------------------------------------------------------------------------------------------------ |
+| On / off | `GITHUB=on` (default) or `off`                                                                         |
+| `gh`     | `GH_EXECUTABLE`, default `gh` on the `PATH` (NixOS: `github.package`, default `pkgs.gh`)               |
+| Login    | `gh auth login` once as the user the API runs as; on the NixOS service see [The service](#the-service) |
 
-The key is never part of the database, logs or the configuration object; it is read
-once at startup and never given to child processes, and neither are app JWTs.
+The API reads the token with `gh auth token --hostname github.com` (no prompts, 15 s timeout)
+and reuses it for five minutes, so a `gh auth login` or `gh auth refresh` takes effect within
+that time (at once with the Settings page's Refresh). The token is never written to the
+database, logs or the configuration; it is given to git only through the environment of one
+command (`GIT_CONFIG_*`), never through arguments, git config, remote URLs. It is not a secret
+from sessions: they run as the same user and can run `gh auth token` themselves.
 
-Permissions the app needs (repository permissions):
+Everything the app does on GitHub uses that token: clone, fetch and push of mirrors, creating,
+reading and merging pull requests, replies on review threads, the PR automation's reads,
+issues and pull requests for `#123` references, the repository list and creating
+repositories. The token needs the scopes `repo` (private repositories, pull requests,
+merges), `workflow` (pushing commits that change `.github/workflows`) and `read:org`
+(listing the organizations); `gh auth login` asks for the first and the last by default.
+Fine-grained tokens report no scopes, so nothing is reported missing for them.
 
-| Permission      | Access     | Used for                                                                                                                                                                 |
-| --------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Metadata        | read       | listing the installations' repositories                                                                                                                                  |
-| Contents        | read/write | cloning, fetching and pushing; merging pull requests; reading refs when creating pull requests; the repository activity (pushes) before resolving review threads unasked |
-| Pull requests   | read/write | creating, reading and merging pull requests; replying to and resolving review threads; PR automation (reviews, review comments)                                          |
-| Workflows       | read/write | pushing commits that change `.github/workflows` (only then requested)                                                                                                    |
-| Administration  | read/write | creating repositories for local projects (organizations)                                                                                                                 |
-| Issues          | read       | `#` references: issues, comments, search; PR automation (conversation comments of pull requests)                                                                         |
-| Checks          | read       | PR automation and the checks shown with each open pull request (check runs of the head commit)                                                                           |
-| Commit statuses | read       | PR automation and the checks shown with each open pull request (statuses of the head commit)                                                                             |
-| Actions         | read       | PR automation: logs of failed GitHub Actions jobs                                                                                                                        |
+`GET /api/github/status` (the Settings page; its Refresh reads GitHub again with
+`?refresh=1`, past the short caches) gives the login, the number of repositories it can
+access, its organizations, the scopes the token lacks with the command that adds them
+(`gh auth refresh -s workflow,read:org`, say) and problems such as `gh` not being logged in.
+At startup the API logs as whom it works on GitHub, or why it cannot, and warns about missing
+scopes; it starts either way.
 
-Session processes never get the app's tokens. The app checks its own settings against
-this list (`apps/api/src/app/github/required-setup.ts`): once at startup, logging a warning per
-permission or webhook event the app lacks or an installation has not accepted yet, and with every `GET /api/github/status`, shown on the Settings page (its Refresh reads GitHub
-again with `?refresh=1`, past the short caches).
-`GET /app` gives the app's permissions and webhook events, `GET /app/installations` what each
-installation accepted; an installation that has not accepted new permissions yet (GitHub asks
-the account's owner after the app's settings changed) is named with what it lacks. With a
-webhook secret the webhook events of [PR automation](#pr-automation) are checked as well. Install the app
-on your account and
-on organizations and choose the repositories there; the Settings page lists the
-installations with their repository counts and links to install the app on further accounts.
+### Repositories
 
-### Repositories and tokens
-
-`GET /api/github/repositories?query=&page=&perPage=` lists every repository the installations
-can access, across the personal account and organizations (searchable, paginated, cached for a
+`GET /api/github/repositories?query=&page=&perPage=` lists every repository the owner can
+access (`GET /user/repos` with `affiliation=owner,collaborator,organization_member`: their
+own, as collaborator and through their organizations; searchable, paginated, cached for a
 minute). Choosing one in the new-session form or on the Repositories page registers it
 (`POST /api/repositories` with `githubRepositoryId`, idempotent) and clones its mirror; later
 sessions only fetch.
@@ -1952,26 +1940,18 @@ out short rate limits and reports longer ones with the time to retry, and report
 unreachable after one retry. A session on a repository that is cloned already still starts
 when GitHub is unreachable, from the last fetched state, with a warning.
 
-Installation tokens are minted for exactly one repository and the permissions of the
-operation, reused for at most ten minutes, and given to git only through the environment of
-one command (`GIT_CONFIG_*`), never through arguments, git config, remote URLs, the database
-or logs:
+### Identity on GitHub
 
-| Operation                                 | Token                                                                        |
-| ----------------------------------------- | ---------------------------------------------------------------------------- |
-| listing an installation's repositories    | `metadata: read`, whole installation                                         |
-| clone and fetch of a mirror               | `contents: read`                                                             |
-| push by button                            | `contents: write` (+ `workflows: write` if workflow files changed)           |
-| create / read a pull request              | `pull_requests: write` + `contents: read` / `pull_requests: read`            |
-| merge a pull request (automerge, Claude)  | `pull_requests: write` + `contents: write`                                   |
-| create a repository                       | `administration: write`, fresh, revoked afterwards                           |
-| `#` references: issues, comments          | `issues: read` + `pull_requests: read`                                       |
-| `#` references: a pull request's diff     | `issues: read` + `pull_requests: read` + `contents: read`                    |
-| PR automation: reading state and feedback | `metadata`, `checks`, `statuses`, `pull_requests`, `actions`, `issues`: read |
-
-If the installation of a repository changed (app reinstalled), the current one is looked up
-and stored. Sessions never get installation tokens: git and `gh` in a session use the user's
-own credentials (see [Push and pull requests](#push-and-pull-requests)).
+Since the app acts as the owner, everything it does on GitHub carries the owner's login:
+pull requests it creates, merges, and Claude's replies on review threads. Everything the app
+posts itself (e.g. the replies of `reply_to_review_thread`) ends with the invisible marker
+`<!-- claude-remote-manager -->`. The PR automation does not count the app's own comments nor
+Claude's: comments with the marker, and comments by the owner's login written while a turn of
+the pull request's session ran (until 30 s after it ended; turn times are kept in
+`session_turns`), e.g. with `gh`. They start no autofix run and block no automerge; Claude
+sees them in its next turn anyway. Comments the owner writes outside turns count as before
+(write access). Resolving review threads after a reply (see
+[Push and pull requests](#push-and-pull-requests)) skips only the app's marked replies.
 
 ### Commit identity
 
@@ -1991,7 +1971,8 @@ Both work two ways:
 1. **By button** (session view, per repository): "Push" pushes the session branch (no force,
    set as upstream); "Create PR" creates a pull request with title, description, base branch
    and draft flag, pushing first when GitHub lacks the latest commit. The click is the user's
-   approval. Repositories registered by clone URL push with the server's own credentials;
+   approval. Repositories registered from GitHub push with the owner's GitHub token (see
+   [GitHub](#github)), those registered by clone URL with the server's own credentials;
    local projects have no remote (put them on GitHub first).
 2. **By Claude**: `git push` runs with the credentials of the user the sessions run as, like
    in a terminal: the user's git configuration (`~/.gitconfig`),
@@ -2001,22 +1982,23 @@ Both work two ways:
    The app sets no credential helper in clones; clones made by earlier versions lose the app's
    old one (it hid the user's) when their session's next Claude Code process starts. Pull
    requests come from the tool `create_pull_request` (repository, title, body, base branch,
-   draft), which never pushes and makes the pull request with the GitHub App, so the session
+   draft), which never pushes and makes the pull request with the owner's token, so the session
    shows it and the PR automation follows it. Claude may use `gh` as well. Review threads of
    the session's own pull requests (`record.pullRequests`)
    are answered with the tool `reply_to_review_thread` (repository, pull request, the REST ID
    of any review comment of the thread, a Markdown reply and/or `resolve`): the API posts
    the reply (`POST /repos/{owner}/{repo}/pulls/{number}/comments/{id}/replies`) and
    resolves the thread (GraphQL `resolveReviewThread`, the thread found through
-   `reviewThreads` by the comment's `databaseId`) with an installation token for exactly that
-   repository and `pull_requests: write`. Other pull requests are refused. It asks as the
+   `reviewThreads` by the comment's `databaseId`) with the owner's token; the reply ends with
+   the app's marker (see [Identity on GitHub](#identity-on-github)). Other pull requests are
+   refused. It asks as the
    permission mode says (the dialog shows the pull request, the comment, the reply and
    whether it resolves); during an Autofix run replies run unasked, resolving only after a
    push in this run since the thread's last comment (see Autofix runs above). Pull requests
    of the session are merged with the tool `merge_pull_request` (repository, pull request,
    optional `method`): the API merges exactly the head commit (`PUT .../pulls/{number}/merge`
    with `sha`; without `method` rebase, else squash, else a merge commit, as automerge does)
-   with an installation token for that repository, and records the merge at once. Where the
+   with the owner's token, and records the merge at once. Where the
    base branch requires a merge queue it adds the pull request to the queue instead and says
    so (see [Automerge](#automerge), merge queues); `method` does not apply then. Other pull
    requests are refused. It asks as the permission mode says (the dialog shows the pull
@@ -2039,8 +2021,8 @@ Both work two ways:
 state and counts ("Checks: 1 failed, 2 running, 5 passed") that opens the list of single
 checks (state, name, link to the details), failed first, then running. The API stores them
 per pull request (`PullRequestDto.checks`) and reads them when a pull request is created or
-read with a new head commit, on webhook deliveries about checks and statuses (debounced,
-skipped when the PR automation read them meanwhile), with the PR automation's own reads, and
+read with a new head commit or after a push (debounced, skipped when the PR automation read
+them meanwhile), with the PR automation's own reads, and
 every 30 s for sessions an active client shows: running checks for an hour after the commit's
 checks were first read, a commit without checks for 5 minutes, otherwise every 5 minutes.
 Neither check changes nor re-reading an unchanged pull request move the session up the list.
@@ -2066,14 +2048,10 @@ ask.
 ### Local projects on GitHub
 
 "Put on GitHub" (`POST /api/repositories/:id/github`) creates a repository and pushes the
-project's branches and tags there, or attaches an existing empty repository the app can
-access. Organizations: `POST /orgs/{org}/repos` with an installation token (Administration
-permission). Personal accounts: the app cannot create repositories there. GitHub's
-documentation lists `POST /user/repos` for installation tokens, but for this app GitHub
-answers `403` ("Rate Limit Exceeded", with
-`x-accepted-github-permissions: administration=write; repository_creation=write`). The form
-therefore offers creating only in organizations; for the personal account, create an empty
-repository on GitHub and attach it.
+project's branches and tags there, or attaches an existing empty repository the owner can
+access. It creates the repository as the owner, in their personal account
+(`POST /user/repos`) or in one of their organizations (`POST /orgs/{org}/repos`); the form
+offers both.
 
 ## PR automation
 
@@ -2141,37 +2119,15 @@ reads with `gh`) the permission mode is the only guard, as for `merge_pull_reque
 
 ### Where events come from
 
-GitHub's state is the source of truth: webhook deliveries and polling only say _when_ to look.
-A check (`PrAutomationService.check`) reads the pull request through the API with an
-installation token for that repository (`metadata`, `checks`, `statuses`, `pull_requests`,
-`actions`, `issues`: read), stores state and head commit, and acts. Checks of one pull request run one
-at a time; one asked for meanwhile runs afterwards.
+GitHub's state is the source of truth: polling only says _when_ to look; there are no
+webhooks. A check (`PrAutomationService.check`) reads the pull request through the API with
+the owner's token, stores state and head commit, and acts. Checks of one pull request run one
+at a time; one asked for meanwhile runs afterwards; reasons to check one pull request within
+15 s cause one check.
 
-- **Webhook** `POST /api/github/webhook` (the GitHub App's webhook, events `pull_request`,
-  `pull_request_review`, `pull_request_review_comment`, `pull_request_review_thread`
-  (resolved or unresolved threads, for automerge), `issue_comment` (only comments on
-  pull requests are followed), `check_run`, `check_suite`, `status`; `ping` is answered). It is the one route reachable without the Cloudflare Access
-  login, exempt from the Access check and from the request guard, and authenticated only by
-  its signature:
-  - without a secret (`GITHUB_WEBHOOK_SECRET_FILE` or `CRM_SECRET_GITHUB_WEBHOOK_SECRET`,
-    at least 16 characters; a configured but unusable secret stops the start) every delivery
-    is refused (503);
-  - the body is read raw, JSON only (415 otherwise), at most 1 MiB (413), and
-    `X-Hub-Signature-256` (`sha256=` and 64 hex digits) is compared with the HMAC-SHA256 of
-    exactly those bytes with `timingSafeEqual` before anything else is looked at (401 for a
-    missing, malformed or wrong signature);
-  - a delivery ID (`X-GitHub-Delivery`) seen before is not processed again (200), events the
-    automation does not use are acknowledged and ignored (202);
-  - what passed is only a signal: the repository ID and pull request numbers it names select
-    pull requests the app knows (open, with automation, or any open one for
-    `pull_request`), which are checked after 15 s (deliveries arriving together cause one
-    check). Text in the payload is never used. Session processes are refused on this route
-    like on the management API, and the secret is not passed to them (`CRM_SECRET_` variables
-    and the file's path are kept from child processes; a session running as the same user
-    can still read the file).
 - **Polling**: every open pull request with autofix or autoclose is checked every
-  `PR_POLL_INTERVAL_SECONDS` (default 120 s without webhook secret, 900 s as backstop with
-  one; `0` turns polling off), one after another. A check costs about six requests
+  `PR_POLL_INTERVAL_SECONDS` (default 120 s; `0` turns polling off), one after another. A
+  check costs about six requests
   (pull request, check runs, statuses, reviews, review comments, conversation comments) plus
   permission lookups
   (cached ten minutes) and logs of failed jobs; a rate limit pauses the automation until
@@ -2188,8 +2144,9 @@ at a time; one asked for meanwhile runs afterwards.
   whose permission on the repository is admin, maintain or write
   (`GET /repos/{owner}/{repo}/collaborators/{user}/permission`), or by a bot listed in
   `PR_TRUSTED_BOTS` (e.g. a reviewer bot; list only dedicated reviewer apps, not
-  `github-actions[bot]`, whose text any workflow can write); other bots (the app itself, Actions, other apps)
-  and everybody else never start a run. Approvals and empty reviews ask for nothing and start
+  `github-actions[bot]`, whose text any workflow can write); other bots (Actions, other apps)
+  and everybody else never start a run, nor do the app's own and Claude's comments under the
+  owner's login (see [Identity on GitHub](#identity-on-github)). Approvals and empty reviews ask for nothing and start
   no run; the text of an approval goes along as context of the next message.
 - **Coalescing**: one run handles everything that is current: all failed checks of the head
   commit and all new reviews and comments, also when a review comes with ten comments or both
@@ -2279,8 +2236,7 @@ Automerge works through autofix; turning it on turns autofix on, turning autofix
   when that turn ends.
 - **Refusals**: refusals that may pass by themselves (409, "Base branch was modified", "not
   mergeable" while GitHub computes mergeability, GitHub unreachable) are retried up to three
-  times, two minutes apart. When GitHub still refuses (conflict, branch protection, workflow
-  files the app may not merge), the head commit and GitHub's reason are stored, the history says so, the owner is
+  times, two minutes apart. When GitHub still refuses (conflict, branch protection), the head commit and GitHub's reason are stored, the history says so, the owner is
   notified once, and the session's ready message says it was refused. A new head commit, or
   turning automerge off and on, tries again.
 - **Merge queues**: where the base branch requires a merge queue (a branch rule or
@@ -2291,7 +2247,7 @@ Automerge works through autofix; turning it on turns autofix on, turning autofix
   pull request already in the queue stays where it is. The app stores the queued head commit
   (`merge_queued_sha`), and while it is set reads the entry with each read of the pull
   request (GraphQL `mergeQueueEntry`: place, state, the merge group's commit) and follows the
-  pull request by polling and webhooks even without autofix or autoclose. The view shows "In
+  pull request by polling even without autofix or autoclose. The view shows "In
   queue #2" and the history notes the enqueue; automerge does nothing more for that head
   commit and the session gets no ready message for it. The queue's merge is seen like any
   other merge (notification, autoclose, wake). When the queue removes it without merging it
@@ -2308,9 +2264,7 @@ Automerge works through autofix; turning it on turns autofix on, turning autofix
   it. Without autofix the history says so and the owner is notified
   ("Removed from merge queue"); without autofix Claude is also woken if it said it goes on by
   itself (after the end of a turn during which the removal came). Adding the same commit again
-  (with approval) makes an earlier removal moot. Whether the GitHub App needs the repository permission "Merge queues" for
-  `enqueuePullRequest` is not documented by GitHub; a refusal "not accessible by integration"
-  names it in the error.
+  (with approval) makes an earlier removal moot.
 - **Known limit (decided)**: green checks, no change requests and the resolved threads are
   the gate (approval is not needed), and the owner's own approval counts where reviews are
   required. Sessions run as the owner's user, with the owner's GitHub credentials (`gh`), so
@@ -2390,8 +2344,7 @@ when the run's turn ends; the view says so ("Ask (Autofix run)").
 
 ### Merge and close
 
-A merge or close (seen by a check, a webhook-triggered check, or the refresh when the session
-is opened) is handled once per pull request: the owner is notified
+A merge or close (seen by a check or the refresh when the session is opened) is handled once per pull request: the owner is notified
 (`notifyPullRequestClosed`, with what autoclose did), and with autoclose on and no open pull
 request left in the session, autoclose ends the session, stops its dev servers and removes
 each clone that has nothing that is not on GitHub: no uncommitted (modified, staged,
@@ -2403,24 +2356,6 @@ listing the files, commits and stash entries that would be lost (read when it op
 `GET …/clone-loss`), and deletes only after confirmation
 (`POST …/discard-clone` with `confirm: true`, finished sessions only). A session whose clones
 were removed cannot be resumed.
-
-### Setting it up at deployment
-
-1. Choose a random secret (e.g. `openssl rand -hex 32`), store it as a file readable only by
-   UID 1000 (`GITHUB_WEBHOOK_SECRET_FILE`, Compose secret `github-webhook-secret`).
-2. In the GitHub App's settings: Webhook active, URL
-   `https://<public host>/api/github/webhook`, content type `application/json`, the same
-   secret, SSL verification on. Subscribe to the events Check run, Check suite, Issue
-   comment, Pull request, Pull request review, Pull request review comment, Pull request
-   review thread and Status. Without Pull request review thread, a thread the owner resolves
-   is noticed with the next other event or poll.
-3. In Cloudflare Access: a Bypass policy (or a separate application with a Bypass policy) for
-   exactly the path `/api/github/webhook` of the public host, nothing else. Without it GitHub's
-   deliveries end at the Access login; polling still works then, at its slower backstop
-   interval.
-4. Check the delivery log on GitHub ("Recent Deliveries"): `ping` should answer 200.
-
-Without a webhook (no secret) everything works through polling every two minutes.
 
 ## Independent review
 
@@ -2598,7 +2533,9 @@ UI. CI builds the package and runs the VM tests.
 
 This listens on `127.0.0.1:8080` and keeps the app's state in `/var/lib/claude-remote-manager`,
 owned by `alice`. Sessions use `alice`'s Claude login: log in with `claude` as `alice` once, as
-for a terminal session. Open it through an SSH tunnel, or put a tunnel or proxy with
+for a terminal session. The app works on GitHub with `alice`'s `gh` login: run
+`gh auth login --insecure-storage` as `alice` once (see [GitHub](#github) and
+[The service](#the-service)). Open it through an SSH tunnel, or put a tunnel or proxy with
 authentication in front.
 
 ### Fuller configuration with Cloudflare Access and sops-nix
@@ -2609,8 +2546,6 @@ authentication in front.
   sops.secrets = {
     # Root-owned files are fine: systemd hands them to the service as
     # credentials.
-    "crm/github-app-key" = { };
-    "crm/github-webhook-secret" = { };
     "crm/ntfy-token" = { };
   };
 
@@ -2635,11 +2570,9 @@ authentication in front.
       accessAudiences = [ "<audience tag of the preview application>" ];
     };
 
-    github = {
-      appId = 123456;
-      privateKeyFile = config.sops.secrets."crm/github-app-key".path;
-      webhookSecretFile = config.sops.secrets."crm/github-webhook-secret".path;
-    };
+    # GitHub as alice (`gh auth login` as alice); a reviewer app's
+    # comments count like write access.
+    github.trustedBots = [ "my-reviewer[bot]" ];
     ntfy = {
       url = "https://ntfy.example.com";
       topic = "claude-sessions";
@@ -2668,7 +2601,7 @@ authentication in front.
 The module checks at evaluation time what the app would refuse at startup: a user the
 configuration does not define, root, Cloudflare Access without team domain or audience,
 previews behind Access without their own audience (or with one of the app's), ntfy without
-topic or token, a GitHub key without App ID, secret files in the Nix store or as relative paths.
+topic or token, secret files in the Nix store or as relative paths.
 
 ### Options
 
@@ -2691,9 +2624,8 @@ topic or token, a GitHub key without App ID, secret files in the Nix store or as
 | `preview.url`, `preview.accessAudiences`   | `null`, `[ ]`                    | `PREVIEW_URL`, `PREVIEW_ACCESS_AUD`                                      |
 | `ntfy.url`, `ntfy.topic`                   | `null`                           | `NTFY_URL`, `NTFY_TOPIC`                                                 |
 | `ntfy.tokenFile`                           | `null`                           | Secret file: ntfy token                                                  |
-| `github.appId`                             | `null`                           | `GITHUB_APP_ID`                                                          |
-| `github.privateKeyFile`                    | `null`                           | Secret file: the GitHub App's private key                                |
-| `github.webhookSecretFile`                 | `null`                           | Secret file: the webhook secret                                          |
+| `github.enable`                            | `true`                           | Work on GitHub with `user`'s `gh` login; `false` sets `GITHUB=off`       |
+| `github.package`                           | `pkgs.gh`                        | The GitHub CLI the app asks for the token (`GH_EXECUTABLE`)              |
 | `github.trustedBots`                       | `[ ]`                            | `PR_TRUSTED_BOTS`                                                        |
 | `vapid.privateKeyFile`                     | `null`                           | Secret file: own VAPID private key (otherwise generated into `db/`)      |
 | `vapid.publicKey`, `vapid.subject`         | `null`                           | `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`                                      |
@@ -2703,7 +2635,8 @@ topic or token, a GitHub key without App ID, secret files in the Nix store or as
 
 Removed in this version (evaluation fails with a hint): `sessionUser.create`,
 `sessionUser.group`, `sessionUser.home`, `sessionUser.extraGroups`, `sessionUser.writablePaths`,
-`hiddenPaths`, `claudeConfigDir`. `sessionUser.name` and `sessionUser.packages` are renamed to
+`hiddenPaths`, `claudeConfigDir`, `github.appId`, `github.privateKeyFile`,
+`github.webhookSecretFile`. `sessionUser.name` and `sessionUser.packages` are renamed to
 `user` and `packages` (with a warning). The `claude-remote-manager-claude` command is gone: log
 in with the user's own `claude`.
 
@@ -2759,6 +2692,9 @@ upgrade:
   `core.sshCommand` in `<dataDir>/git/gitconfig` (the API's `API_GIT_CONFIG_GLOBAL`).
 - **Configuration**: replace `sessionUser = { name = "alice"; create = false; }` by
   `user = "alice";`, move `sessionUser.packages` to `packages`, and drop the removed options.
+- **GitHub**: the GitHub App is gone; remove `github.appId`, `github.privateKeyFile` and
+  `github.webhookSecretFile` (and their secrets), and run `gh auth login` as `user` (see
+  [The service](#the-service)).
 
 ### Logging in to Claude
 
@@ -2781,6 +2717,11 @@ logged in there too.
   `NoNewPrivileges`, system call filter, `RestrictAddressFamilies` or `ProtectProc`, no hidden
   paths and no mount namespace: sessions use `sudo` (as far as the user may), devices,
   containers, the whole file system and all processes, and share `/tmp` with the user.
+- **GitHub**: the app uses `user`'s `gh` login (see [GitHub](#github)). Log in once as
+  `user` with `gh auth login`; the service has no login session and so no desktop keyring, so
+  the token must be readable without one: `gh auth login --insecure-storage` (the token in
+  `~/.config/gh/hosts.yml`), or a keyring the service can reach. Add the `workflow` scope
+  (`gh auth refresh -s workflow`); the Settings page names missing scopes.
 - **Session instructions**: `claude-md/nixos.md` (this machine: paths, NixOS, what a session
   may do) followed by `claude-md/core.md` (the shared part) and `extraInstructions`, in
   the Nix store and appended to Claude Code's system prompt of every session
@@ -2808,7 +2749,7 @@ Sessions get the service's environment (that of `user`; systemd sets `HOME`, `US
 - `LANG` and `LOCALE_ARCHIVE` from `i18n`, `TZ` from `time.timeZone`, `SSL_CERT_FILE` and
   `NIX_SSL_CERT_FILE` (the system's CA bundle), `DISABLE_AUTOUPDATER`, and whatever
   `environment` adds. Not the app's own configuration (`NODE_ENV`, `PORT`, the data
-  directories, `GITHUB_APP_ID`, the pointers to its secrets, `CREDENTIALS_DIRECTORY`,
+  directories, `GH_EXECUTABLE`, the pointers to its secrets, `CREDENTIALS_DIRECTORY`,
   `WEB_ROOT`, …): a session's `npm ci`
   would skip devDependencies, its dev servers would take the API's port, and a development
   API started in a session would open the service's database. No `CLAUDE_CONFIG_DIR` and no `GIT_CONFIG_GLOBAL`: Claude
@@ -2820,7 +2761,7 @@ Sessions get the service's environment (that of `user`; systemd sets `HOME`, `US
 
 **Git and GitHub**: session clones use the user's git configuration and credentials (see
 [Push and pull requests](#push-and-pull-requests)); the API's own git commands on mirrors use
-installation tokens and `<dataDir>/git/gitconfig`, so the user's URL rewrites or signing
+the owner's GitHub token (from `gh auth token`) and `<dataDir>/git/gitconfig`, so the user's URL rewrites or signing
 settings do not change them.
 
 ### Updating

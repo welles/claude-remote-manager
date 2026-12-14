@@ -7,7 +7,6 @@ import {
 } from '@claude-remote-manager/shared-types';
 import { GitHubApiError } from './github-errors';
 import { GitHubHttp } from './github-http';
-import type { GitHubPermissionSet } from './installation-tokens';
 import { GitHubService, type GitHubRepository } from './github.service';
 import { TtlCache } from './ttl-cache';
 
@@ -161,22 +160,21 @@ function toItem(repository: string, raw: RawIssue): IssueItem {
   };
 }
 
-/** No repository of the installations has this name. */
+/** No repository the owner can access has this name. */
 export class RepositoryNotAccessibleError extends Error {
   constructor(readonly repository: string) {
     super(
-      `The GitHub App cannot access ${repository} (not installed there, or the repository does not exist)`,
+      `Your GitHub account cannot access ${repository} (or it does not exist)`,
     );
     this.name = 'RepositoryNotAccessibleError';
   }
 }
 
 /**
- * Issues and pull requests of repositories the GitHub App can access, read
- * with installation tokens limited to one repository and to reading issues
- * and pull requests. Results are cached for {@link ISSUE_CACHE_MS}.
+ * Issues and pull requests of repositories the owner can access, read with
+ * their token. Results are cached for {@link ISSUE_CACHE_MS}.
  * Repository names are checked against GitHub's naming rules and looked up
- * in the installations' repository list before anything is requested, so a
+ * in the owner's repository list before anything is requested, so a
  * name in a message never makes the API call anything else.
  */
 @Injectable()
@@ -230,7 +228,7 @@ export class GitHubIssues {
     return this.recentCache.get(repository.fullName.toLowerCase(), async () => {
       const { data } = await this.http.request<RawIssue[]>({
         path: `/repos/${repoPath(repository.fullName)}/issues`,
-        token: await this.token(repository),
+        token: await this.token(),
         query: {
           state: 'all',
           sort: 'updated',
@@ -251,7 +249,7 @@ export class GitHubIssues {
       const terms = words.replace(/["\\]/g, ' ').trim();
       const { data } = await this.http.request<{ items: RawIssue[] }>({
         path: '/search/issues',
-        token: await this.token(repository),
+        token: await this.token(),
         query: {
           q: `repo:${repository.fullName} in:title ${terms}`,
           sort: 'updated',
@@ -267,7 +265,7 @@ export class GitHubIssues {
   item(repository: GitHubRepository, number: number): Promise<IssueItem> {
     const key = `${repository.fullName.toLowerCase()}#${number}`;
     return this.itemCache.get(key, async () => {
-      const token = await this.token(repository);
+      const token = await this.token();
       const { data } = await this.http.request<RawIssue>({
         path: `/repos/${repoPath(repository.fullName)}/issues/${number}`,
         token,
@@ -306,7 +304,7 @@ export class GitHubIssues {
   ): Promise<IssueComments> {
     const key = `${repository.fullName.toLowerCase()}#${item.number}@${item.updatedAt}`;
     return this.commentCache.get(key, async () => {
-      const token = await this.token(repository);
+      const token = await this.token();
       const base = `/repos/${repoPath(repository.fullName)}`;
       const [comments, reviewComments, reviews] = await Promise.all([
         this.latest<RawComment>(
@@ -382,7 +380,7 @@ export class GitHubIssues {
     const key = `${repository.fullName.toLowerCase()}#${item.number}@${item.updatedAt}`;
     return this.diffCache.get(key, async () => {
       // GitHub renders a diff only for a token that can read the code.
-      const token = await this.token(repository, { contents: 'read' });
+      const token = await this.token();
       const path = `/repos/${repoPath(repository.fullName)}/pulls/${item.number}`;
       try {
         const { data } = await this.http.request<string>({
@@ -426,17 +424,8 @@ export class GitHubIssues {
     });
   }
 
-  private async token(
-    repository: GitHubRepository,
-    extra: GitHubPermissionSet = {},
-  ): Promise<string> {
-    return (
-      await this.github.repositoryToken(
-        repository.installationId,
-        repository.id,
-        { issues: 'read', pull_requests: 'read', ...extra },
-      )
-    ).token;
+  private token(): Promise<string> {
+    return this.github.token();
   }
 
   /**

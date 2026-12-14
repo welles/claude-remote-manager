@@ -98,15 +98,15 @@ export interface AppConfig {
    * not configured: sessions with repositories are refused then.
    */
   gitIdentity: GitIdentity | null;
-  /** GitHub App; `null` when not configured. */
-  github: GitHubAppConfig | null;
+  /** GitHub as the owner (their `gh` login); `null`: GitHub is off. */
+  github: GitHubConfig | null;
   /** How session processes are started, see ProcessIsolation. */
   isolation: ProcessIsolation;
   /** How requests are authenticated, see Authenticator. */
   auth: AuthConfig;
   /** Notifications (Web Push, ntfy). */
   notifications: NotificationsConfig;
-  /** PR automation: webhook and polling. */
+  /** PR automation: polling. */
   prAutomation: PrAutomationConfig;
   /** Previews of dev servers; `null` when `PREVIEW_URL` is not set. */
   previews: PreviewConfig | null;
@@ -134,18 +134,11 @@ export interface PreviewConfig {
   accessAudiences: string[];
 }
 
-/**
- * Where the PR automation learns about pull requests: GitHub webhooks of
- * the GitHub App (signed with a secret that is not part of this object,
- * see `pr-automation/webhook-secret.ts`) and polling.
- */
+/** How the PR automation learns about pull requests: by polling. */
 export interface PrAutomationConfig {
-  /** File with the webhook secret; `null` to read the secret variable. */
-  webhookSecretFile: string | null;
   /**
    * How often open pull requests with automation are read from GitHub; 0
-   * turns polling off. `null`: 2 minutes without a webhook secret, 15
-   * minutes (as backstop for lost deliveries) with one.
+   * turns polling off. `null`: 2 minutes.
    */
   pollIntervalMs: number | null;
   /**
@@ -155,9 +148,6 @@ export interface PrAutomationConfig {
    */
   trustedBots: string[];
 }
-
-/** Secret variable with the GitHub webhook secret, as alternative to a file. */
-export const WEBHOOK_SECRET_VARIABLE = 'CRM_SECRET_GITHUB_WEBHOOK_SECRET';
 
 /**
  * Configuration of the notifications. Secrets (the ntfy token, the VAPID
@@ -204,17 +194,12 @@ export const VAPID_PRIVATE_KEY_VARIABLE = 'CRM_SECRET_VAPID_PRIVATE_KEY';
 export const ENVIRONMENT_KEY_VARIABLE = 'CRM_SECRET_ENVIRONMENT_KEY';
 
 /**
- * GitHub App settings. The private key itself is not part of the
- * configuration object: it is read from `privateKeyFile` or from the
- * secret variable `CRM_SECRET_GITHUB_APP_PRIVATE_KEY` (see
- * github/github-app-credentials.ts), so it cannot end up in logs or dumps
- * of the configuration.
+ * GitHub access: the app asks `gh auth token` for the owner's token (the
+ * user the service runs as must be logged in with `gh auth login`).
  */
-export interface GitHubAppConfig {
-  /** App ID (numeric), used as JWT issuer. */
-  appId: string;
-  /** File with the PEM private key; `null` to read it from the secret variable. */
-  privateKeyFile: string | null;
+export interface GitHubConfig {
+  /** The `gh` executable (`GH_EXECUTABLE`, default `gh` on the PATH). */
+  ghExecutable: string;
 }
 
 /** The Angular dev server, allowed outside production. */
@@ -252,9 +237,9 @@ export function loadAppConfig(env: Env = process.env): AppConfig {
   const workspaceDir = dir('WORKSPACE_DIR', 'workspace');
   const port = value('PORT') ?? '3000';
   const claudeConfigDir = value('CLAUDE_CONFIG_DIR');
-  const appId = value('GITHUB_APP_ID');
-  if (appId !== undefined && !/^\d+$/.test(appId)) {
-    throw new Error('GITHUB_APP_ID must be the numeric App ID');
+  const githubSetting = value('GITHUB') ?? 'on';
+  if (githubSetting !== 'on' && githubSetting !== 'off') {
+    throw new Error('GITHUB must be on or off');
   }
   const dbDir = resolve(value('DB_DIR') ?? 'data/db');
   const auth = loadAuth(value);
@@ -306,14 +291,10 @@ export function loadAppConfig(env: Env = process.env): AppConfig {
       value('ENVIRONMENT_FILES_DIR') ?? join(tmpdir(), 'crm-environment-files'),
     ),
     gitIdentity: loadGitIdentity(value),
-    github: appId
-      ? {
-          appId,
-          privateKeyFile: value('GITHUB_APP_PRIVATE_KEY_FILE')
-            ? resolve(value('GITHUB_APP_PRIVATE_KEY_FILE') as string)
-            : null,
-        }
-      : null,
+    github:
+      githubSetting === 'on'
+        ? { ghExecutable: value('GH_EXECUTABLE') ?? 'gh' }
+        : null,
     isolation: value('SESSION_PATH')
       ? { sessionPath: value('SESSION_PATH') }
       : {},
@@ -471,7 +452,6 @@ export const MIN_POLL_INTERVAL_SECONDS = 30;
 function loadPrAutomation(
   value: (name: string) => string | undefined,
 ): PrAutomationConfig {
-  const file = value('GITHUB_WEBHOOK_SECRET_FILE');
   const interval = value('PR_POLL_INTERVAL_SECONDS');
   let pollIntervalMs: number | null = null;
   if (interval !== undefined) {
@@ -495,7 +475,6 @@ function loadPrAutomation(
     }
   }
   return {
-    webhookSecretFile: file ? resolve(file) : null,
     pollIntervalMs,
     trustedBots,
   };
@@ -639,7 +618,6 @@ export function testAppConfig(
       vapid: { publicKey: null, privateKeyFile: null, subject: null },
     },
     prAutomation: {
-      webhookSecretFile: null,
       pollIntervalMs: 0,
       trustedBots: [],
     },

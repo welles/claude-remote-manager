@@ -85,11 +85,9 @@ describe('PullRequestChecksService', () => {
     await harness.start();
     const repository = await harness.addRepository('alice', 'app');
     repositoryId = repository.id;
-    const installation = harness.github.addInstallation('alice');
-    remote = harness.github.addRepository(installation, 'app');
+    remote = harness.github.addRepository('alice', 'app');
     harness.repositoryRecords.update(repository.id, {
       githubRepositoryId: remote.id,
-      githubInstallationId: installation.id,
     });
     harness.github.headSha = (_, head) =>
       execFileSync('git', ['rev-parse', `refs/heads/${head}`], {
@@ -244,7 +242,7 @@ describe('PullRequestChecksService', () => {
     expect(checkReads()).toBe(reads);
   });
 
-  it('reads the checks of the named pull requests on a webhook delivery', async () => {
+  it('reads the checks of a pull request when asked to', async () => {
     const { pull, head } = await sessionWithPullRequest();
     await waitFor(() => checksOf(pull) !== null);
     expect(checksOf(pull)?.checks).toEqual([]);
@@ -257,10 +255,7 @@ describe('PullRequestChecksService', () => {
         app: 'github-actions',
       },
     ]);
-    checks.onDelivery(remote.id, [pull.number + 1]);
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(checksOf(pull)?.checks).toEqual([]);
-    checks.onDelivery(remote.id, [pull.number]);
+    checks.schedule(pull.id);
     await waitFor(() => checksOf(pull)?.checks.length === 1);
     expect(checksOf(pull)?.checks[0]).toMatchObject({
       name: 'lint',
@@ -298,11 +293,11 @@ describe('PullRequestChecksService', () => {
     expect(checksOf(pull)?.checks[0].name).toBe('new');
   });
 
-  it('skips a delivery read when the automation stored newer checks meanwhile', async () => {
+  it('skips a scheduled read when the automation stored newer checks meanwhile', async () => {
     const { pull, head } = await sessionWithPullRequest();
     await waitFor(() => checksOf(pull) !== null);
     const reads = checkReads();
-    checks.onDelivery(remote.id);
+    checks.schedule(pull.id);
     checks.store(
       pull.id,
       head,
@@ -314,12 +309,12 @@ describe('PullRequestChecksService', () => {
     expect(checksOf(pull)?.checks[0].name).toBe('auto');
   });
 
-  it('reads once for a burst of deliveries (statuses name no pull request)', async () => {
+  it('reads once for a burst of requests', async () => {
     const { pull } = await sessionWithPullRequest();
     await waitFor(() => checksOf(pull) !== null);
     const reads = checkReads();
     for (let i = 0; i < 5; i++) {
-      checks.onDelivery(remote.id);
+      checks.schedule(pull.id);
     }
     await waitFor(() => checkReads() > reads);
     await new Promise((resolve) => setTimeout(resolve, 60));

@@ -5,8 +5,7 @@
  *
  * Secrets are recognized two ways:
  * - by prefix: every variable starting with `CRM_SECRET_` is a secret. New
- *   secrets of the app (GitHub App key, webhook secret, ntfy token, VAPID
- *   key, ...) must use this prefix; then a forgotten registration below
+ *   secrets of the app (ntfy token, VAPID key, ...) must use this prefix; then a forgotten registration below
  *   still keeps them away from child processes;
  * - by name: {@link SECRET_VARIABLES} lists secrets whose names are given
  *   by others (e.g. Claude Code's own variables).
@@ -60,7 +59,7 @@ export function childEnvironment(
  * it: a session's `npm ci` would skip devDependencies under
  * `NODE_ENV=production`, its dev servers would take the API's `PORT`, and
  * a development API started in a session would open the production
- * database and act as the GitHub App.
+ * database.
  */
 export const APP_CONFIG_VARIABLES: ReadonlySet<string> = new Set([
   'NODE_ENV',
@@ -90,7 +89,8 @@ export const APP_CONFIG_VARIABLES: ReadonlySet<string> = new Set([
   'INTERNAL_API_URL',
   'ALLOWED_HOSTS',
   'ALLOWED_ORIGINS',
-  'GITHUB_APP_ID',
+  'GITHUB',
+  'GH_EXECUTABLE',
   'NTFY_URL',
   'NTFY_TOPIC',
   'VAPID_PUBLIC_KEY',
@@ -100,8 +100,6 @@ export const APP_CONFIG_VARIABLES: ReadonlySet<string> = new Set([
   'LEGACY_CLAUDE_CONFIG_DIR',
   'CREDENTIALS_DIRECTORY',
   // Pointers to the app's secrets (the secrets themselves are filtered).
-  'GITHUB_APP_PRIVATE_KEY_FILE',
-  'GITHUB_WEBHOOK_SECRET_FILE',
   'NTFY_TOKEN_FILE',
   'VAPID_PRIVATE_KEY_FILE',
   'ENVIRONMENT_KEY_FILE',

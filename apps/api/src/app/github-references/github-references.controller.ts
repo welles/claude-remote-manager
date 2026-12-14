@@ -13,8 +13,8 @@ import { GitHubReferencesService } from './github-references.service';
 
 /**
  * Issues and pull requests for `#` references in the input: suggestions
- * and the preview of a chip. Only repositories the GitHub App's
- * installations can access are asked.
+ * and the preview of a chip. Only repositories the owner can access are
+ * asked.
  */
 @Controller('github/references')
 export class GitHubReferencesController {

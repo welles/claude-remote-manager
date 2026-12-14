@@ -67,8 +67,8 @@ describe('ProcessLauncher', () => {
       PORT: '8080',
       DB_DIR: '/var/lib/crm/db',
       WORKSPACE_DIR: '/var/lib/crm/workspace',
-      GITHUB_APP_ID: '1',
-      GITHUB_APP_PRIVATE_KEY_FILE: '/run/credentials/x/github-app-key',
+      GITHUB: 'on',
+      GH_EXECUTABLE: '/run/current-system/sw/bin/gh',
       CREDENTIALS_DIRECTORY: '/run/credentials/x',
       WEB_ROOT: '/nix/store/x-web',
       CLAUDE_CODE_OAUTH_TOKEN: 'token',
@@ -77,10 +77,14 @@ describe('ProcessLauncher', () => {
       SOPS_AGE_KEY_FILE: '/home/u/.config/sops/age/keys.txt',
     };
     expect(
-      launcher.environment('session', {}, {
-        base,
-        keep: ['CLAUDE_CODE_OAUTH_TOKEN'],
-      }),
+      launcher.environment(
+        'session',
+        {},
+        {
+          base,
+          keep: ['CLAUDE_CODE_OAUTH_TOKEN'],
+        },
+      ),
     ).toEqual({
       HOME: '/home/u',
       CLAUDE_CODE_OAUTH_TOKEN: 'token',

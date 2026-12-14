@@ -77,7 +77,7 @@ export function remoteBranchState(branch: RemoteBranch): string {
   }
   const unknown = branch.pullRequestsChecked
     ? ''
-    : ' Open pull or merge requests could not be checked (no GitHub App).';
+    : ' Open pull or merge requests could not be checked (GitHub is not usable).';
   if (branch.mergedBy !== null) {
     return `Merged by pull request #${branch.mergedBy}; deleting it loses nothing.`;
   }

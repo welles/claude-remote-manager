@@ -35,7 +35,7 @@ export interface MirrorState {
 export interface MirrorUpdateOptions {
   /**
    * Credentials for the network commands, obtained right before they run
-   * (e.g. a fresh installation token); `null` uses git's own (SSH key,
+   * (e.g. the owner's GitHub token); `null` uses git's own (SSH key,
    * credential helper of the API's environment).
    */
   auth?: () => Promise<GitAuth | null>;
@@ -595,8 +595,7 @@ export class GitService {
 
   /**
    * Whether the commits between `base` (or the root) and `head` change
-   * files under `.github/workflows` (pushing them needs the `workflows`
-   * permission on GitHub).
+   * files under `.github/workflows`.
    */
   async changesWorkflows(
     path: string,
@@ -627,15 +626,14 @@ export class GitService {
    * arguments. The session's commits are brought into the mirror first, as
    * a bundle the session user writes from the clone; the push itself runs
    * in the mirror as the API, so the credentials never reach a process of
-   * the session. `auth` gets whether the commits change workflow files.
-   * Returns the pushed commit.
+   * the session. Returns the pushed commit.
    */
   async pushSessionBranch(options: {
     mirrorPath: string;
     clonePath: string;
     branch: string;
     baseCommit: string | null;
-    auth: (changesWorkflows: boolean) => Promise<GitAuth | null>;
+    auth: () => Promise<GitAuth | null>;
     /** Force, but only over this commit of the remote branch. */
     lease?: string;
   }): Promise<string> {
@@ -661,15 +659,7 @@ export class GitService {
         `+${temporary}`,
       );
       try {
-        const workflows = await this.changesWorkflows(
-          mirrorPath,
-          commit,
-          baseCommit && (await this.hasCommit(mirrorPath, baseCommit))
-            ? baseCommit
-            : null,
-          { mirror: true },
-        );
-        const auth = await options.auth(workflows);
+        const auth = await options.auth();
         await this.git(
           mirrorPath,
           [

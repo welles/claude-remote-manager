@@ -110,13 +110,10 @@ pkgs.testers.runNixOSTest {
           Type = "oneshot";
           RemainAfterExit = true;
         };
-        path = [ pkgs.openssl ];
         script = ''
           install -d -m 0755 /run/secrets/crm
           (
             umask 0377
-            openssl genrsa -out /run/secrets/crm/github-app-key 2048
-            echo "webhook-secret-0123456789abcdef" > /run/secrets/crm/github-webhook-secret
             echo "ntfy-token-SECRET-1f2e3d4c" > /run/secrets/crm/ntfy-token
           )
           cat > ${home}/.gitconfig <<'EOF'
@@ -159,11 +156,6 @@ pkgs.testers.runNixOSTest {
         gitAuthor = {
           name = "Test Owner";
           email = "owner@example.com";
-        };
-        github = {
-          appId = 12345;
-          privateKeyFile = "/run/secrets/crm/github-app-key";
-          webhookSecretFile = "/run/secrets/crm/github-webhook-secret";
         };
         ntfy = {
           url = "http://127.0.0.1:9";
@@ -282,7 +274,7 @@ pkgs.testers.runNixOSTest {
               assert not any(n.startswith(forbidden) for n in names), f"{forbidden} reached the session"
           assert "ntfy-token-SECRET" not in env, "a secret value reached the session"
           # Nor the API's own configuration (npm, dev servers, a dev API).
-          for forbidden in ("NODE_ENV", "PORT", "DB_DIR", "WORKSPACE_DIR", "CREDENTIALS_DIRECTORY", "GITHUB_APP_ID"):
+          for forbidden in ("NODE_ENV", "PORT", "DB_DIR", "WORKSPACE_DIR", "CREDENTIALS_DIRECTORY", "GH_EXECUTABLE"):
               assert forbidden not in names, f"{forbidden} reached the session"
           assert "SSL_CERT_FILE" in names, "the CA bundle is missing in the session"
           assert f"HOME={HOME}" in env and f"USER={USER}" in env, "HOME or USER"

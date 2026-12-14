@@ -28,16 +28,14 @@ describe('authentication', () => {
       { auth },
       {
         configure: (builder) =>
-          builder
-            .overrideProvider(Authenticator)
-            .useValue(
-              new Authenticator(
-                auth,
-                access.verifier(),
-                () => peer,
-                (inode) => inode === SESSION_INODE,
-              ),
+          builder.overrideProvider(Authenticator).useValue(
+            new Authenticator(
+              auth,
+              access.verifier(),
+              () => peer,
+              (inode) => inode === SESSION_INODE,
             ),
+          ),
       },
     );
   });
@@ -123,10 +121,10 @@ describe('authentication', () => {
     expect(
       (await postJson(app.port, '/api/sessions/x/autofix/stop', {})).status,
     ).toBe(401);
-    // The webhook needs no Access token: its signature is checked instead
-    // (no secret configured here, so it refuses everything).
-    const webhook = await postJson(app.port, '/api/github/webhook', {});
-    expect(webhook.status).toBe(503);
+    // The former GitHub webhook is not exempt any more.
+    expect((await postJson(app.port, '/api/github/webhook', {})).status).toBe(
+      401,
+    );
     expect((await get('/api/github/webhook')).status).toBe(401);
   });
 
@@ -180,13 +178,11 @@ describe('authentication', () => {
       ['DELETE', '/api/notifications/push-subscriptions/x'],
       ['POST', '/api/notifications/test'],
       ['POST', '/api/notifications/approval-actions'],
-      // PR automation: switches, stopping a run, kept clones, and the
-      // webhook (sessions never get its secret; they may not even try).
+      // PR automation: switches, stopping a run, kept clones.
       ['PATCH', '/api/sessions/x/pull-requests/1/automation'],
       ['POST', '/api/sessions/x/autofix/stop'],
       ['GET', '/api/sessions/x/repositories/y/clone-loss'],
       ['POST', '/api/sessions/x/repositories/y/discard-clone'],
-      ['POST', '/api/github/webhook'],
       // Managing sessions: cleanup, archive, delete, search, statistics,
       // leftovers in the workspace.
       ['GET', '/api/sessions?archived=only'],

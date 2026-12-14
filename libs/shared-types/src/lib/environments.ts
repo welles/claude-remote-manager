@@ -34,10 +34,9 @@ export const RESERVED_ENVIRONMENT_VARIABLES: readonly string[] = [
 ];
 
 /**
- * GitHub tokens: `gh` in sessions uses a read-only token of the GitHub App
- * (and git a credential helper); a token of the environment would replace
- * it depending on the session, and with it the guarantee that sessions
- * cannot approve or merge. A token under another name can still be passed
+ * GitHub tokens: `gh` and git in sessions use the user's own login; a token
+ * of the environment would silently replace it depending on the session
+ * (another account on GitHub). A token under another name can still be passed
  * on purpose, e.g. `GH_TOKEN=$GITHUB_PAT gh …`.
  */
 export const GITHUB_TOKEN_VARIABLES: readonly string[] = [

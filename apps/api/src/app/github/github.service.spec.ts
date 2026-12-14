@@ -1,10 +1,19 @@
 import type { Logger } from '@nestjs/common';
-import { GitHubAppCredentials } from './github-app-credentials';
-import { GitHubRateLimitError } from './github-errors';
+import { APP_MARKER } from './app-marker';
+import {
+  GitHubNotConfiguredError,
+  GitHubRateLimitError,
+} from './github-errors';
 import { GitHubHttp } from './github-http';
-import { GitHubService, githubFullName, mergeConflict } from './github.service';
-import { InstallationTokens } from './installation-tokens';
-import { FakeGitHub } from './testing/fake-github';
+import {
+  GitHubService,
+  githubFullName,
+  LIST_CACHE_MS,
+  mergeConflict,
+  missingScopes,
+} from './github.service';
+import { GitHubToken } from './github-token';
+import { FAKE_TOKEN, FakeGitHub } from './testing/fake-github';
 
 describe('GitHubService', () => {
   let github: FakeGitHub;
@@ -13,309 +22,292 @@ describe('GitHubService', () => {
     github = new FakeGitHub();
   });
 
-  it('reports that GitHub is not configured', async () => {
-    const credentials = GitHubAppCredentials.load(null, {});
-    const http = new GitHubHttp(github.fetch);
-    const service = new GitHubService(
-      credentials,
-      http,
-      new InstallationTokens(credentials, http),
-    );
-    expect(await service.status()).toMatchObject({
+  it('reports that GitHub is off', async () => {
+    const service = new GitHubService(null, new GitHubHttp(github.fetch));
+    expect(service.configured).toBe(false);
+    expect(await service.status()).toEqual({
       configured: false,
-      problem: 'GITHUB_APP_ID is not set',
-      installations: [],
+      problem: 'GitHub is off',
+      login: null,
+      scopes: null,
+      missingScopes: [],
+      accounts: [],
+      repositoryCount: null,
+      error: null,
     });
-    expect(() => service.listing()).toThrow('not configured');
+    expect(() => service.listing()).toThrow('GitHub is off');
+    await expect(service.token()).rejects.toThrow('GitHub is off');
     expect(github.requests).toHaveLength(0);
   });
 
-  it('lists repositories of all installations, page by page', async () => {
-    github.pageSize = 2;
-    const user = github.addInstallation('alice');
-    const org = github.addInstallation('acme', 'Organization');
-    for (const name of ['zeta', 'alpha', 'beta']) {
-      github.addRepository(user, name);
-    }
-    github.addRepository(org, 'Gamma', { private: false });
-    const listing = await github.service.listing();
-    expect(
-      listing.repositories.map((repository) => repository.fullName),
-    ).toEqual(['acme/Gamma', 'alice/alpha', 'alice/beta', 'alice/zeta']);
-    expect(listing.repositories[0]).toMatchObject({
-      installationId: org.id,
-      private: false,
-      defaultBranch: 'main',
-    });
-    expect(listing.counts.get(user.id)).toBe(3);
-    // Two pages for alice, one for acme.
-    expect(
-      github.requestsTo('GET', /^\/installation\/repositories$/),
-    ).toHaveLength(3);
-    // Listing tokens can read metadata only.
-    for (const token of github.tokens) {
-      expect(token.permissions).toEqual({ metadata: 'read' });
-    }
-  });
-
-  it('caches the listing briefly', async () => {
-    github.addRepository(github.addInstallation('alice'), 'one');
+  it("uses the owner's token for every request", async () => {
+    github.addRepository('alice', 'app');
+    expect(await github.service.token()).toBe(FAKE_TOKEN);
     await github.service.listing();
-    await github.service.listing();
-    expect(github.requestsTo('GET', /^\/app\/installations$/)).toHaveLength(1);
-    await github.service.listing(true);
-    expect(github.requestsTo('GET', /^\/app\/installations$/)).toHaveLength(2);
+    await github.service.accounts();
+    expect(github.requests.length).toBeGreaterThan(0);
+    expect(github.requests.every((request) => request.auth === 'owner')).toBe(
+      true,
+    );
+    // Read once, then cached.
+    expect(github.tokenReads).toBe(1);
   });
 
-  it('keeps listing other installations when one fails', async () => {
-    const broken = github.addInstallation('broken');
-    github.addRepository(github.addInstallation('alice'), 'one');
-    github.intercept = (request) =>
-      request.path === `/app/installations/${broken.id}/access_tokens`
-        ? new Response(
-            JSON.stringify({ message: 'This installation has been suspended' }),
-            { status: 403 },
-          )
-        : undefined;
-    const listing = await github.service.listing();
-    expect(
-      listing.repositories.map((repository) => repository.fullName),
-    ).toEqual(['alice/one']);
-    expect(listing.errors.get(broken.id)).toContain('suspended');
-    const status = await github.service.status();
-    expect(status).toMatchObject({
-      configured: true,
-      appSlug: 'test-app',
-      installUrl: 'https://github.com/apps/test-app/installations/new',
-    });
-    expect(status.installations).toEqual([
-      expect.objectContaining({
-        account: 'broken',
-        repositoryCount: null,
-        error: expect.stringContaining('suspended'),
-      }),
-      expect.objectContaining({
-        account: 'alice',
-        repositoryCount: 1,
-        error: null,
-      }),
-    ]);
-  });
-
-  describe("the app's setup", () => {
-    it('reports nothing missing when the app has every permission', async () => {
-      github.addInstallation('alice');
-      github.service.expectsWebhook = true;
-      const status = await github.service.status();
-      expect(status.setup).toEqual({
-        permissions: [],
-        events: [],
-        webhook: true,
-      });
-      expect(status.installations[0]).toMatchObject({
-        missingPermissions: [],
-        missingEvents: [],
-      });
-    });
-
-    it('reports permissions and events the app lacks, and what installations have not accepted', async () => {
-      const alice = github.addInstallation('alice');
-      github.addInstallation('acme', 'Organization');
-      // No Actions permission, Contents only read.
-      const { actions: _actions, ...withoutActions } = github.appPermissions;
-      github.appPermissions = { ...withoutActions, contents: 'read' };
-      github.appEvents = github.appEvents.filter(
-        (event) => event !== 'pull_request_review_thread',
-      );
-      // alice has not accepted the new checks permission and an event yet.
-      alice.permissions = { ...github.appPermissions };
-      delete alice.permissions['checks'];
-      alice.events = github.appEvents.filter((event) => event !== 'status');
-      github.service.expectsWebhook = true;
-
-      const status = await github.service.status();
-      expect(status.setup).toEqual({
-        permissions: [
-          {
-            permission: 'contents',
-            needed: 'write',
-            granted: 'read',
-            usedFor: expect.any(String),
-          },
-          {
-            permission: 'actions',
-            needed: 'read',
-            granted: null,
-            usedFor: expect.any(String),
-          },
+  describe('accounts', () => {
+    it("reads the owner's login, scopes and organizations", async () => {
+      github.addOrganization('zeta-org');
+      github.addOrganization('Acme');
+      github.scopes = 'repo, workflow,read:org';
+      expect(await github.service.accounts()).toEqual({
+        login: 'alice',
+        scopes: ['repo', 'workflow', 'read:org'],
+        accounts: [
+          { login: 'alice', type: 'User' },
+          { login: 'Acme', type: 'Organization' },
+          { login: 'zeta-org', type: 'Organization' },
         ],
-        events: ['pull_request_review_thread'],
-        webhook: true,
       });
-      // The app's own gaps are not repeated per installation.
-      expect(status.installations).toEqual([
-        expect.objectContaining({
-          account: 'alice',
-          missingPermissions: [
-            expect.objectContaining({ permission: 'checks', granted: null }),
-          ],
-          missingEvents: ['status'],
-        }),
-        expect.objectContaining({
-          account: 'acme',
-          missingPermissions: [],
-          missingEvents: [],
-        }),
-      ]);
     });
 
-    it('counts too low access as missing, and admin as enough', async () => {
-      const alice = github.addInstallation('alice');
-      github.appPermissions = { ...github.appPermissions, contents: 'admin' };
-      alice.permissions = { ...github.appPermissions, pull_requests: 'read' };
-      const status = await github.service.status();
-      expect(status.setup?.permissions).toEqual([]);
-      expect(status.installations[0].missingPermissions).toEqual([
-        expect.objectContaining({
-          permission: 'pull_requests',
-          needed: 'write',
-          granted: 'read',
-        }),
-      ]);
+    it('reports no scopes when GitHub sends no header (fine-grained token)', async () => {
+      github.scopes = null;
+      expect((await github.service.accounts()).scopes).toBeNull();
     });
 
-    it('reads GitHub again on refresh, after the app settings were fixed', async () => {
-      github.addInstallation('alice');
-      const { actions: _actions, ...withoutActions } = github.appPermissions;
-      github.appPermissions = withoutActions;
-      expect((await github.service.status()).setup?.permissions).toHaveLength(
-        1,
-      );
-      github.appPermissions = { ...withoutActions, actions: 'read' };
-      // Cached without refresh, read again with it.
-      expect((await github.service.status()).setup?.permissions).toHaveLength(
-        1,
-      );
-      expect((await github.service.status(true)).setup?.permissions).toEqual(
-        [],
-      );
+    it('reads all pages of organizations', async () => {
+      github.pageSize = 2;
+      for (const org of ['a', 'b', 'c']) {
+        github.addOrganization(org);
+      }
+      expect(
+        (await github.service.accounts()).accounts.map(
+          (account) => account.login,
+        ),
+      ).toEqual(['alice', 'a', 'b', 'c']);
+      expect(github.requestsTo('GET', /^\/user\/orgs$/)).toHaveLength(2);
     });
 
-    it('keeps the setup report when the installations cannot be read', async () => {
-      github.addInstallation('alice');
-      github.appPermissions = { ...github.appPermissions, issues: 'none' };
+    it('caches the accounts briefly, and not a failure', async () => {
+      let now = 1_000_000;
+      const service = new GitHubService(github.tokens, github.http, () => now);
+      await service.accounts();
+      await service.accounts();
+      expect(github.requestsTo('GET', /^\/user$/)).toHaveLength(1);
+      now += LIST_CACHE_MS + 1;
+      await service.accounts();
+      expect(github.requestsTo('GET', /^\/user$/)).toHaveLength(2);
+      await service.accounts(true);
+      expect(github.requestsTo('GET', /^\/user$/)).toHaveLength(3);
+
       github.intercept = (request) =>
-        request.path === '/app/installations'
+        request.path === '/user'
           ? new Response(JSON.stringify({ message: 'Server Error' }), {
               status: 500,
             })
           : undefined;
+      await expect(service.accounts(true)).rejects.toThrow();
+      github.intercept = null;
+      expect((await service.accounts()).login).toBe('alice');
+    });
+  });
+
+  describe('listing', () => {
+    it('lists every repository the owner can access, page by page', async () => {
+      github.pageSize = 2;
+      for (const name of ['zeta', 'alpha', 'beta']) {
+        github.addRepository('alice', name);
+      }
+      github.addRepository('acme', 'Gamma', {
+        private: false,
+        description: 'A tool',
+        archived: true,
+      });
+      const listing = await github.service.listing();
+      expect(
+        listing.repositories.map((repository) => repository.fullName),
+      ).toEqual(['acme/Gamma', 'alice/alpha', 'alice/beta', 'alice/zeta']);
+      expect(listing.repositories[0]).toEqual({
+        id: expect.any(Number),
+        owner: 'acme',
+        name: 'Gamma',
+        fullName: 'acme/Gamma',
+        private: false,
+        archived: true,
+        defaultBranch: 'main',
+        description: 'A tool',
+        pushedAt: '2026-01-01T00:00:00Z',
+        htmlUrl: 'https://github.com/acme/Gamma',
+      });
+      const requests = github.requestsTo('GET', /^\/user\/repos$/);
+      expect(requests).toHaveLength(2);
+      expect(requests[0].query.get('affiliation')).toBe(
+        'owner,collaborator,organization_member',
+      );
+    });
+
+    it('lists a repository GitHub returns twice once', async () => {
+      const repository = github.addRepository('alice', 'app');
+      github.repositories.push(repository);
+      expect((await github.service.listing()).repositories).toHaveLength(1);
+    });
+
+    it('caches the listing briefly', async () => {
+      github.addRepository('alice', 'one');
+      await github.service.listing();
+      await github.service.listing();
+      expect(github.requestsTo('GET', /^\/user\/repos$/)).toHaveLength(1);
+      await github.service.listing(true);
+      expect(github.requestsTo('GET', /^\/user\/repos$/)).toHaveLength(2);
+    });
+
+    it('finds a repository by ID, reading GitHub again for a new one', async () => {
+      github.addRepository('alice', 'one');
+      await github.service.listing();
+      const created = github.addRepository('alice', 'two');
+      expect(await github.service.findRepository(created.id)).toMatchObject({
+        fullName: 'alice/two',
+      });
+      expect(await github.service.findRepository(1)).toBeNull();
+    });
+  });
+
+  describe('status', () => {
+    it("reports the owner's login, scopes, accounts and repositories", async () => {
+      github.addOrganization('acme');
+      github.addRepository('alice', 'app');
+      github.addRepository('acme', 'tool');
+      github.scopes = 'repo, gist';
+      expect(await github.service.status()).toEqual({
+        configured: true,
+        problem: null,
+        login: 'alice',
+        scopes: ['repo', 'gist'],
+        missingScopes: ['workflow', 'read:org'],
+        accounts: [
+          { login: 'alice', type: 'User' },
+          { login: 'acme', type: 'Organization' },
+        ],
+        repositoryCount: 2,
+        error: null,
+      });
+    });
+
+    it('reports a failing `gh` as the problem', async () => {
+      const service = new GitHubService(
+        new GitHubToken(() =>
+          Promise.reject(
+            new GitHubNotConfiguredError(
+              '`gh auth token` failed (not logged in)',
+            ),
+          ),
+        ),
+        github.http,
+      );
+      expect(await service.status()).toMatchObject({
+        configured: true,
+        problem: expect.stringContaining('not logged in'),
+        login: null,
+        error: null,
+      });
+      expect(github.requests).toHaveLength(0);
+    });
+
+    it('reports a refused token as an error', async () => {
+      github.acceptedToken = 'another';
+      expect(await github.service.status()).toMatchObject({
+        configured: true,
+        problem: null,
+        login: null,
+        error: expect.stringContaining('Bad credentials'),
+      });
+    });
+
+    it('reads the token and GitHub again on refresh', async () => {
+      github.addRepository('alice', 'one');
+      expect((await github.service.status()).repositoryCount).toBe(1);
+      github.addRepository('alice', 'two');
+      github.ownerToken = 'gho_new';
+      github.acceptedToken = 'gho_new';
+      // Cached without refresh (the cached token still works for the cache).
+      expect((await github.service.status()).repositoryCount).toBe(1);
+      expect(github.tokenReads).toBe(1);
+      expect((await github.service.status(true)).repositoryCount).toBe(2);
+      expect(github.tokenReads).toBe(2);
+    });
+
+    it('reads the token again after GitHub refused it (a new gh login)', async () => {
+      expect((await github.service.accounts()).login).toBe('alice');
+      expect(github.tokenReads).toBe(1);
+      github.ownerToken = 'gho_new';
+      github.acceptedToken = 'gho_new';
+      await expect(github.service.accounts(true)).rejects.toThrow();
+      expect((await github.service.accounts(true)).login).toBe('alice');
+      expect(github.tokenReads).toBe(2);
+    });
+
+    it('shows rate limits instead of failing', async () => {
+      github.intercept = () =>
+        new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
+          status: 403,
+          headers: {
+            'x-ratelimit-remaining': '0',
+            'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 3600),
+          },
+        });
       const status = await github.service.status();
-      expect(status.error).not.toBeNull();
-      expect(status.setup?.permissions).toEqual([
-        expect.objectContaining({ permission: 'issues' }),
+      expect(status.error).toContain('rate limit');
+      await expect(github.service.listing()).rejects.toBeInstanceOf(
+        GitHubRateLimitError,
+      );
+    });
+  });
+
+  describe('at startup', () => {
+    const warnings = (service: GitHubService) => {
+      const logged: string[] = [];
+      const logger = (service as unknown as { logger: Logger }).logger;
+      jest.spyOn(logger, 'log').mockImplementation(() => undefined);
+      jest.spyOn(logger, 'warn').mockImplementation((message: unknown) => {
+        logged.push(String(message));
+      });
+      return logged;
+    };
+    afterEach(() => jest.restoreAllMocks());
+
+    it('warns about missing scopes', async () => {
+      github.scopes = 'repo';
+      const logged = warnings(github.service);
+      github.service.onApplicationBootstrap();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(logged).toEqual([
+        expect.stringContaining('gh auth refresh -s workflow,read:org'),
       ]);
     });
 
-    it('checks at startup without failing it, and not without configuration', async () => {
-      const warnings: string[] = [];
-      const logger = (github.service as unknown as { logger: Logger }).logger;
-      const warn = jest
-        .spyOn(logger, 'warn')
-        .mockImplementation((message: unknown) => {
-          warnings.push(String(message));
-        });
-      github.intercept = (request) =>
-        request.path === '/app'
-          ? new Response(JSON.stringify({ message: 'Bad credentials' }), {
-              status: 401,
-            })
-          : undefined;
+    it('warns without failing when GitHub refuses, and asks nothing when off', async () => {
+      github.acceptedToken = 'another';
+      const logged = warnings(github.service);
       github.service.onApplicationBootstrap();
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(warnings).toEqual([
-        expect.stringContaining("Could not check the GitHub App's permissions"),
-      ]);
-      warn.mockRestore();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(logged).toEqual([expect.stringContaining('GitHub is not usable')]);
 
-      const credentials = GitHubAppCredentials.load(null, {});
-      const http = new GitHubHttp(github.fetch);
-      const unconfigured = new GitHubService(
-        credentials,
-        http,
-        new InstallationTokens(credentials, http),
-      );
+      const off = new GitHubService(null, github.http);
       const before = github.requests.length;
-      unconfigured.onApplicationBootstrap();
+      off.onApplicationBootstrap();
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(github.requests).toHaveLength(before);
     });
-
-    it('checks webhook events only with a webhook secret', async () => {
-      github.addInstallation('alice');
-      github.appEvents = [];
-      const status = await github.service.status();
-      expect(status.setup).toEqual({
-        permissions: [],
-        events: [],
-        webhook: false,
-      });
-      expect(status.installations[0].missingEvents).toEqual([]);
-    });
-
-    it('logs what is missing at startup', async () => {
-      const alice = github.addInstallation('alice');
-      github.appPermissions = { ...github.appPermissions, issues: 'none' };
-      alice.permissions = { ...github.appPermissions };
-      delete alice.permissions['workflows'];
-      const warnings: string[] = [];
-      const logger = (github.service as unknown as { logger: Logger }).logger;
-      jest.spyOn(logger, 'warn').mockImplementation((message: unknown) => {
-        warnings.push(String(message));
-      });
-      await github.service.checkSetup();
-      expect(warnings).toEqual([
-        expect.stringContaining(
-          'the app lacks the permission issues: read needed',
-        ),
-        expect.stringContaining(
-          'the installation on alice has not accepted workflows: write needed',
-        ),
-      ]);
-    });
   });
 
-  it('shows rate limits in the status instead of failing', async () => {
-    github.intercept = () =>
-      new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
-        status: 403,
-        headers: {
-          'x-ratelimit-remaining': '0',
-          'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 3600),
-        },
-      });
-    const status = await github.service.status();
-    expect(status.error).toContain('rate limit');
-    await expect(github.service.listing()).rejects.toBeInstanceOf(
-      GitHubRateLimitError,
-    );
-  });
-
-  it('creates pull requests with a pull-request token and finds existing ones', async () => {
-    const installation = github.addInstallation('alice');
-    const repository = github.addRepository(installation, 'app');
+  it('creates pull requests and finds existing ones', async () => {
+    github.addRepository('alice', 'app');
     const input = {
       title: 'Fix',
       body: 'Body',
       head: 'claude/x',
       base: 'main',
     };
-    const created = await github.service.createPullRequest(
-      installation.id,
-      repository.id,
-      'alice/app',
-      input,
-    );
+    const created = await github.service.createPullRequest('alice/app', input);
     expect(created).toMatchObject({
       number: 1,
       state: 'open',
@@ -324,69 +316,154 @@ describe('GitHubService', () => {
       baseBranch: 'main',
       url: 'https://github.com/alice/app/pull/1',
     });
-    const token = github.tokens.at(-1);
-    expect(token?.repositoryIds).toEqual([repository.id]);
-    expect(token?.permissions).toEqual({
-      pull_requests: 'write',
-      contents: 'read',
-    });
-    const again = await github.service.createPullRequest(
-      installation.id,
-      repository.id,
-      'alice/app',
-      input,
-    );
+    const again = await github.service.createPullRequest('alice/app', input);
     expect(again).toMatchObject({ number: 1, existing: true });
   });
 
   it('explains a missing head branch', async () => {
-    const installation = github.addInstallation('alice');
-    const repository = github.addRepository(installation, 'app');
+    github.addRepository('alice', 'app');
     github.headExists = () => false;
     await expect(
-      github.service.createPullRequest(
-        installation.id,
-        repository.id,
-        'alice/app',
-        { title: 't', body: '', head: 'claude/x', base: 'main' },
-      ),
+      github.service.createPullRequest('alice/app', {
+        title: 't',
+        body: '',
+        head: 'claude/x',
+        base: 'main',
+      }),
     ).rejects.toThrow('push it first');
   });
 
-  it('creates repositories in organizations and revokes the admin token', async () => {
-    const org = github.addInstallation('acme', 'Organization');
-    const [installation] = await github.service.installations();
-    const created = await github.service.createRepository({
-      installation,
-      name: 'new-tool',
-      private: true,
-      description: null,
+  it('marks replies to review comments as written by the app', async () => {
+    const repository = github.addRepository('alice', 'app');
+    await github.service.createPullRequest('alice/app', {
+      title: 't',
+      body: '',
+      head: 'claude/x',
+      base: 'main',
     });
-    expect(created).toMatchObject({ owner: 'acme', name: 'new-tool' });
-    expect(org.repositories.map((repository) => repository.name)).toEqual([
-      'new-tool',
+    github.reviewThreads.set(`${repository.id}#1`, [
+      {
+        commentIds: [5],
+        resolved: false,
+        author: 'bob',
+        body: 'Fix this',
+        createdAt: '2026-01-01T00:00:00Z',
+      },
     ]);
-    expect(github.requestsTo('POST', /^\/orgs\/acme\/repos$/)).toHaveLength(1);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(github.tokens.at(-1)).toMatchObject({
-      permissions: { administration: 'write', metadata: 'read' },
-      revoked: true,
-    });
+    await github.service.replyToReviewComment('alice/app', 1, 5, 'Done.');
+    expect(github.reviewReplies[0].body).toBe(`Done.\n\n${APP_MARKER}`);
+    // The app's own reply does not count as feedback in the thread.
+    const thread = await github.service.findReviewThread('alice/app', 1, 5);
+    expect(thread?.lastOtherCommentAt).toEqual(
+      new Date('2026-01-01T00:00:00Z'),
+    );
   });
 
-  it('refuses repositories in personal accounts without asking GitHub', async () => {
-    github.addInstallation('alice');
-    const [installation] = await github.service.installations();
-    const before = github.requests.length;
-    await expect(
-      github.service.createRepository({
-        installation,
-        name: 'x',
+  it("counts the owner's own replies without the marker in a thread", async () => {
+    const repository = github.addRepository('alice', 'app');
+    await github.service.createPullRequest('alice/app', {
+      title: 't',
+      body: '',
+      head: 'claude/x',
+      base: 'main',
+    });
+    github.reviewThreads.set(`${repository.id}#1`, [
+      {
+        commentIds: [5, 6, 7],
+        replyDates: ['2026-01-02T00:00:00Z', '2026-01-03T00:00:00Z'],
+        replyBodies: ['Please also fix that', withMarker('Done.')],
+        appCommentIds: [6, 7],
+        resolved: false,
+        author: 'bob',
+        body: 'Fix this',
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+    ]);
+    const thread = await github.service.findReviewThread('alice/app', 1, 5);
+    expect(thread?.lastOtherCommentAt).toEqual(
+      new Date('2026-01-02T00:00:00Z'),
+    );
+  });
+
+  describe('createRepository', () => {
+    it("creates a repository in the owner's own account", async () => {
+      const created = await github.service.createRepository({
+        owner: 'Alice',
+        name: 'new-tool',
+        private: true,
+        description: 'Tools',
+      });
+      expect(created).toEqual({
+        id: expect.any(Number),
+        owner: 'alice',
+        name: 'new-tool',
+        defaultBranch: 'main',
+        htmlUrl: 'https://github.com/alice/new-tool',
+      });
+      const [request] = github.requestsTo('POST', /^\/user\/repos$/);
+      expect(request.body).toEqual({
+        name: 'new-tool',
+        private: true,
+        description: 'Tools',
+        auto_init: false,
+      });
+      expect(github.repositories).toEqual([
+        expect.objectContaining({ owner: 'alice', name: 'new-tool' }),
+      ]);
+    });
+
+    it('creates a repository in an organization', async () => {
+      github.addOrganization('acme');
+      const created = await github.service.createRepository({
+        owner: 'acme',
+        name: 'tool',
+        private: false,
+        description: null,
+      });
+      expect(created).toMatchObject({ owner: 'acme', name: 'tool' });
+      const [request] = github.requestsTo('POST', /^\/orgs\/acme\/repos$/);
+      expect(request.body).toEqual({
+        name: 'tool',
+        private: false,
+        auto_init: false,
+      });
+      expect(github.repositories[0].private).toBe(false);
+    });
+
+    it('reads the listing again after creating', async () => {
+      await github.service.listing();
+      await github.service.createRepository({
+        owner: 'alice',
+        name: 'new',
         private: true,
         description: null,
-      }),
-    ).rejects.toThrow('attach it to the project instead');
-    expect(github.requests.length).toBe(before);
+      });
+      expect(
+        (await github.service.listing()).repositories.map(
+          (repository) => repository.fullName,
+        ),
+      ).toEqual(['alice/new']);
+    });
+
+    it("passes GitHub's refusal on", async () => {
+      github.addRepository('alice', 'taken');
+      await expect(
+        github.service.createRepository({
+          owner: 'alice',
+          name: 'taken',
+          private: true,
+          description: null,
+        }),
+      ).rejects.toThrow('already exists');
+      await expect(
+        github.service.createRepository({
+          owner: 'stranger',
+          name: 'x',
+          private: true,
+          description: null,
+        }),
+      ).rejects.toMatchObject({ githubStatus: 404 });
+    });
   });
 
   it('parses GitHub clone URLs', () => {
@@ -395,6 +472,28 @@ describe('GitHubService', () => {
     expect(githubFullName('git@github.com:acme/app.git')).toBeNull();
     expect(githubFullName('https://gitlab.com/acme/app.git')).toBeNull();
     expect(githubFullName(null)).toBeNull();
+  });
+});
+
+function withMarker(body: string): string {
+  return `${body}\n\n${APP_MARKER}`;
+}
+
+describe('missingScopes', () => {
+  it.each([
+    [['repo', 'workflow', 'read:org'], []],
+    [['repo', 'workflow', 'read:org', 'gist'], []],
+    [['repo'], ['workflow', 'read:org']],
+    [[], ['repo', 'workflow', 'read:org']],
+    [['repo', 'workflow', 'admin:org'], []],
+    [['repo', 'workflow', 'write:org'], []],
+    [['public_repo', 'workflow', 'read:org'], ['repo']],
+  ])('finds in %o missing %o', (scopes, expected) => {
+    expect(missingScopes(scopes)).toEqual(expected);
+  });
+
+  it('reports nothing missing without scopes (fine-grained token)', () => {
+    expect(missingScopes(null)).toEqual([]);
   });
 });
 

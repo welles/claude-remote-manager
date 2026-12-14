@@ -44,7 +44,7 @@ describe('local project to GitHub', () => {
   };
 
   it('creates the repository in an organization, pushes the project and keeps its clones', async () => {
-    const org = harness.github.addInstallation('acme', 'Organization');
+    harness.github.addOrganization('acme');
     const bare = await fakeRemote('acme', 'tool');
     const { session, id } = await project();
     const mirror = harness.repositoryRecords.require(id).localPath;
@@ -55,28 +55,26 @@ describe('local project to GitHub', () => {
       description: 'A tool',
     });
 
-    const created = org.repositories.find((entry) => entry.name === 'tool');
-    expect(created).toMatchObject({ private: true });
+    const created = harness.github.repositories.find(
+      (entry) => entry.owner === 'acme' && entry.name === 'tool',
+    );
+    expect(created).toMatchObject({ private: true, description: 'A tool' });
     expect(connected).toMatchObject({
       fullName: 'acme/tool',
       local: false,
       cloneUrl: 'https://github.com/acme/tool.git',
       localPath: mirror,
       defaultBranch: 'main',
-      github: { repositoryId: created?.id, installationId: org.id },
+      github: {
+        repositoryId: created?.id,
+        htmlUrl: 'https://github.com/acme/tool',
+      },
       lastError: null,
     });
     // The project's main (with the initial commit) is on "GitHub" now.
     expect(await git(bare, 'rev-parse', 'main')).toBe(
       await git(mirror, 'rev-parse', 'main'),
     );
-    // The push token was for the new repository only, and revoked.
-    const push = harness.github.tokens.find(
-      (token) => token.permissions.contents === 'write',
-    );
-    expect(push).toMatchObject({ repositoryIds: [created?.id] });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(push?.revoked).toBe(true);
     // The existing session clone points to GitHub and stays listed.
     expect(await git(session.cwd, 'config', 'remote.origin.url')).toBe(
       'https://github.com/acme/tool.git',
@@ -104,8 +102,7 @@ describe('local project to GitHub', () => {
   });
 
   it('attaches an existing empty repository', async () => {
-    const user = harness.github.addInstallation('alice');
-    const existing = harness.github.addRepository(user, 'tool-home');
+    const existing = harness.github.addRepository('alice', 'tool-home');
     const bare = await fakeRemote('alice', 'tool-home');
     const { id } = await project();
     const connected = await harness.repositories.connectGitHub(id, {
@@ -116,24 +113,38 @@ describe('local project to GitHub', () => {
     expect(await git(bare, 'branch', '--list')).toContain('main');
   });
 
-  it('explains when a personal account repository cannot be created', async () => {
-    harness.github.addInstallation('alice');
+  it("creates the repository in the owner's own account", async () => {
+    const bare = await fakeRemote('alice', 'tool-public');
     const { id } = await project();
-    await expect(
-      harness.repositories.connectGitHub(id, {
-        mode: 'create',
+    const connected = await harness.repositories.connectGitHub(id, {
+      mode: 'create',
+      owner: 'alice',
+      name: 'tool-public',
+      private: false,
+    });
+    expect(connected.fullName).toBe('alice/tool-public');
+    expect(harness.github.requestsTo('POST', /^\/user\/repos$/)).toHaveLength(
+      1,
+    );
+    expect(harness.github.repositories).toEqual([
+      expect.objectContaining({
         owner: 'alice',
+        name: 'tool-public',
+        private: false,
       }),
-    ).rejects.toThrow('attach it to the project instead');
-    expect(harness.repositoryRecords.require(id).cloneUrl).toBeNull();
+    ]);
+    expect(await git(bare, 'branch', '--list')).toContain('main');
   });
 
-  it('refuses accounts without installation and repositories with remote', async () => {
-    harness.github.addInstallation('alice');
+  it('refuses foreign accounts and repositories with remote', async () => {
     const { id } = await project();
     await expect(
       harness.repositories.connectGitHub(id, { mode: 'create', owner: 'bob' }),
-    ).rejects.toThrow('not installed on bob');
+    ).rejects.toThrow(
+      'bob is neither your GitHub account nor one of your organizations',
+    );
+    expect(harness.github.requestsTo('POST', /repos$/)).toHaveLength(0);
+    expect(harness.repositoryRecords.require(id).cloneUrl).toBeNull();
     const plain = await harness.addRepository('acme', 'plain');
     await expect(
       harness.repositories.connectGitHub(plain.id, {

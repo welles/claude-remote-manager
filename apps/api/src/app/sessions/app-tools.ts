@@ -5,8 +5,8 @@ export const CREATE_PULL_REQUEST_TOOL = 'create_pull_request';
 export const CREATE_PULL_REQUEST_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${CREATE_PULL_REQUEST_TOOL}`;
 /**
  * The app's tool that replies on a review thread of one of the session's
- * pull requests and/or resolves it (the backend does it with an
- * installation token; `gh` stays read-only). Asks as the permission mode
+ * pull requests and/or resolves it (the backend does it with the owner's
+ * token and marks the reply as the app's). Asks as the permission mode
  * says; during an Autofix run replies, and resolving after a push, run
  * unasked.
  */
@@ -14,7 +14,7 @@ export const REPLY_TO_REVIEW_THREAD_TOOL = 'reply_to_review_thread';
 export const REPLY_TO_REVIEW_THREAD_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${REPLY_TO_REVIEW_THREAD_TOOL}`;
 /**
  * The app's tool that merges one of the session's pull requests (the
- * backend does it with an installation token). Asks as the permission mode
+ * backend does it with the owner's token). Asks as the permission mode
  * says; runs unasked when automerge is on for the pull request and it is
  * ready (see `PrAutomationService.mayMergeUnasked`).
  */
