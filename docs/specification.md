@@ -340,7 +340,7 @@ Nicht Teil der ersten Version, aber in der Architektur mitzudenken:
 
 ## Erste Schritte für die Implementierung
 
-1. **Grundgerüst:** Nx-Workspace mit Angular-App, NestJS-App und gemeinsamer Typen-Bibliothek; Dockerfile mit Nix und Basiswerkzeugen; Container läuft lokal mit Volumes und Claude-Anmeldung über das Konto.
+1. **Grundgerüst:** Nx-Workspace mit Angular-App, NestJS-App und gemeinsamer Typen-Bibliothek; Dockerfile mit Nix und Basiswerkzeugen; Container läuft lokal mit Volumes und Claude-Anmeldung über das Konto (Container entfallen 2026-12-14).
 2. **Agent-SDK-Durchstich:** NestJS startet eine Sitzung in einem festen Verzeichnis, streamt Ereignisse per WebSocket, setzt Sitzungen über die ID fort. Minimale Chat-Ansicht im Frontend.
 3. **Multi-Repo-Sitzungsklone:** Git-Modul für Spiegel und Sitzungsklone mit Tests, von Anfang an für mehrere Repos pro Sitzung; SQLite-Datenmodell für Sitzungen, Repos und Sitzungsklone; Setup-Skripte pro Repo.
 4. **GitHub App:** Repo-Liste inkl. Organisationen, Klonen ins Volume, neue Repos anlegen, Pushen und PRs erstellen.

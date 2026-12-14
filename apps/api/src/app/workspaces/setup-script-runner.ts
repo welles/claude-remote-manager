@@ -57,7 +57,7 @@ export class SetupScriptRunner {
     private readonly launcher: ProcessLauncher = SINGLE_USER,
   ) {}
 
-  /** Runs the script as the session user (see ProcessIsolation). */
+  /** Runs the script as a session process (see ProcessIsolation). */
   run(options: SetupScriptOptions): Promise<SetupScriptResult> {
     const started = Date.now();
     const env = this.launcher.environment('session', options.env);

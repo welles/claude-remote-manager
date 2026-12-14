@@ -95,7 +95,7 @@ export function previewUrl(config: PreviewConfig, label: string): string {
  * {@link PreviewGateway}), until the user or Claude stops it or the
  * session ends.
  *
- * Only ports a process of the session user listens on, on loopback, can be
+ * Only ports a process of the user listens on, on loopback, can be
  * forwarded, never the API's own (see {@link PortPolicy}); every
  * connection to the dev server is checked again when it is made.
  *

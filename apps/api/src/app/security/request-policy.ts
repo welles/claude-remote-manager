@@ -25,7 +25,7 @@ import type { IncomingHttpHeaders } from 'node:http';
  *   Cloudflare Access redirects back to cross-site) only state-changing
  *   requests are refused this way. An origin in `ALLOWED_ORIGINS` is
  *   another site on purpose and exempt. Clients without these headers
- *   (curl, scripts, the container health check) are not browsers and
+ *   (curl, scripts, a health check) are not browsers and
  *   cannot be abused by a web page; requiring them would add no security.
  * - Bodies must be JSON (checked in the middleware): HTML forms can only send
  *   urlencoded, multipart or text bodies without a CORS preflight.

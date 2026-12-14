@@ -79,7 +79,7 @@ function accessError(error: unknown): unknown {
 
 /**
  * The file browser: a session's directories with their files, and a file's
- * kind and content, read as the session user and only inside the
+ * kind and content, read as a session process and only inside the
  * directory (served like shown files: never sniffed, sandboxed).
  */
 @Controller('sessions/:id/browse')

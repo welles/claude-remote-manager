@@ -14,7 +14,7 @@ import {
 
 /**
  * Which listening sockets a preview may forward to: only ports a process
- * of the session user listens on, on loopback (where the session's
+ * of the user listens on, on loopback (where the session's
  * processes listen; they share the API's network namespace), never the
  * API's own port. Sessions run as the API's user; the listener must
  * belong to that user, and the API's port is refused, but any other
@@ -33,7 +33,7 @@ export function portPolicy(
   forbiddenPorts: () => number[],
   apiUid = process.getuid?.() ?? -1,
 ): PortPolicy {
-  return { forbiddenPorts, ownerUid: apiUid, ownerName: 'the session user' };
+  return { forbiddenPorts, ownerUid: apiUid, ownerName: 'the user' };
 }
 
 /** Whether a port can be forwarded now, and to which address. */

@@ -23,7 +23,7 @@ Instructions for Claude sessions working on this repository. What the app is and
 - Merge (squash) only when the owner said so and review and all checks are green.
 - Before a PR: `npx nx run-many -t lint test build -p api web shared-types`; for changes to
   `nix/` also `nix flake check` and the VM tests (`nix build .#checks.x86_64-linux.vm-install
-.#checks.x86_64-linux.vm-upgrade`, needs KVM). Changed npm dependencies need
+  .#checks.x86_64-linux.vm-upgrade`, needs KVM). Changed npm dependencies need
   `nix/update-npm-deps-hash.sh`.
 
 ## Rules

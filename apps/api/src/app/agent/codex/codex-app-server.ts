@@ -54,7 +54,7 @@ interface Pending {
 /**
  * A `codex app-server` process of an account, spoken to with JSON-RPC
  * (one JSON object per line) over stdio, as OpenAI's IDE extension does.
- * Started as the session user, like Claude Code.
+ * Started as a session process, like Claude Code.
  */
 export class CodexAppServer {
   private readonly child: ChildProcess;

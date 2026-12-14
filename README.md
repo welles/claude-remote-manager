@@ -2313,11 +2313,11 @@ Automerge works through autofix; turning it on turns autofix on, turning autofix
   names it in the error.
 - **Known limit (decided)**: green checks, no change requests and the resolved threads are
   the gate (approval is not needed), and the owner's own approval counts where reviews are
-  required. Sessions run as the owner's user, with the owner's GitHub
-  credentials (`gh`) where the machine has them, so in any turn (e.g. in `auto` mode, also
-  during an Autofix run) Claude could approve or resolve threads as the owner. That Claude must
-  not do so is only an instruction in the app's messages, not enforced. Where that matters,
-  run the service as a user without GitHub credentials or leave automerge off. Approvals by
+  required. Sessions run as the owner's user, with the owner's GitHub credentials (`gh`), so
+  in any turn (e.g. in `auto` mode, also during an Autofix run) Claude could approve or
+  resolve threads as the owner. That Claude must not do so is only an instruction in the app's
+  messages, not enforced; this is accepted, the sessions act as the owner. Where that matters,
+  leave automerge off. Approvals by
   bots count only when listed in `PR_TRUSTED_BOTS` (never list the app's own bot there). The
   app's own tool for resolving threads, `reply_to_review_thread` (the owner's decision), asks
   outside Autofix runs as the session's permission mode says (`auto` may not ask,

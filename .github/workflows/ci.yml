@@ -80,4 +80,3 @@ jobs:
 
       - name: Flake checks (VM tests, module evaluation)
         run: nix flake check -L
-

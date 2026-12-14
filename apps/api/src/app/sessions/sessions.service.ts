@@ -3562,7 +3562,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
             call.mcpServer.source === 'sdk'))
       ) {
         // Showing a file reads only inside the session's directories;
-        // previews forward only the session user's ports: never asks.
+        // previews forward only the user's ports: never asks.
         return { behavior: 'allow', updatedInput: input };
       }
       if (
@@ -3722,7 +3722,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   /**
    * The change a file tool call would make, for its approval: against the
    * file's current content when it is a text file inside the session's
-   * directories (read as the session user), otherwise from the input.
+   * directories (read as a session process), otherwise from the input.
    */
   private async proposedChange(
     sessionId: string,

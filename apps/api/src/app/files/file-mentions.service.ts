@@ -85,7 +85,7 @@ export function matchScore(path: string, fragments: string[]): number | null {
  * Files of a session's directories for `@` references: in session clones
  * the files git knows plus untracked ones that are not ignored
  * (`git ls-files`, so `.gitignore` is respected), elsewhere (scratch) a
- * walk that skips `.git` and `node_modules`. Listed as the session user,
+ * walk that skips `.git` and `node_modules`. Listed as a session process,
  * cached briefly, searched by path fragments.
  */
 @Injectable()

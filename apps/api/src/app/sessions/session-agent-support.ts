@@ -349,7 +349,7 @@ export class SessionAgentSupportService extends SessionAgentSupport {
       tools: this.tools(record.id, githubClones.length > 0, options),
       settings,
       // Showing a file reads only inside the session's directories;
-      // previews forward only the session user's own ports.
+      // previews forward only the user's own ports.
       allowedTools: [
         SHOW_FILE_TOOL_NAME,
         // Only pauses automerge.
@@ -534,7 +534,7 @@ export class SessionAgentSupportService extends SessionAgentSupport {
   /**
    * The tool `expose_port` of a session: forwards a preview host name to a
    * port of the session's dev server. No approval (the owner's decision):
-   * only the session user's own ports on loopback can be forwarded, and
+   * only the user's own ports on loopback can be forwarded, and
    * the user sees every preview and can stop it.
    */
   exposePortTool(sessionId: string, previews: PreviewsService): AgentTool {

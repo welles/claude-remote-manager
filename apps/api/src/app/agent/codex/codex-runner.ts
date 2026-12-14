@@ -322,7 +322,7 @@ export const NO_SANDBOX_REASON =
 
 /**
  * Starts Codex processes (`codex app-server`) for sessions, one thread per
- * session, as the session user with the account's Codex home: the Codex
+ * session, as a session process with the account's Codex home: the Codex
  * adapter of the engine-neutral core.
  */
 @Injectable()
@@ -369,7 +369,7 @@ export class CodexRunner implements AgentRunner {
   }
 
   /**
-   * An independent review: a short-lived app server as the session user
+   * An independent review: a short-lived app server as a session process
    * with the account's home, in the session's first directory, and one
    * ephemeral thread (no rollout) in Codex's read-only sandbox that never
    * asks (every request declined), without the app's tools, the user's
@@ -411,8 +411,8 @@ export class CodexRunner implements AgentRunner {
 
   /**
    * Whether Codex's own sandbox (bubblewrap on Linux) starts on this
-   * machine as the session user: it needs unprivileged user namespaces,
-   * which a container may not allow. A success is kept; a failure (also a
+   * machine as a session process: it needs unprivileged user namespaces,
+   * which a hardened system may not allow. A success is kept; a failure (also a
    * timeout or an error starting it) is probed again after
    * {@link SANDBOX_RETRY_MS}.
    */
@@ -673,7 +673,7 @@ class CodexReview {
         'thread/start',
         {
           cwd: this.options.cwd,
-          // Reads anywhere the session user may, writes nowhere, no
+          // Reads anywhere the user may, writes nowhere, no
           // network; never asks (nobody would answer).
           sandbox: 'read-only',
           approvalPolicy: 'never',
@@ -868,7 +868,7 @@ export class CodexTranscriptReader implements TranscriptReader {
    * `thread/delete` in the base home and in every account's home (each
    * has the thread in its databases once it ran or read it; homes that do
    * not know it refuse, which is fine), then whatever rollout is left in
-   * the shared `sessions/` and `archived_sessions/`, as the session user
+   * the shared `sessions/` and `archived_sessions/`, as a session process
    * who owns them (helper `codex-account-dir.cjs remove-thread`).
    */
   async remove(threadId: string): Promise<void> {

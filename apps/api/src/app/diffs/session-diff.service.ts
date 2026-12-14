@@ -358,7 +358,7 @@ export class SessionDiffService {
     return directory;
   }
 
-  /** git in a session clone, as the session user. */
+  /** git in a session clone, as a session process. */
   private cloneGit(directory: SessionDirectoryRecord): CloneGit {
     return (args) =>
       runGit(args, {
@@ -659,12 +659,12 @@ export class SessionDiffService {
     });
   }
 
-  /** Removes the temporary index (as the session user, in its clone). */
+  /** Removes the temporary index (as a session process, in its clone). */
   private async remove(index: string): Promise<void> {
     await this.asSession('rm', ['-f', '--', index, `${index}.lock`]);
   }
 
-  /** Runs a command as the session user; whether it succeeded. */
+  /** Runs a command as a session process; whether it succeeded. */
   private asSession(command: string, args: string[]): Promise<boolean> {
     const line = this.launcher.command('session', command, args);
     return new Promise((resolve) => {

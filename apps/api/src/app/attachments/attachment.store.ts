@@ -479,7 +479,7 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
     return join(this.sessionsDir, sessionId);
   }
 
-  /** Creates a directory the session user can list but not change. */
+  /** Creates a directory sessions can list. */
   private async readableDir(path: string): Promise<void> {
     await mkdir(path, { recursive: true });
     // Explicitly: the API's umask may leave out the others' bits.

@@ -26,7 +26,7 @@ export type UpstreamFailure =
   | 'not_running'
   /** No connection within the connect timeout. */
   | 'connect_timeout'
-  /** The listener is not the session user's (or not on loopback). */
+  /** The listener is not the user's (or not on loopback). */
   | 'refused'
   /** No answer within the response timeout. */
   | 'response_timeout'

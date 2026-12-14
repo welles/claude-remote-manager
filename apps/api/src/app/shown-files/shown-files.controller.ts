@@ -53,7 +53,7 @@ export class ShownFilesController {
 
   /**
    * The file as it is now (for files too large for a snapshot), read as
-   * the session user and only inside the session's directories, while
+   * a session process and only inside the session's directories, while
    * they exist.
    */
   @Get(':id/live')

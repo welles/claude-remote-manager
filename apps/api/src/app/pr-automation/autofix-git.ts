@@ -3,7 +3,7 @@
  * strictly from the Bash command text: nothing but `git add`, `git commit`
  * and `git push`, joined with `&&`, optionally after `cd <dir>` or with
  * `git -C <dir>`. The app does not hand such a command to a shell: it runs
- * `git add` and `git commit` itself (as the session user, with hooks off
+ * `git add` and `git commit` itself (as a session process, with hooks off
  * and only known configuration) and pushes the session branch itself. So
  * everything a shell or git could do besides that is refused here, and the
  * command then needs the user's approval as usual.
