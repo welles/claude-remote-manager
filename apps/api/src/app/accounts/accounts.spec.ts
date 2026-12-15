@@ -12,15 +12,18 @@ import type {
   AccountDto,
   AccountListResponse,
   EnvironmentListResponse,
+  PreviewDto,
   SessionDto,
 } from '@claude-remote-manager/shared-types';
 import { LimitsService } from '../limits/limits.service';
+import { PreviewsService } from '../previews/previews.service';
 import { eq } from 'drizzle-orm';
 import { DATABASE, type AppDatabase } from '../db/database';
 import { accounts } from '../db/schema';
 import { claudeRateLimit } from '../agent/claude-events';
 import { SessionRepository } from '../sessions/session.repository';
 import {
+  ACCOUNT_PROCESS_PREVIEWS_ENDED,
   BACKGROUND_TASKS_ENDED,
   LIMIT_SWITCH_CONTINUE_TEXT,
   limitSwitchNotice,
@@ -896,6 +899,50 @@ describe('accounts', () => {
         LIMIT_SWITCH_CONTINUE_TEXT,
       ]);
       expect((await get(session.id)).waitingFor).not.toBe('limit');
+    });
+
+    it('ends the previews of a process kept for them when the user continues now', async () => {
+      await mainLoggedIn();
+      const work = await addAccount('Work', 'work@example.test');
+      app.runner.probeUsage = () => usage(10, null);
+      const session = await startOn('main');
+      // A preview of a dev server keeps the process.
+      const previews = app.app.get(PreviewsService);
+      let active = true;
+      jest
+        .spyOn(previews, 'forSession')
+        .mockImplementation(() => (active ? [{} as PreviewDto] : []));
+      const stopSession = jest
+        .spyOn(previews, 'stopSession')
+        .mockImplementation(async () => {
+          active = false;
+        });
+      hitLimit(Date.now() + 3_600_000);
+      await waitFor(async () => (await get(session.id)).waitingFor === 'limit');
+      await call('PATCH', `/api/sessions/${session.id}`, {
+        accountId: work.id,
+      });
+      await settle();
+      expect(app.runner.runs).toHaveLength(1);
+      expect(app.runner.last.closed).toBe(false);
+
+      const resumed = await call(
+        'POST',
+        `/api/sessions/${session.id}/limit-wait/resume`,
+      );
+      expect(resumed.status).toBeLessThan(300);
+      await waitFor(() => app.runner.runs.length === 2);
+      expect(stopSession).toHaveBeenCalledWith(session.id);
+      expect(app.runner.runs[0].closed).toBe(true);
+      expect(app.runner.last.options.account?.configDir).toBe(
+        join(mainDir, 'crm-accounts', work.id),
+      );
+      expect(await events(session.id)).toContainEqual(
+        expect.objectContaining({
+          type: 'notice',
+          text: ACCOUNT_PROCESS_PREVIEWS_ENDED,
+        }),
+      );
     });
 
     it('does not close the kept process during a turn Claude Code began itself', async () => {

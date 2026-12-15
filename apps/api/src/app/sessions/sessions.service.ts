@@ -526,6 +526,13 @@ export const PREPARATION_INTERRUPTED =
   'The preparation was interrupted because the server stopped; its directories were removed again. Start a new session.';
 
 /**
+ * Notice when the user continues a session whose process was kept on the
+ * previous account for previews: their dev servers end with it.
+ */
+export const ACCOUNT_PROCESS_PREVIEWS_ENDED =
+  'Claude Code was restarted with the new account for your continuation; the previews of its dev servers ended with it.';
+
+/**
  * Notice when the process ends while background tasks of Claude run or
  * Claude said it goes on by itself.
  */
@@ -5253,15 +5260,23 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     );
     // Previews first: no await between closing and the caller waiting for
     // the exit, so the limit check the exit schedules finds the wait taken.
-    try {
-      await this.previews?.stopSession(live.id);
-    } catch (error) {
-      this.logger.warn(
-        `Stopping the dev servers of ${live.id} failed: ${String(error)}`,
-      );
+    if (this.keptForPreviews(live.id)) {
+      this.append(live, {
+        type: 'notice',
+        level: 'info',
+        text: ACCOUNT_PROCESS_PREVIEWS_ENDED,
+      });
+      try {
+        await this.previews?.stopSession(live.id);
+      } catch (error) {
+        this.logger.warn(
+          `Stopping the dev servers of ${live.id} failed: ${String(error)}`,
+        );
+      }
     }
-    if (!live.run || live.closing) {
-      // Closed meanwhile (free once its previews ended).
+    if (!live.run || live.closing || !this.requireRecord(live.id).limitWait) {
+      // Closed meanwhile (free once its previews ended), or the limit wait
+      // was cancelled: nothing continues, the caller finds no wait.
       return;
     }
     this.requireNoTurnOnOldAccount(live);
