@@ -77,6 +77,10 @@ interface FormInternals {
 
 import type { AttachmentDrafts } from '../attachments/attachment-drafts';
 
+/** The choices without their row keys. */
+const plain = (choices: RepositoryChoice[]) =>
+  choices.map(({ repositoryId, baseBranch }) => ({ repositoryId, baseBranch }));
+
 describe('NewSessionForm', () => {
   let http: HttpTestingController;
 
@@ -146,7 +150,9 @@ describe('NewSessionForm', () => {
     http
       .expectOne('/api/repositories/g1/branches')
       .flush({ defaultBranch: null, branches: [] });
-    expect(form.choices()).toEqual([{ repositoryId: 'g1', baseBranch: '' }]);
+    expect(plain(form.choices())).toEqual([
+      { repositoryId: 'g1', baseBranch: '' },
+    ]);
     expect(form.canAddRepository()).toBe(true);
     form.addRepository();
     form.pickRepository(1, repository('r1', 'acme/app'));
@@ -156,7 +162,7 @@ describe('NewSessionForm', () => {
     // Choosing the same one again changes nothing.
     form.chooseBaseBranch(1, 'dev');
     form.pickRepository(1, repository('r1', 'acme/app'));
-    expect(form.choices()).toEqual([
+    expect(plain(form.choices())).toEqual([
       { repositoryId: 'g1', baseBranch: '' },
       { repositoryId: 'r1', baseBranch: 'dev' },
     ]);
@@ -190,6 +196,37 @@ describe('NewSessionForm', () => {
       ),
     ].map((input) => input.value);
     expect(values).toEqual(['acme/app', 'acme/docs']);
+  });
+
+  it('keeps a row (and its field) when its base branch changes', async () => {
+    const { form, fixture, element } = await render([
+      repository('r1', 'acme/app'),
+    ]);
+    form.chooseRepository(0, 'r1');
+    http
+      .expectOne('/api/repositories/r1/branches')
+      .flush({ defaultBranch: 'main', branches: ['main', 'dev'] });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const before = element.querySelector('app-repository-field');
+    form.chooseBaseBranch(0, 'dev');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(element.querySelector('app-repository-field')).toBe(before);
+  });
+
+  it('ignores a repository another row has already', async () => {
+    const { form } = await render([repository('r1', 'acme/app')]);
+    form.chooseRepository(0, 'r1');
+    http
+      .expectOne('/api/repositories/r1/branches')
+      .flush({ defaultBranch: 'main', branches: [] });
+    form.addRepository();
+    form.pickRepository(1, repository('r1', 'acme/app'));
+    expect(plain(form.choices())).toEqual([
+      { repositoryId: 'r1', baseBranch: '' },
+      { repositoryId: '', baseBranch: '' },
+    ]);
   });
 
   it('starts a session on a main repository plus another with a base branch', async () => {
@@ -243,7 +280,7 @@ describe('NewSessionForm', () => {
     const { form } = await render([repository('r1', 'acme/lib')]);
     form.prompt = 'Build a tool';
     form.setMode('project');
-    expect(form.choices()).toEqual([]);
+    expect(plain(form.choices())).toEqual([]);
     form.projectName = '../bad';
     expect(form.canStart()).toBe(false);
     form.projectName = 'new-tool';
@@ -266,9 +303,11 @@ describe('NewSessionForm', () => {
 
     // Back to a repository: the chosen one becomes the main repository.
     form.setMode('repository');
-    expect(form.choices()).toEqual([{ repositoryId: 'r1', baseBranch: '' }]);
+    expect(plain(form.choices())).toEqual([
+      { repositoryId: 'r1', baseBranch: '' },
+    ]);
     form.removeRepository(0);
-    expect(form.choices()).toEqual([]);
+    expect(plain(form.choices())).toEqual([]);
   });
 
   it('stays on repositories when none is registered (GitHub has more)', async () => {
@@ -450,7 +489,7 @@ describe('NewSessionForm', () => {
     const { form } = await render([repository('r1', 'acme/app')]);
     form.prompt = 'Quick question';
     form.setMode('scratch');
-    expect(form.choices()).toEqual([]);
+    expect(plain(form.choices())).toEqual([]);
     expect(form.canStart()).toBe(true);
 
     form.create();
@@ -729,7 +768,7 @@ describe('NewSessionForm', () => {
     expect(form.environmentId()).toBe('e1');
     expect(form.model).toBe('haiku');
     expect(form.permissionMode).toBe('plan');
-    expect(form.choices()).toEqual([
+    expect(plain(form.choices())).toEqual([
       { repositoryId: 'r2', baseBranch: 'release' },
       { repositoryId: 'r1', baseBranch: '' },
     ]);
@@ -809,7 +848,9 @@ describe('NewSessionForm', () => {
     expect(form.touched).toBe(true);
     expect(form.environmentId()).toBe('');
     expect(form.model).toBe('');
-    expect(form.choices()).toEqual([{ repositoryId: 'r1', baseBranch: '' }]);
+    expect(plain(form.choices())).toEqual([
+      { repositoryId: 'r1', baseBranch: '' },
+    ]);
   });
 
   it('drops preset repositories that are no longer registered', async () => {
@@ -834,7 +875,9 @@ describe('NewSessionForm', () => {
       strayDirectories: [],
     });
     await fixture.whenStable();
-    expect(form.choices()).toEqual([{ repositoryId: 'r1', baseBranch: '' }]);
+    expect(plain(form.choices())).toEqual([
+      { repositoryId: 'r1', baseBranch: '' },
+    ]);
   });
 
   describe('with several engines', () => {
