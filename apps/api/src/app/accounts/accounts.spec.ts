@@ -20,6 +20,7 @@ import { accounts } from '../db/schema';
 import { claudeRateLimit } from '../agent/claude-events';
 import { SessionRepository } from '../sessions/session.repository';
 import {
+  BACKGROUND_TASKS_ENDED,
   LIMIT_SWITCH_CONTINUE_TEXT,
   limitSwitchNotice,
   limitThresholdNotice,
@@ -849,6 +850,44 @@ describe('accounts', () => {
       await settle();
       expect((await get(session.id)).accountId).toBe('main');
       expect(app.runner.runs).toHaveLength(1);
+    });
+
+    it('replaces a process kept on the previous account when the user continues now', async () => {
+      await mainLoggedIn();
+      const work = await addAccount('Work', 'work@example.test');
+      app.runner.probeUsage = () => usage(10, null);
+      const session = await startOn('main');
+      app.runner.last.emit({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: [{ task_id: 't1', task_type: 'local_bash', description: 'x' }],
+      });
+      hitLimit(Date.now() + 3_600_000);
+      await waitFor(async () => (await get(session.id)).waitingFor === 'limit');
+      // The user switches: the background task keeps the old process.
+      await call('PATCH', `/api/sessions/${session.id}`, {
+        accountId: work.id,
+      });
+      await settle();
+      expect(app.runner.runs).toHaveLength(1);
+      expect(app.runner.last.closed).toBe(false);
+
+      const resumed = await call(
+        'POST',
+        `/api/sessions/${session.id}/limit-wait/resume`,
+      );
+      expect(resumed.status).toBeLessThan(300);
+      await waitFor(() => app.runner.runs.length === 2);
+      expect(app.runner.runs[0].closed).toBe(true);
+      expect(app.runner.last.options.account?.configDir).toBe(
+        join(mainDir, 'crm-accounts', work.id),
+      );
+      expect(await events(session.id)).toContainEqual(
+        expect.objectContaining({
+          type: 'notice',
+          text: BACKGROUND_TASKS_ENDED,
+        }),
+      );
     });
 
     it('backs off after continuations on every account failed', async () => {
