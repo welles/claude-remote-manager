@@ -1,10 +1,12 @@
 import {
   Component,
   computed,
+  effect,
   inject,
   input,
   output,
   signal,
+  untracked,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -113,6 +115,16 @@ export class AddRepository {
       )
     );
   });
+  constructor() {
+    // The form goes away while the session is unavailable, its field with
+    // it (cancelling a registration that would have cleared the flag).
+    effect(() => {
+      if (!this.available()) {
+        untracked(() => this.fieldBusy.set(false));
+      }
+    });
+  }
+
   protected readonly projectValid = () =>
     PROJECT_NAME_PATTERN.test(this.projectName.trim());
 

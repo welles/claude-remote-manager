@@ -98,17 +98,35 @@ export class RepositoryField {
   private readonly words = computed(() =>
     this.query().toLowerCase().split(/\s+/).filter(Boolean),
   );
+  /**
+   * Registered here meanwhile (another field, tab or session, or a
+   * registration whose field went away): read when the list opens, since
+   * GitHub's part leaves out every registered repository.
+   */
+  private readonly fetched = signal<readonly RepositoryDto[]>([]);
+  /** The registered repositories: the given ones plus those fetched. */
+  private readonly known = computed(() => {
+    const given = this.repositories();
+    const ids = new Set(given.map((repository) => repository.id));
+    const extra = this.fetched().filter(
+      (repository) => !ids.has(repository.id),
+    );
+    return extra.length === 0
+      ? given
+      : [...given, ...extra].sort((a, b) =>
+          a.fullName.localeCompare(b.fullName),
+        );
+  });
   /** Registered repositories first, then GitHub's that are not. */
   protected readonly options = computed<RepositoryOption[]>(() => {
     const words = this.words();
-    const registered = this.repositories().filter((repository) =>
+    const known = this.known();
+    const registered = known.filter((repository) =>
       matches(repository.fullName, words),
     );
-    const registeredIds = new Set(
-      this.repositories().map((repository) => repository.id),
-    );
+    const registeredIds = new Set(known.map((repository) => repository.id));
     const githubIds = new Set(
-      this.repositories().map((repository) => repository.github?.repositoryId),
+      known.map((repository) => repository.github?.repositoryId),
     );
     // While GitHub's results are those of the previous query, by name
     // (GitHub also matches descriptions).
@@ -183,6 +201,13 @@ export class RepositoryField {
    * text, or the whole list while the field shows the chosen name.
    */
   protected opened(): void {
+    this.repositoriesApi
+      .list()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ repositories }) => this.fetched.set(repositories),
+        error: () => undefined,
+      });
     const text = this.text();
     this.search(
       typeof text === 'string' && text !== this.chosenName() ? text.trim() : '',
