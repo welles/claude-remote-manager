@@ -5260,12 +5260,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     );
     // Previews first: no await between closing and the caller waiting for
     // the exit, so the limit check the exit schedules finds the wait taken.
-    if (this.keptForPreviews(live.id)) {
-      this.append(live, {
-        type: 'notice',
-        level: 'info',
-        text: ACCOUNT_PROCESS_PREVIEWS_ENDED,
-      });
+    const hadPreviews = this.keptForPreviews(live.id);
+    if (hadPreviews) {
       try {
         await this.previews?.stopSession(live.id);
       } catch (error) {
@@ -5280,6 +5276,14 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     this.requireNoTurnOnOldAccount(live);
+    if (hadPreviews) {
+      // Only now: the process is certainly replaced.
+      this.append(live, {
+        type: 'notice',
+        level: 'info',
+        text: ACCOUNT_PROCESS_PREVIEWS_ENDED,
+      });
+    }
     live.restartPending = false;
     live.accountRestart = false;
     this.closeForRestart(live);
