@@ -117,7 +117,7 @@ export class NotificationsService implements OnModuleDestroy {
 
   /**
    * Sends a notification, unless its session is in front of the user or
-   * no channel is enabled for its type. Returns whether it was sent.
+   * Web Push is off for its type or unavailable. Returns whether it was sent.
    */
   notify(notification: AppNotification): boolean {
     if (this.stopped) {

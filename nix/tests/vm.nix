@@ -193,6 +193,11 @@ pkgs.testers.runNixOSTest {
       with subtest("secrets arrive as credentials readable by the user"):
           machine.succeed(f"{AS_USER} 'cat ${credentials}/vapid-private-key' | grep -q VapidTestKeySECRET")
           machine.fail(f"{AS_USER} 'cat /run/secrets/crm/vapid-private-key'")
+          # The API loaded the key from the credential (its public key).
+          status, text = api("GET", "/api/notifications")
+          web_push = json.loads(text)["webPush"]
+          assert status == 200 and web_push["problem"] is None, text
+          assert web_push["vapidPublicKey"] == "BDpZ0ehPGoKG58dEwyEJbX14VobTFKIZd4E8GkJKIGgrA3ansj4A-q5fY5IiBNHpxMtQVB86piMiQHbnaq32z9Q", text
 
       with subtest("processes the service started are refused by the management API, the user's own are not"):
           for url, host in ((API, ""), ("http://${machineAddress}:8080", "-H 'Host: localhost'")):

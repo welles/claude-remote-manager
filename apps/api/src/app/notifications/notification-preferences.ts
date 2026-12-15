@@ -24,7 +24,7 @@ export function defaultPreferences(): NotificationPreferences {
   return preferences;
 }
 
-/** Which events go to which channel, stored in `app_settings`. */
+/** Which events are notified about, stored in `app_settings`. */
 @Injectable()
 export class NotificationPreferencesStore {
   constructor(@Inject(DATABASE) private readonly db: AppDatabase) {}
@@ -46,10 +46,6 @@ export class NotificationPreferencesStore {
       }
     }
     return preferences;
-  }
-
-  enabled(type: NotificationEventType, channel: NotificationChannel): boolean {
-    return this.get()[type][channel];
   }
 
   update(
