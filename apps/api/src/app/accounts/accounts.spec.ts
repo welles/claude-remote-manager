@@ -6,6 +6,7 @@ import {
   readlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type {
   AccountDto,
@@ -888,6 +889,59 @@ describe('accounts', () => {
           text: BACKGROUND_TASKS_ENDED,
         }),
       );
+      // One continuation, on the new account only.
+      await settle();
+      expect(app.runner.runs).toHaveLength(2);
+      expect(app.runner.last.sent.map((message) => message.text)).toEqual([
+        LIMIT_SWITCH_CONTINUE_TEXT,
+      ]);
+      expect((await get(session.id)).waitingFor).not.toBe('limit');
+    });
+
+    it('replaces a process kept on the previous account when the user sends a held message now', async () => {
+      await mainLoggedIn();
+      const work = await addAccount('Work', 'work@example.test');
+      app.runner.probeUsage = () => usage(10, null);
+      const session = await startOn('main');
+      app.runner.last.emit({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: [{ task_id: 't1', task_type: 'local_bash', description: 'x' }],
+      });
+      hitLimit(Date.now() + 3_600_000);
+      await waitFor(async () => (await get(session.id)).waitingFor === 'limit');
+      const [first, second] = [randomUUID(), randomUUID()];
+      for (const [id, text] of [
+        [first, 'held-1'],
+        [second, 'held-2'],
+      ]) {
+        await call('POST', `/api/sessions/${session.id}/messages`, {
+          id,
+          text,
+        });
+      }
+      await call('PATCH', `/api/sessions/${session.id}`, {
+        accountId: work.id,
+      });
+      await settle();
+      expect(app.runner.runs).toHaveLength(1);
+
+      const sent = await call(
+        'POST',
+        `/api/sessions/${session.id}/queued-messages/${second}/send`,
+      );
+      expect(sent.status).toBeLessThan(300);
+      await waitFor(() => app.runner.runs.length === 2);
+      await settle();
+      expect(app.runner.runs[0].closed).toBe(true);
+      expect(app.runner.last.options.account?.configDir).toBe(
+        join(mainDir, 'crm-accounts', work.id),
+      );
+      // Only the message the user picked; the other one waits its turn.
+      expect(app.runner.last.sent.map((message) => message.text)).toEqual([
+        'held-2',
+      ]);
+      expect(app.runner.runs).toHaveLength(2);
     });
 
     it('backs off after continuations on every account failed', async () => {

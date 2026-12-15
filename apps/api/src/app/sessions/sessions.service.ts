@@ -5250,9 +5250,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     this.logger.log(
       `Closing the process of ${live.id} on its previous account for the user's continuation`,
     );
-    live.restartPending = false;
-    live.accountRestart = false;
-    this.closeForRestart(live);
+    // Previews first: no await between closing and the caller waiting for
+    // the exit, so the limit check the exit schedules finds the wait taken.
     try {
       await this.previews?.stopSession(live.id);
     } catch (error) {
@@ -5260,6 +5259,13 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         `Stopping the dev servers of ${live.id} failed: ${String(error)}`,
       );
     }
+    if (!live.run || live.closing) {
+      // Closed meanwhile (free once its previews ended).
+      return;
+    }
+    live.restartPending = false;
+    live.accountRestart = false;
+    this.closeForRestart(live);
   }
 
   /**
