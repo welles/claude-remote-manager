@@ -135,7 +135,10 @@ export class RepositoryField {
   });
   /** GitHub has more matches than it listed. */
   protected readonly more = computed(() =>
-    Math.max(0, this.githubTotal() - this.githubResults().length),
+    // Not the count of the previous query while the new one is asked.
+    this.githubQuery() === this.query()
+      ? Math.max(0, this.githubTotal() - this.githubResults().length)
+      : 0,
   );
 
   constructor() {
@@ -171,9 +174,19 @@ export class RepositoryField {
   }
 
   /** Focused: the whole list, the chosen name selected to type over. */
-  protected opened(input: HTMLInputElement): void {
-    this.search('');
+  protected focused(input: HTMLInputElement): void {
     input.select();
+  }
+
+  /**
+   * The list opened (on focus, click or arrow key): searched by the typed
+   * text, or the whole list while the field shows the chosen name.
+   */
+  protected opened(): void {
+    const text = this.text();
+    this.search(
+      typeof text === 'string' && text !== this.chosenName() ? text.trim() : '',
+    );
   }
 
   /** The field's value changed: typed text, or the chosen option. */

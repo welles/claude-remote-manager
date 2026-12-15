@@ -78,6 +78,7 @@ describe('adding repositories in the session details', () => {
         present(): ReadonlySet<string>;
         registered(repository: RepositoryDto): void;
         fieldBusy: { set(value: boolean): void };
+        setSource(source: string): void;
       };
       // The session's own repository is not choosable.
       expect([...component.present()]).toEqual(['r1']);
@@ -90,6 +91,8 @@ describe('adding repositories in the session details', () => {
       component.registered(repository({}));
       // Not while the field still registers a repository.
       component.fieldBusy.set(true);
+      // The active source again: its field keeps registering.
+      component.setSource('registered');
       await fixture.whenStable();
       const submit = element.querySelector<HTMLButtonElement>(
         '[data-testid="add-repository-submit"]',

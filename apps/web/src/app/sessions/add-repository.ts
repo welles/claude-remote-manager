@@ -142,9 +142,12 @@ export class AddRepository {
   }
 
   protected setSource(source: AdditionSource): void {
+    // A field that goes away cancels its registration; the same one keeps it.
+    if (source !== this.source()) {
+      this.fieldBusy.set(false);
+    }
     this.source.set(source);
     this.error.set(null);
-    this.fieldBusy.set(false);
   }
 
   protected choose(repositoryId: string): void {
