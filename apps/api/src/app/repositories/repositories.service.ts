@@ -296,7 +296,6 @@ export class RepositoriesService implements OnModuleInit {
       localPath: join(this.config.reposDir, found.owner, found.name),
       setupScript,
       githubRepositoryId: found.id,
-      githubInstallationId: null,
       defaultBranch: found.defaultBranch,
     });
     this.updateInBackground(record.id);

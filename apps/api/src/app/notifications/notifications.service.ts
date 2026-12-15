@@ -40,18 +40,11 @@ import {
   pullRequestLabel,
   sessionContext,
 } from './notification-text';
-import { NtfyChannel } from './ntfy.channel';
 import {
   PushSubscriptionRepository,
   pushSubscriptionDto,
 } from './push-subscription.repository';
 import { WebPushChannel } from './web-push.channel';
-
-/** Channels a notification went out on. */
-interface Sent {
-  webPush: boolean;
-  ntfy: boolean;
-}
 
 const BASE64URL = /^[A-Za-z0-9_-]+={0,2}$/;
 const MAX_ENDPOINT_LENGTH = 2048;
@@ -93,8 +86,8 @@ const NOTIFY_AUTOMERGE_TITLES = {
 } as const;
 
 /**
- * Sends notifications over the channels the preferences enable (Web Push,
- * ntfy) and withdraws them when they are no longer current. Nothing is
+ * Sends notifications over Web Push, for the events the preferences
+ * enable, and withdraws them when they are no longer current. Nothing is
  * sent about a session that an active client shows (see ViewerPresence).
  *
  * Other parts of the app report their events here; the PR automation
@@ -103,8 +96,8 @@ const NOTIFY_AUTOMERGE_TITLES = {
 @Injectable()
 export class NotificationsService implements OnModuleDestroy {
   private readonly logger = new Logger('Notifications');
-  /** Notifications sent and still current, by key. */
-  private readonly sent = new Map<string, Sent>();
+  /** Keys of the notifications sent and still current. */
+  private readonly sent = new Set<string>();
   /** Deliveries per key run in order (a withdrawal after its notification). */
   private readonly queues = new Map<string, Promise<void>>();
   private stopped = false;
@@ -113,7 +106,6 @@ export class NotificationsService implements OnModuleDestroy {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly preferences: NotificationPreferencesStore,
     private readonly webPush: WebPushChannel,
-    private readonly ntfy: NtfyChannel,
     private readonly subscriptions: PushSubscriptionRepository,
     private readonly sessions: SessionsService,
     private readonly presence: ViewerPresence,
@@ -125,7 +117,7 @@ export class NotificationsService implements OnModuleDestroy {
 
   /**
    * Sends a notification, unless its session is in front of the user or
-   * no channel is enabled for its type. Returns whether it was sent.
+   * Web Push is off for its type or unavailable. Returns whether it was sent.
    */
   notify(notification: AppNotification): boolean {
     if (this.stopped) {
@@ -140,39 +132,28 @@ export class NotificationsService implements OnModuleDestroy {
       );
       return false;
     }
-    const enabled = this.preferences.get()[notification.type];
-    const channels: Sent = {
-      webPush: enabled.webPush && this.webPush.available,
-      ntfy: enabled.ntfy && this.ntfy.available,
-    };
-    if (!channels.webPush && !channels.ntfy) {
+    if (
+      !this.preferences.get()[notification.type].webPush ||
+      !this.webPush.available
+    ) {
       return false;
     }
-    this.sent.set(notification.key, channels);
+    this.sent.add(notification.key);
     const badge = this.badge();
-    this.enqueue(notification.key, async () => {
-      await Promise.all([
-        channels.webPush ? this.webPush.show(notification, badge) : null,
-        channels.ntfy ? this.ntfy.show(notification) : null,
-      ]);
-    });
+    this.enqueue(notification.key, () =>
+      this.webPush.show(notification, badge),
+    );
     return true;
   }
 
   /** Withdraws a notification that is no longer current, if it was sent. */
   withdraw(key: string): void {
-    const channels = this.sent.get(key);
-    if (!channels || this.stopped) {
+    if (!this.sent.has(key) || this.stopped) {
       return;
     }
     this.sent.delete(key);
     const badge = this.badge();
-    this.enqueue(key, async () => {
-      await Promise.all([
-        channels.webPush ? this.webPush.withdraw([key], badge) : null,
-        channels.ntfy ? this.ntfy.withdraw([key]) : null,
-      ]);
-    });
+    this.enqueue(key, () => this.webPush.withdraw([key], badge));
   }
 
   /** Whether a notification with this key was sent and not withdrawn. */
@@ -278,22 +259,13 @@ export class NotificationsService implements OnModuleDestroy {
   // --- REST -----------------------------------------------------------------
 
   status(): NotificationStatusDto {
-    const ntfy = this.ntfy.config;
     return {
       preferences: this.preferences.get(),
       stallMinutes: this.config.notifications.stallMs / 60_000,
-      publicUrl: this.config.notifications.publicUrl,
       webPush: {
         vapidPublicKey: this.webPush.publicKey,
         problem: this.webPush.problem,
         subscriptions: this.subscriptions.list().map(pushSubscriptionDto),
-      },
-      ntfy: {
-        configured: ntfy !== null,
-        server: ntfy?.server ?? null,
-        topic: ntfy?.topic ?? null,
-        tokenSet: this.ntfy.tokenSet,
-        problem: ntfy ? this.ntfy.problem : null,
       },
     };
   }
@@ -357,11 +329,10 @@ export class NotificationsService implements OnModuleDestroy {
     request: TestNotificationRequest,
   ): Promise<TestNotificationResult> {
     const body = requireObject(request);
-    const channel = optionalEnum(body, 'channel', ['webPush', 'ntfy'] as const);
-    if (!channel) {
-      throw new BadRequestException('channel must be webPush or ntfy');
+    if (!optionalEnum(body, 'channel', ['webPush'] as const)) {
+      throw new BadRequestException('channel must be webPush');
     }
-    return channel === 'webPush' ? this.webPush.test() : this.ntfy.test();
+    return this.webPush.test();
   }
 
   /**

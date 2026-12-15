@@ -1,5 +1,4 @@
 import type { PushPayload } from '@claude-remote-manager/shared-types';
-import type { FetchLike } from '../ntfy.channel';
 import { PushSender, type PushOptions } from '../web-push.channel';
 
 /** A push message as the fake push service received it. */
@@ -48,38 +47,5 @@ export class RecordingPushSender extends PushSender {
         (payload): payload is Extract<PushPayload, { type: T }> =>
           payload.type === type,
       );
-  }
-}
-
-/** A request the fake ntfy server got. */
-export interface NtfyRequest {
-  url: string;
-  method: string;
-  headers: Record<string, string>;
-  body: Record<string, unknown> | null;
-}
-
-/** An ntfy server answering from `respond` (default: 200). */
-export class FakeNtfy {
-  readonly requests: NtfyRequest[] = [];
-  respond: (request: NtfyRequest) => Response = () =>
-    new Response('{"id":"x"}', { status: 200 });
-
-  readonly fetch: FetchLike = async (url, init) => {
-    const request: NtfyRequest = {
-      url,
-      method: init.method ?? 'GET',
-      headers: { ...(init.headers as Record<string, string>) },
-      body: typeof init.body === 'string' ? JSON.parse(init.body) : null,
-    };
-    this.requests.push(request);
-    return this.respond(request);
-  };
-
-  /** Messages published (POST bodies). */
-  get messages(): Record<string, unknown>[] {
-    return this.requests
-      .filter((request) => request.method === 'POST')
-      .map((request) => request.body ?? {});
   }
 }

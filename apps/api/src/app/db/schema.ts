@@ -63,8 +63,6 @@ export const repositories = sqliteTable(
     setupScript: text('setup_script'),
     /** GitHub repository ID, for the GitHub integration. */
     githubRepositoryId: integer('github_repository_id'),
-    /** Unused since the GitHub App was removed (2026-12-14). */
-    githubInstallationId: integer('github_installation_id'),
     /** When the mirror was created; `null` while it does not exist. */
     clonedAt: timestamp('cloned_at'),
     fetchedAt: timestamp('fetched_at'),
@@ -341,17 +339,6 @@ export const deletedSessions = sqliteTable('deleted_sessions', {
   /** When the session was created. */
   createdAt: timestamp('created_at').notNull(),
   deletedAt: timestamp('deleted_at').notNull(),
-});
-
-/**
- * GitHub webhook deliveries already processed (`X-GitHub-Delivery`). Unused
- * since the GitHub App and its webhook were removed (2026-12-14); kept so
- * the schema matches the published migrations.
- */
-export const webhookDeliveries = sqliteTable('webhook_deliveries', {
-  id: text('id').primaryKey(),
-  event: text('event').notNull(),
-  receivedAt: timestamp('received_at').notNull(),
 });
 
 /**

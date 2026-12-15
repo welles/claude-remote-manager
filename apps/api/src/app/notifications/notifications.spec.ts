@@ -1,5 +1,3 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import type {
@@ -18,14 +16,11 @@ import {
   startTestApp,
   type TestApp,
 } from '../testing/test-app';
-import { shortId } from './notification';
 import { NotificationsService } from './notifications.service';
-import { NTFY_FETCH } from './ntfy.channel';
 import { SessionNotifier } from './session-notifier';
-import { FakeNtfy, RecordingPushSender } from './testing/fakes';
+import { RecordingPushSender } from './testing/fakes';
 import { PushSender } from './web-push.channel';
 
-const TOKEN = 'tk_notificationtesttoken0123456';
 const KEY = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 7)]).toString(
   'base64url',
 );
@@ -35,38 +30,24 @@ const STALL_MS = 10 * 60_000;
 
 describe('notifications', () => {
   let app: TestApp;
-  let secrets: string;
   let push: RecordingPushSender;
-  let ntfy: FakeNtfy;
   let notifier: SessionNotifier;
   let service: NotificationsService;
 
   beforeEach(async () => {
-    secrets = mkdtempSync(join(tmpdir(), 'crm-secrets-'));
-    writeFileSync(join(secrets, 'ntfy-token'), TOKEN);
     push = new RecordingPushSender();
-    ntfy = new FakeNtfy();
     app = await startTestApp(
       {
         notifications: {
           publicUrl: 'https://crm.example.com',
           stallMs: STALL_MS,
-          ntfy: {
-            server: 'https://ntfy.example.com',
-            topic: 'crm',
-            tokenFile: join(secrets, 'ntfy-token'),
-          },
           vapid: { publicKey: null, privateKeyFile: null, subject: null },
         },
       },
       {
         identity: false,
         configure: (builder) =>
-          builder
-            .overrideProvider(PushSender)
-            .useValue(push)
-            .overrideProvider(NTFY_FETCH)
-            .useValue(ntfy.fetch),
+          builder.overrideProvider(PushSender).useValue(push),
       },
     );
     notifier = app.app.get(SessionNotifier);
@@ -74,7 +55,6 @@ describe('notifications', () => {
   });
   afterEach(async () => {
     await app.close();
-    rmSync(secrets, { recursive: true, force: true });
   });
 
   const json = <T>(response: { json<U>(): U }) => response.json<T>();
@@ -130,25 +110,16 @@ describe('notifications', () => {
     await service.settled();
   };
 
-  it('reports channels and devices without secrets', async () => {
+  it('reports Web Push and devices without secrets', async () => {
     const status = json<NotificationStatusDto>(
       await rawRequest(app.port, 'GET', '/api/notifications'),
     );
     expect(status).toMatchObject({
       stallMinutes: 10,
-      publicUrl: 'https://crm.example.com',
       webPush: { problem: null, subscriptions: [] },
-      ntfy: {
-        configured: true,
-        server: 'https://ntfy.example.com',
-        topic: 'crm',
-        tokenSet: true,
-        problem: null,
-      },
     });
     expect(status.webPush.vapidPublicKey).toMatch(/^[A-Za-z0-9_-]{87}$/);
-    expect(status.preferences.approval).toEqual({ webPush: true, ntfy: true });
-    expect(JSON.stringify(status)).not.toContain(TOKEN);
+    expect(status.preferences.approval).toEqual({ webPush: true });
     expect(JSON.stringify(status)).not.toContain('privateKey');
   });
 
@@ -219,7 +190,7 @@ describe('notifications', () => {
     ).toBe(404);
   });
 
-  it('changes the preferences per event and channel', async () => {
+  it('changes the preferences per event', async () => {
     const put = (body: unknown) =>
       rawRequest(
         app.port,
@@ -228,22 +199,21 @@ describe('notifications', () => {
         { 'content-type': 'application/json' },
         JSON.stringify(body),
       );
-    const changed = await put({ preferences: { stalled: { ntfy: false } } });
+    const changed = await put({ preferences: { stalled: { webPush: false } } });
     expect(changed.status).toBe(200);
     expect(json<NotificationStatusDto>(changed).preferences.stalled).toEqual({
-      webPush: true,
-      ntfy: false,
+      webPush: false,
     });
     expect((await put({ preferences: { nope: {} } })).status).toBe(400);
     expect(
       (await put({ preferences: { stalled: { email: true } } })).status,
     ).toBe(400);
     expect(
-      (await put({ preferences: { stalled: { ntfy: 'no' } } })).status,
+      (await put({ preferences: { stalled: { webPush: 'no' } } })).status,
     ).toBe(400);
   });
 
-  it('sends test notifications per channel', async () => {
+  it('sends test notifications', async () => {
     const test = (channel: string) =>
       postJson(app.port, '/api/notifications/test', { channel });
     expect((await test('webPush')).json()).toEqual({
@@ -256,16 +226,6 @@ describe('notifications', () => {
       ok: true,
       message: 'Sent to 1 device.',
     });
-    expect((await test('ntfy')).json()).toMatchObject({ ok: true });
-    expect(ntfy.requests[0].headers['Authorization']).toBe(`Bearer ${TOKEN}`);
-    ntfy.respond = () =>
-      new Response('{"error":"unauthorized"}', { status: 401 });
-    const refused = (await test('ntfy')).json<{
-      ok: boolean;
-      message: string;
-    }>();
-    expect(refused.ok).toBe(false);
-    expect(refused.message).not.toContain(TOKEN);
     expect((await test('email')).status).toBe(400);
   });
 
@@ -282,12 +242,6 @@ describe('notifications', () => {
       sessionId: session.id,
       actions: ['allow', 'deny'],
       badge: 1,
-    });
-    expect(ntfy.messages[0]).toMatchObject({
-      title: 'Approve? Run a command',
-      message: 'npm test\nFix the login · scratch',
-      priority: 4,
-      click: `https://crm.example.com/sessions/${session.id}`,
     });
     const requestId = shown.type === 'show' ? (shown.requestId as string) : '';
 
@@ -332,15 +286,11 @@ describe('notifications', () => {
       ).json(),
     ).toEqual({ outcome: 'already_resolved', decision: 'allow' });
 
-    // The notification is withdrawn on every channel.
+    // The notification is withdrawn.
     await service.settled();
     expect(push.payloads('withdraw')).toEqual([
       { type: 'withdraw', tags: [`approval-${requestId}`], badge: 0 },
     ]);
-    expect(ntfy.requests.at(-1)).toMatchObject({
-      method: 'DELETE',
-      url: `https://ntfy.example.com/crm/${shortId(`approval-${requestId}`)}`,
-    });
   });
 
   it('withdraws an approval answered in the app', async () => {
@@ -411,7 +361,6 @@ describe('notifications', () => {
         badge: 0,
       },
     ]);
-    expect(ntfy.messages.at(-1)).toMatchObject({ priority: 3 });
 
     // The next message starts a turn: the notification is not current.
     await postJson(app.port, `/api/sessions/${session.id}/messages`, {
@@ -722,7 +671,6 @@ describe('notifications', () => {
     await presence(true);
     await finishTurn('Done while watched');
     expect(push.payloads('show')).toEqual([]);
-    expect(ntfy.messages).toEqual([]);
 
     // Hidden (e.g. the phone was put away): notified again.
     await presence(false);
@@ -795,7 +743,6 @@ describe('notifications', () => {
     await createSession();
     await finishTurn('Done');
     expect(push.payloads('show')).toEqual([]);
-    expect(ntfy.messages).toHaveLength(1);
   });
 
   it('lets the PR automation report its events', async () => {

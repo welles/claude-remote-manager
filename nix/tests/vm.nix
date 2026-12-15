@@ -105,7 +105,8 @@ pkgs.testers.runNixOSTest {
           install -d -m 0755 /run/secrets/crm
           (
             umask 0377
-            echo "ntfy-token-SECRET-1f2e3d4c" > /run/secrets/crm/ntfy-token
+            # A P-256 private key, recognizable in the environment checks.
+            echo "VapidTestKeySECRET1f2e3d4cAAAAAAAAAAAAAAAAA" > /run/secrets/crm/vapid-private-key
           )
           cat > ${home}/.gitconfig <<'EOF'
           [credential]
@@ -125,11 +126,7 @@ pkgs.testers.runNixOSTest {
           name = "Test Owner";
           email = "owner@example.com";
         };
-        ntfy = {
-          url = "http://127.0.0.1:9";
-          topic = "crm-test";
-          tokenFile = "/run/secrets/crm/ntfy-token";
-        };
+        vapid.privateKeyFile = "/run/secrets/crm/vapid-private-key";
         packages = [ pkgs.hello ];
         environment = {
           CLAUDE_CODE_EXECUTABLE = "${fakeClaude}";
@@ -194,8 +191,13 @@ pkgs.testers.runNixOSTest {
           machine.succeed(f"test -z \"$(find {DATA} ! -user {USER} -print -quit)\"")
 
       with subtest("secrets arrive as credentials readable by the user"):
-          machine.succeed(f"{AS_USER} 'cat ${credentials}/ntfy-token' | grep -q ntfy-token-SECRET")
-          machine.fail(f"{AS_USER} 'cat /run/secrets/crm/ntfy-token'")
+          machine.succeed(f"{AS_USER} 'cat ${credentials}/vapid-private-key' | grep -q VapidTestKeySECRET")
+          machine.fail(f"{AS_USER} 'cat /run/secrets/crm/vapid-private-key'")
+          # The API loaded the key from the credential (its public key).
+          status, text = api("GET", "/api/notifications")
+          web_push = json.loads(text)["webPush"]
+          assert status == 200 and web_push["problem"] is None, text
+          assert web_push["vapidPublicKey"] == "BDpZ0ehPGoKG58dEwyEJbX14VobTFKIZd4E8GkJKIGgrA3ansj4A-q5fY5IiBNHpxMtQVB86piMiQHbnaq32z9Q", text
 
       with subtest("processes the service started are refused by the management API, the user's own are not"):
           for url, host in ((API, ""), ("http://${machineAddress}:8080", "-H 'Host: localhost'")):
@@ -237,7 +239,7 @@ pkgs.testers.runNixOSTest {
           # git configuration of the app, no app secrets.
           for forbidden in ("CLAUDE_CONFIG_DIR", "GIT_CONFIG_GLOBAL", "CRM_SECRET_"):
               assert not any(n.startswith(forbidden) for n in names), f"{forbidden} reached the session"
-          assert "ntfy-token-SECRET" not in env, "a secret value reached the session"
+          assert "VapidTestKeySECRET" not in env, "a secret value reached the session"
           # Nor the API's own configuration (npm, dev servers, a dev API).
           for forbidden in ("NODE_ENV", "PORT", "DB_DIR", "WORKSPACE_DIR", "CREDENTIALS_DIRECTORY", "GH_EXECUTABLE"):
               assert forbidden not in names, f"{forbidden} reached the session"

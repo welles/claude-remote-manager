@@ -121,11 +121,6 @@ describe('authentication', () => {
     expect(
       (await postJson(app.port, '/api/sessions/x/autofix/stop', {})).status,
     ).toBe(401);
-    // The former GitHub webhook is not exempt any more.
-    expect((await postJson(app.port, '/api/github/webhook', {})).status).toBe(
-      401,
-    );
-    expect((await get('/api/github/webhook')).status).toBe(401);
   });
 
   it('refuses session processes, whatever token they bring', async () => {

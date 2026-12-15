@@ -116,53 +116,6 @@
 </section>
 
 <section>
-  <h3 class="app-section-label mt-3 mb-1">ntfy</h3>
-  @if (status.ntfy.configured) {
-  <dl class="fact-grid" data-testid="ntfy">
-    <dt>Server</dt>
-    <dd>{{ status.ntfy.server }}</dd>
-    <dt>Topic</dt>
-    <dd>{{ status.ntfy.topic }}</dd>
-    <dt>Access token</dt>
-    <dd>{{ status.ntfy.tokenSet ? 'set' : 'missing' }}</dd>
-  </dl>
-  @if (status.ntfy.problem) {
-  <p class="text-error">{{ status.ntfy.problem }}</p>
-  }
-  <p class="text-on-surface-variant">
-    Set by the server's environment (<code>NTFY_URL</code>,
-    <code>NTFY_TOPIC</code>, <code>NTFY_TOKEN_FILE</code>). ntfy has no Allow or
-    Deny buttons.
-  </p>
-  <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-    <button
-      matButton
-      type="button"
-      (click)="test('ntfy')"
-      data-testid="test-ntfy"
-    >
-      Send test notification
-    </button>
-    @if (testResults().ntfy; as result) {
-    <span [class.error]="!result.ok" data-testid="test-result-ntfy"
-      >{{ result.message }}</span
-    >
-    }
-  </div>
-  } @else {
-  <p class="text-on-surface-variant" data-testid="ntfy-off">
-    Not configured. Set <code>NTFY_URL</code>, <code>NTFY_TOPIC</code> and the
-    access token (<code>NTFY_TOKEN_FILE</code>) in the server's environment.
-  </p>
-  } @if (!status.publicUrl) {
-  <p class="text-on-surface-variant">
-    <code>PUBLIC_URL</code> is not set: ntfy messages cannot link to the
-    session.
-  </p>
-  }
-</section>
-
-<section>
   <h3 class="app-section-label mt-3 mb-1">Events</h3>
   <table
     class="w-full border-collapse [&_td]:border-t [&_td]:border-outline-variant [&_td]:p-1 [&_td]:text-center [&_td:first-child]:text-left [&_th]:px-1 [&_th]:py-0 [&_th]:text-center [&_th]:type-label-medium"

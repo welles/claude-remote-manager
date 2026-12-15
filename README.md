@@ -24,7 +24,7 @@ Claude Code's suggested next message as placeholder of the input (Tab takes it, 
 GitHub issues and pull requests with `#` (Claude gets their
 content as untrusted context), and Claude shows files to the user with `show_file`; session
 branches are pushed and pull requests created by button, or by Claude (as the session's
-permission mode allows, up to `bypassPermissions`); usage is recorded per request. Sessions notify the user over Web Push and ntfy
+permission mode allows, up to `bypassPermissions`); usage is recorded per request. Sessions notify the user over Web Push
 (approvals with Allow and Deny right in the notification), and the web app is an installable
 PWA with an offline shell, badge, shortcuts and a share target. Per open pull request,
 autofix continues the session when CI fails, reviewers with write access comment or the pull
@@ -139,12 +139,8 @@ session's `CLAUDE_*`/`ANTHROPIC_*` variables and passes them on to the sessions 
 | `WEB_ROOT`                     | `public` next to the bundle                                                                      | Built web app served by the API                                                                          |
 | `ALLOWED_HOSTS`                | none (loopback names are always allowed)                                                         | Comma-separated host names the server answers to                                                         |
 | `ALLOWED_ORIGINS`              | `http://localhost:4200` outside production                                                       | Comma-separated origins besides the server's own                                                         |
-| `PUBLIC_URL`                   | none                                                                                             | Public URL of the app, e.g. `https://crm.example.com`: ntfy links open sessions there                    |
+| `PUBLIC_URL`                   | none                                                                                             | Public URL of the app, e.g. `https://crm.example.com`: its host is allowed; the Web Push contact         |
 | `SESSION_STALL_MINUTES`        | `15`                                                                                             | A running turn without any event this long "hangs" (notification); `0` never                             |
-| `NTFY_URL`                     | none (ntfy off)                                                                                  | ntfy server, e.g. `https://ntfy.example.com`                                                             |
-| `NTFY_TOPIC`                   | none                                                                                             | ntfy topic (letters, digits, `_`, `-`)                                                                   |
-| `NTFY_TOKEN_FILE`              | none                                                                                             | File with the ntfy access token (required with `NTFY_URL`), e.g. a sops-nix secret                       |
-| `CRM_SECRET_NTFY_TOKEN`        | none                                                                                             | The ntfy access token itself, instead of the file                                                        |
 | `VAPID_PRIVATE_KEY_FILE`       | none (keys generated into `DB_DIR`)                                                              | File with the VAPID private key (base64url), to use own keys                                             |
 | `CRM_SECRET_VAPID_PRIVATE_KEY` | none                                                                                             | The VAPID private key itself, instead of the file                                                        |
 | `ENVIRONMENT_KEY_FILE`         | `$DB_DIR/environment.key` (created on first use)                                                 | Key (32 bytes, Base64 or hex) of the environments' secrets                                               |
@@ -1417,8 +1413,8 @@ refused (SecurityError), framing the app blocked (`frame-ancestors`), and, embed
 
 ## Notifications
 
-Sessions run unattended, so the API reports what needs the user, over two channels, each
-switchable per event on the Settings page (stored in `app_settings`):
+Sessions run unattended, so the API reports what needs the user over Web Push, switchable per
+event on the Settings page (stored in `app_settings`):
 
 | Event                         | When                                                                                                       | Withdrawn when                           |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
@@ -1472,27 +1468,14 @@ get through (expired Access session, offline, server error), a notification says
 allowed: still waiting" and the session opens, through the Access login if needed, with the
 request still pending.
 
-**ntfy**: with `NTFY_URL` and `NTFY_TOPIC` the API publishes to that topic (JSON publishing,
-`Authorization: Bearer <token>`). The token is required (the API refuses to start without
-`NTFY_TOKEN_FILE` or `CRM_SECRET_NTFY_TOKEN`), read once at startup and kept only in memory:
-never in the database, logs, API responses or the environment of session processes
-(`CRM_SECRET_*` is removed from child environments). The Settings page shows server and
-topic read-only and whether a token is set. Messages carry title, details, priority (high for
-approvals) and, with
-`PUBLIC_URL`, a click link to the session. ntfy gets no Allow/Deny buttons: they would have to
-call the API without the browser's Access session. Each notification has an ntfy sequence ID
-derived from its tag; withdrawing it deletes it in the ntfy apps
-(`DELETE /<topic>/<sequence ID>`, ntfy 2.15 or later; older servers ignore it).
-
-"Send test notification" exists per channel; a refused token is reported with ntfy's answer
-(e.g. `HTTP 401: unauthorized`), never with the token.
+A "Send test notification" button sends one to every subscribed device.
 
 **For the PR automation**: `NotificationsService` (exported by `NotificationsModule`) has
 `notifyAutomerge(sessionId, pullRequest, kind, detail)` (`held` with Claude's question,
 `failed` with GitHub's reason, `waiting` for threads nobody works on) and
 `notifyPullRequestClosed(sessionId, pullRequest, note)` (merged or closed by
-`pullRequest.state`; `note` says what autoclose did, e.g. that a clone was kept); preferences,
-presence and channels apply as for the other events. The PR automation sends each once per
+`pullRequest.state`; `note` says what autoclose did, e.g. that a clone was kept); preferences
+and presence apply as for the other events. The PR automation sends each once per
 pull request.
 
 ## Web app (PWA)
@@ -1611,7 +1594,7 @@ its branches and tags, and points the existing session clones' `origin` there (s
 - `repositories`: owner, name, clone URL (`null` for local projects), default branch (as last
   fetched), path of the mirror, setup script, clone/fetch times and last error;
   `github_repository_id` for repositories registered from GitHub (fetched, cloned and pushed
-  with the owner's token; `github_installation_id` of earlier versions is unused).
+  with the owner's token).
 - `sessions`: title, model, permission mode, status, the `slug`, the `pending_message` (the
   first message while it has not been sent to Claude), `archived_at` (archived sessions).
 - `deleted_sessions`: per deleted session its title and repositories as they were, so its
@@ -1652,9 +1635,9 @@ its branches and tags, and points the existing session clones' `origin` there (s
   afterwards were kept because they hold work that is not on GitHub.
 - `session_turns`: when each turn of a session started and ended, so the PR automation can
   tell comments Claude wrote as the owner during a turn from the owner's own (see
-  [PR automation](#pr-automation)). `webhook_deliveries` of earlier versions is unused.
+  [PR automation](#pr-automation)).
 - `app_settings`: settings edited in the UI (key, JSON value): under `notifications` which
-  events go to which channel. Rows `gitAuthorName`/`gitAuthorEmail` of earlier versions are
+  events are notified about. Rows `gitAuthorName`/`gitAuthorEmail` of earlier versions are
   unused (the commit identity comes from the environment).
 - `message_contexts`: per user message with GitHub references or untrusted context: the
   references as resolved, the context text Claude got, the transcript UUID of the context
@@ -2125,8 +2108,7 @@ reads with `gh`) the permission mode is the only guard, as for `merge_pull_reque
 
 ### Where events come from
 
-GitHub's state is the source of truth: polling only says _when_ to look; there are no
-webhooks. A check (`PrAutomationService.check`) reads the pull request through the API with
+GitHub's state is the source of truth: polling only says _when_ to look. A check (`PrAutomationService.check`) reads the pull request through the API with
 the owner's token, stores state and head commit, and acts. Checks of one pull request run one
 at a time; one asked for meanwhile runs afterwards; reasons to check one pull request within
 15 s cause one check.
@@ -2547,14 +2529,8 @@ authentication in front.
 ### Fuller configuration with Cloudflare Access and sops-nix
 
 ```nix
-{ config, pkgs, ... }:
+{ pkgs, ... }:
 {
-  sops.secrets = {
-    # Root-owned files are fine: systemd hands them to the service as
-    # credentials.
-    "crm/ntfy-token" = { };
-  };
-
   services.claude-remote-manager = {
     enable = true;
     user = "alice";
@@ -2579,11 +2555,6 @@ authentication in front.
     # GitHub as alice (`gh auth login` as alice); a reviewer app's
     # comments count like write access.
     github.trustedBots = [ "my-reviewer[bot]" ];
-    ntfy = {
-      url = "https://ntfy.example.com";
-      topic = "claude-sessions";
-      tokenFile = config.sops.secrets."crm/ntfy-token".path;
-    };
 
     packages = with pkgs; [ jq python3 gnumake ];
 
@@ -2606,8 +2577,8 @@ authentication in front.
 
 The module checks at evaluation time what the app would refuse at startup: a user the
 configuration does not define, root, Cloudflare Access without team domain or audience,
-previews behind Access without their own audience (or with one of the app's), ntfy without
-topic or token, secret files in the Nix store or as relative paths.
+previews behind Access without their own audience (or with one of the app's), secret files
+in the Nix store or as relative paths.
 
 ### Options
 
@@ -2628,8 +2599,6 @@ topic or token, secret files in the Nix store or as relative paths.
 | `publicUrl`                                | `null`                           | `PUBLIC_URL`                                                             |
 | `gitAuthor.name`, `gitAuthor.email`        | `null`                           | `CRM_GIT_AUTHOR_NAME`, `CRM_GIT_AUTHOR_EMAIL` (both or neither)          |
 | `preview.url`, `preview.accessAudiences`   | `null`, `[ ]`                    | `PREVIEW_URL`, `PREVIEW_ACCESS_AUD`                                      |
-| `ntfy.url`, `ntfy.topic`                   | `null`                           | `NTFY_URL`, `NTFY_TOPIC`                                                 |
-| `ntfy.tokenFile`                           | `null`                           | Secret file: ntfy token                                                  |
 | `github.enable`                            | `true`                           | Work on GitHub with `user`'s `gh` login; `false` sets `GITHUB=off`       |
 | `github.package`                           | `pkgs.gh`                        | The GitHub CLI the app asks for the token (`GH_EXECUTABLE`)              |
 | `github.trustedBots`                       | `[ ]`                            | `PR_TRUSTED_BOTS`                                                        |
@@ -2639,7 +2608,8 @@ topic or token, secret files in the Nix store or as relative paths.
 | `environmentFiles`                         | `[ ]`                            | Secret files with `NAME=value` lines                                     |
 | `extraInstructions`                        | `""`                             | Markdown appended to the instructions every session gets (see below)     |
 
-Secret files are paths as strings (for sops-nix `config.sops.secrets.<name>.path`), never
+Secret files are paths as strings (for sops-nix `config.sops.secrets.<name>.path`, root-owned
+is fine), never
 contents: nothing secret ends up in the Nix store. systemd reads them as root when the service
 starts (`LoadCredential`) and gives the service copies under `/run/credentials/`. They are not
 hidden from sessions: a session runs as the same user and can read them, as well as the
@@ -2662,10 +2632,8 @@ persist `/var/lib/claude-remote-manager`); the user's `~/.claude` must persist a
 
 There is no migration: start with a new, empty `dataDir` (the owner's decision, 2026-12-14).
 Sessions, transcripts and repositories of the container or of earlier versions of the module
-(separate service and session users, the GitHub App) are not taken over; register the
-repositories again. Remove the options earlier versions had (`sessionUser`, `hiddenPaths`,
-`claudeConfigDir`, `github.appId`, `github.privateKeyFile`, `github.webhookSecretFile`):
-evaluation fails on them as on any unknown option. Then run `gh auth login` as `user` (see
+are not taken over; register the repositories again. Remove options this version does not
+have: evaluation fails on them as on any unknown option. Then run `gh auth login` as `user` (see
 [The service](#the-service)).
 
 ### Logging in to Claude

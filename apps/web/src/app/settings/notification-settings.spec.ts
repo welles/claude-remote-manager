@@ -60,21 +60,18 @@ describe('NotificationSettings', () => {
     return { fixture, element, find };
   };
 
-  it('shows ntfy read-only and sends test notifications per channel', async () => {
+  it('sends a test notification and shows the result', async () => {
     const { fixture, find } = await render();
-    expect(words(find('ntfy') as HTMLElement)).toBe(
-      'Server https://ntfy.example.com Topic crm Access token set',
-    );
-    find('test-ntfy')?.click();
+    find('test-webPush')?.click();
     const request = http.expectOne({
       method: 'POST',
       url: '/api/notifications/test',
     });
-    expect(request.request.body).toEqual({ channel: 'ntfy' });
-    request.flush({ ok: false, message: 'ntfy did not accept it: HTTP 401' });
+    expect(request.request.body).toEqual({ channel: 'webPush' });
+    request.flush({ ok: false, message: 'No device is subscribed.' });
     fixture.detectChanges();
-    expect(words(find('test-result-ntfy') as HTMLElement)).toBe(
-      'ntfy did not accept it: HTTP 401',
+    expect(words(find('test-result-webPush') as HTMLElement)).toBe(
+      'No device is subscribed.',
     );
   });
 
@@ -109,9 +106,9 @@ describe('NotificationSettings', () => {
     ]);
   });
 
-  it('switches events per channel', async () => {
+  it('switches events on and off', async () => {
     const { fixture, find } = await render();
-    const checkbox = find('pref-stalled-ntfy')?.querySelector(
+    const checkbox = find('pref-stalled-webPush')?.querySelector(
       'input',
     ) as HTMLInputElement;
     expect(checkbox.checked).toBe(true);
@@ -121,10 +118,10 @@ describe('NotificationSettings', () => {
       url: '/api/notifications/preferences',
     });
     expect(request.request.body).toEqual({
-      preferences: { stalled: { ntfy: false } },
+      preferences: { stalled: { webPush: false } },
     });
     const changed = notificationStatus();
-    changed.preferences.stalled.ntfy = false;
+    changed.preferences.stalled.webPush = false;
     request.flush(changed);
     fixture.detectChanges();
     expect(checkbox.checked).toBe(false);

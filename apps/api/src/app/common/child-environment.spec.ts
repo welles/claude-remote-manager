@@ -4,7 +4,7 @@ describe('childEnvironment', () => {
   const base = {
     PATH: '/bin',
     HOME: '/home/claude',
-    CRM_SECRET_NTFY_TOKEN: 'ntfy',
+    CRM_SECRET_VAPID_PRIVATE_KEY: 'vapid',
     CRM_SECRET_FORGOTTEN: 'new secret nobody registered',
     CLAUDE_CODE_OAUTH_TOKEN: 'oauth',
     ANTHROPIC_API_KEY: 'sk',

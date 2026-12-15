@@ -29,8 +29,3 @@ export function readSecret(
     ? { value, problem: null }
     : { value: null, problem: `${variable} is not set` };
 }
-
-/** Replaces a secret in a text that may contain it (e.g. an error). */
-export function redact(text: string, secret: string | null): string {
-  return secret ? text.split(secret).join('[redacted]') : text;
-}

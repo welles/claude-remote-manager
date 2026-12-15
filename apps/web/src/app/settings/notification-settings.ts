@@ -39,14 +39,12 @@ export const PUSH_DEVICE = {
 
 const CHANNEL_LABELS: Record<NotificationChannel, string> = {
   webPush: 'Web Push',
-  ntfy: 'ntfy',
 };
 
 /**
  * Notifications on the Settings page: Web Push on this device (iOS only
  * in the installed app; the permission is asked on a click), the devices
- * that receive it, the ntfy configuration (read-only, from the server's
- * environment), the events per channel, and test notifications.
+ * that receive it, the events to notify about, and test notifications.
  */
 @Component({
   selector: 'app-notification-settings',
