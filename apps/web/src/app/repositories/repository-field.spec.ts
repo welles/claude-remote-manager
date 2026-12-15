@@ -19,7 +19,7 @@ interface FieldInternals {
   opened(): void;
   typed(value: unknown): void;
   closed(): void;
-  enter(event: Event, panelOpen: boolean): void;
+  enter(event: Event, list: { panelOpen: boolean; openPanel(): void }): void;
   choose(option: RepositoryOption): void;
   options(): RepositoryOption[];
   isTaken(option: RepositoryOption): boolean;
@@ -248,20 +248,25 @@ describe('RepositoryField', () => {
     expect(chosen).toEqual([lib]);
   });
 
-  it('keeps Enter from submitting the form while the list is open', () => {
+  it('keeps Enter from submitting the form; it opens a closed list', () => {
     const { field } = render([]);
-    const open = new KeyboardEvent('keydown', {
-      key: 'Enter',
-      cancelable: true,
-    });
-    field.enter(open, true);
+    const enter = () =>
+      new KeyboardEvent('keydown', { key: 'Enter', cancelable: true });
+    const list = { panelOpen: true, openPanel: vi.fn() };
+    const open = enter();
+    field.enter(open, list);
     expect(open.defaultPrevented).toBe(true);
-    const closed = new KeyboardEvent('keydown', {
-      key: 'Enter',
-      cancelable: true,
-    });
-    field.enter(closed, false);
-    expect(closed.defaultPrevented).toBe(false);
+    expect(list.openPanel).not.toHaveBeenCalled();
+    list.panelOpen = false;
+    const closed = enter();
+    field.enter(closed, list);
+    expect(closed.defaultPrevented).toBe(true);
+    expect(list.openPanel).toHaveBeenCalledTimes(1);
+    // Picked by the autocomplete (which closed the list): left alone.
+    const picked = enter();
+    picked.preventDefault();
+    field.enter(picked, list);
+    expect(list.openPanel).toHaveBeenCalledTimes(1);
   });
 
   it('emits a registered repository right away', () => {

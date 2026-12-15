@@ -9,7 +9,7 @@
     (focus)="focused(field)"
     [matAutocomplete]="auto"
     #trigger="matAutocompleteTrigger"
-    (keydown.enter)="enter($event, trigger.panelOpen)"
+    (keydown.enter)="enter($event, trigger)"
     [disabled]="registering() !== null"
     placeholder="Search owner/name"
     autocomplete="off"

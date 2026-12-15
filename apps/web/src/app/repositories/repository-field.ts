@@ -275,12 +275,21 @@ export class RepositoryField {
   }
 
   /**
-   * Enter while the list is open never submits the surrounding form: it
-   * picks the highlighted option (the first one is), or does nothing.
+   * Enter never submits the surrounding form: with the list open it picks
+   * the highlighted option (the first one is), with it closed it opens it
+   * (like a select). The autocomplete itself prevents the default when it
+   * picks an option, and closes the list then.
    */
-  protected enter(event: Event, panelOpen: boolean): void {
-    if (panelOpen) {
-      event.preventDefault();
+  protected enter(
+    event: Event,
+    list: { panelOpen: boolean; openPanel(): void },
+  ): void {
+    if (event.defaultPrevented) {
+      return;
+    }
+    event.preventDefault();
+    if (!list.panelOpen) {
+      list.openPanel();
     }
   }
 
