@@ -5247,6 +5247,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     if (!this.keptOnOtherAccount(live) || !live.run) {
       return;
     }
+    this.requireNoTurnOnOldAccount(live);
     this.logger.log(
       `Closing the process of ${live.id} on its previous account for the user's continuation`,
     );
@@ -5263,9 +5264,24 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       // Closed meanwhile (free once its previews ended).
       return;
     }
+    this.requireNoTurnOnOldAccount(live);
     live.restartPending = false;
     live.accountRestart = false;
     this.closeForRestart(live);
+  }
+
+  /**
+   * 409 while the kept process is in a turn of its own (Claude Code began
+   * one after a background task): closing it would end the turn with the
+   * session left running without a process. It restarts with the new
+   * account once the turn ended.
+   */
+  private requireNoTurnOnOldAccount(live: LiveSession): void {
+    if (this.requireRecord(live.id).status !== 'waiting') {
+      throw new ConflictException(
+        'Claude is in a turn on the previous account; the session continues with the new one once it ends',
+      );
+    }
   }
 
   /**
