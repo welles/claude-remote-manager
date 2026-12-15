@@ -119,6 +119,12 @@ describe('RepositoryField', () => {
     });
   };
 
+  /** Answers the list of registered repositories read on opening. */
+  const listed = (repositories: RepositoryDto[]) =>
+    http
+      .expectOne({ method: 'GET', url: '/api/repositories' })
+      .flush({ repositories, strayDirectories: [] });
+
   const names = (options: RepositoryOption[]) =>
     options.map((option) => `${option.kind}:${option.repository.fullName}`);
 
@@ -134,6 +140,7 @@ describe('RepositoryField', () => {
     expect(field.text()).toBe('acme/app');
 
     field.opened();
+    listed([app, tool]);
     answer('', [
       remote(1, 'acme/app', 'r1'),
       remote(2, 'acme/lib'),
@@ -189,6 +196,7 @@ describe('RepositoryField', () => {
     field.closed();
     // Reopened with the chosen name shown: the whole list again.
     field.opened();
+    listed([app]);
     answer('', [remote(2, 'acme/lib'), remote(3, 'acme/docs')]);
     expect(names(field.options())).toEqual([
       'registered:acme/app',
@@ -199,6 +207,7 @@ describe('RepositoryField', () => {
     field.typed('doc');
     answer('doc', [remote(3, 'acme/docs')]);
     field.opened();
+    listed([app]);
     answer('doc', [remote(3, 'acme/docs')]);
   });
 
@@ -221,6 +230,22 @@ describe('RepositoryField', () => {
     field.typed('lib');
     expect(more()).toBe(0);
     answer('lib', [remote(2, 'acme/lib')]);
+  });
+
+  it('lists repositories registered elsewhere since the form loaded', () => {
+    const app = registered('r1', 'acme/app');
+    const { field, chosen } = render([app], 'r1');
+    field.opened();
+    const lib = registered('r2', 'acme/lib');
+    listed([app, lib]);
+    // GitHub leaves out every registered repository, acme/lib too.
+    answer('', []);
+    expect(names(field.options())).toEqual([
+      'registered:acme/app',
+      'registered:acme/lib',
+    ]);
+    field.choose({ kind: 'registered', repository: lib });
+    expect(chosen).toEqual([lib]);
   });
 
   it('keeps Enter from submitting the form while the list is open', () => {

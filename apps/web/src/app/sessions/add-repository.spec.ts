@@ -115,6 +115,24 @@ describe('adding repositories in the session details', () => {
       ).toBeNull();
     });
 
+    it('clears the busy field when the session becomes unavailable', async () => {
+      const { fixture } = await render();
+      await click(fixture, 'add-repository');
+      http
+        .expectOne('/api/repositories')
+        .flush({ repositories: [], strayDirectories: [] });
+      const component = fixture.componentInstance as unknown as {
+        fieldBusy: { (): boolean; set(value: boolean): void };
+      };
+      component.fieldBusy.set(true);
+      fixture.componentRef.setInput(
+        'session',
+        sessionDto({ archivedAt: '2026-01-02T00:00:00.000Z' }),
+      );
+      await fixture.whenStable();
+      expect(component.fieldBusy()).toBe(false);
+    });
+
     it('registers a repository by URL first, like the form', async () => {
       const { fixture, element } = await render();
       await click(fixture, 'add-repository');
