@@ -898,6 +898,42 @@ describe('accounts', () => {
       expect((await get(session.id)).waitingFor).not.toBe('limit');
     });
 
+    it('does not close the kept process during a turn Claude Code began itself', async () => {
+      await mainLoggedIn();
+      const work = await addAccount('Work', 'work@example.test');
+      app.runner.probeUsage = () => usage(10, null);
+      const session = await startOn('main');
+      app.runner.last.emit({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: [{ task_id: 't1', task_type: 'local_bash', description: 'x' }],
+      });
+      hitLimit(Date.now() + 3_600_000);
+      await waitFor(async () => (await get(session.id)).waitingFor === 'limit');
+      await call('PATCH', `/api/sessions/${session.id}`, {
+        accountId: work.id,
+      });
+      // The task ends and Claude Code begins a turn by itself.
+      app.runner.last.emit(
+        { type: 'system', subtype: 'background_tasks_changed', tasks: [] },
+        {
+          type: 'stream_event',
+          parent_tool_use_id: null,
+          event: { type: 'message_start', message: { id: 'own' } },
+        },
+      );
+      await waitFor(async () => (await get(session.id)).status === 'running');
+
+      const resumed = await call(
+        'POST',
+        `/api/sessions/${session.id}/limit-wait/resume`,
+      );
+      expect(resumed.status).toBe(409);
+      expect(app.runner.last.closed).toBe(false);
+      expect((await get(session.id)).status).toBe('running');
+      expect(app.runner.runs).toHaveLength(1);
+    });
+
     it('replaces a process kept on the previous account when the user sends a held message now', async () => {
       await mainLoggedIn();
       const work = await addAccount('Work', 'work@example.test');
