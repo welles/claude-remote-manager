@@ -16,7 +16,7 @@ import {
 
 interface FieldInternals {
   text(): unknown;
-  opened(input: HTMLInputElement): void;
+  opened(): void;
   typed(value: unknown): void;
   closed(): void;
   enter(event: Event, panelOpen: boolean): void;
@@ -133,7 +133,7 @@ describe('RepositoryField', () => {
     const { field } = render([app, tool], 'r1');
     expect(field.text()).toBe('acme/app');
 
-    field.opened(document.createElement('input'));
+    field.opened();
     answer('', [
       remote(1, 'acme/app', 'r1'),
       remote(2, 'acme/lib'),
@@ -179,6 +179,48 @@ describe('RepositoryField', () => {
       'registered:acme/app',
       'registered:acme/lib',
     ]);
+  });
+
+  it('searches again when the list reopens, by the text it shows', () => {
+    const app = registered('r1', 'acme/app');
+    const { field } = render([app], 'r1');
+    field.typed('lib');
+    answer('lib', [remote(2, 'acme/lib')]);
+    field.closed();
+    // Reopened with the chosen name shown: the whole list again.
+    field.opened();
+    answer('', [remote(2, 'acme/lib'), remote(3, 'acme/docs')]);
+    expect(names(field.options())).toEqual([
+      'registered:acme/app',
+      'github:acme/lib',
+      'github:acme/docs',
+    ]);
+    // Reopened with typed text: searched by it.
+    field.typed('doc');
+    answer('doc', [remote(3, 'acme/docs')]);
+    field.opened();
+    answer('doc', [remote(3, 'acme/docs')]);
+  });
+
+  it('counts no further GitHub matches while the new query is asked', () => {
+    const { fixture, field } = render([]);
+    field.typed('');
+    vi.advanceTimersByTime(REPOSITORY_SEARCH_DEBOUNCE_MS);
+    http
+      .expectOne((request) => request.url === '/api/github/repositories')
+      .flush({
+        repositories: [remote(2, 'acme/lib')],
+        total: 150,
+        page: 1,
+        perPage: 20,
+        fetchedAt: '2026-01-01T00:00:00Z',
+      });
+    const more = () =>
+      (fixture.componentInstance as unknown as { more(): number }).more();
+    expect(more()).toBe(149);
+    field.typed('lib');
+    expect(more()).toBe(0);
+    answer('lib', [remote(2, 'acme/lib')]);
   });
 
   it('keeps Enter from submitting the form while the list is open', () => {

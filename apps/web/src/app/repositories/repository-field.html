@@ -6,7 +6,7 @@
     [ngModel]="text()"
     [ngModelOptions]="{ standalone: true }"
     (ngModelChange)="typed($event)"
-    (focus)="opened(field)"
+    (focus)="focused(field)"
     [matAutocomplete]="auto"
     #trigger="matAutocompleteTrigger"
     (keydown.enter)="enter($event, trigger.panelOpen)"
@@ -23,6 +23,7 @@
     autoActiveFirstOption
     [displayWith]="display"
     (optionSelected)="choose($event.option.value)"
+    (opened)="opened()"
     (closed)="closed()"
   >
     @for (option of options(); track option.kind + option.repository.id) {
