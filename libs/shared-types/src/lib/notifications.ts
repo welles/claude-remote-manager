@@ -1,6 +1,6 @@
 /**
  * Notifications: what the API reports to the user while sessions run
- * unattended, over Web Push (the installed web app) and ntfy.
+ * unattended, over Web Push (the installed web app).
  */
 
 /**
@@ -37,11 +37,10 @@ export const NOTIFICATION_EVENT_TYPES: readonly NotificationEventType[] = [
   'pull_request_closed',
 ];
 
-export type NotificationChannel = 'webPush' | 'ntfy';
+export type NotificationChannel = 'webPush';
 
 export const NOTIFICATION_CHANNELS: readonly NotificationChannel[] = [
   'webPush',
-  'ntfy',
 ];
 
 export const NOTIFICATION_EVENT_INFO: Record<
@@ -107,26 +106,12 @@ export interface NotificationStatusDto {
   preferences: NotificationPreferences;
   /** Minutes without activity after which a running session hangs. */
   stallMinutes: number;
-  /**
-   * Public URL of the app (`PUBLIC_URL`): links in ntfy messages open the
-   * session there. `null`: ntfy messages carry no link.
-   */
-  publicUrl: string | null;
   webPush: {
     /** Public VAPID key for `PushManager.subscribe`, `null` if unavailable. */
     vapidPublicKey: string | null;
     /** Why Web Push is not available. */
     problem: string | null;
     subscriptions: PushSubscriptionDto[];
-  };
-  ntfy: {
-    configured: boolean;
-    server: string | null;
-    topic: string | null;
-    /** Whether an access token was given (it is never shown). */
-    tokenSet: boolean;
-    /** Why ntfy cannot send. */
-    problem: string | null;
   };
 }
 

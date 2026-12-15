@@ -13,9 +13,9 @@ import {
 import { RequestPolicy } from './request-policy';
 
 /**
- * Routes the request guard does not check, e.g. a webhook endpoint that
- * verifies a signature instead. Add exemptions here, each with a reason.
- * There are none (the GitHub webhook went with the GitHub App).
+ * Routes the request guard does not check, e.g. an endpoint that verifies a
+ * signature instead. Add exemptions here, each with a reason. There are
+ * none.
  */
 export const REQUEST_GUARD_EXEMPT_ROUTES: RouteInfo[] = [];
 

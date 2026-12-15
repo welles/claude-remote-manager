@@ -41,7 +41,7 @@ export const notificationKeys = {
 
 /**
  * A short identifier derived from a key, for channels that limit them: the
- * Web Push `Topic` header (32 base64url characters) and ntfy sequence IDs.
+ * Web Push `Topic` header (32 base64url characters).
  */
 export function shortId(key: string): string {
   return createHash('sha256').update(key).digest('base64url').slice(0, 32);

@@ -93,10 +93,6 @@ let
   # them as root (so sops-nix may keep them root-only) and provides copies
   # for the service user under $CREDENTIALS_DIRECTORY.
   secrets = lib.filterAttrs (_: v: v.file != null) {
-    ntfy-token = {
-      file = cfg.ntfy.tokenFile;
-      variable = "NTFY_TOKEN_FILE";
-    };
     vapid-private-key = {
       file = cfg.vapid.privateKeyFile;
       variable = "VAPID_PRIVATE_KEY_FILE";
@@ -165,10 +161,6 @@ let
   // optionalAttrs (cfg.preview.url != null) { PREVIEW_URL = cfg.preview.url; }
   // optionalAttrs (cfg.preview.accessAudiences != [ ]) {
     PREVIEW_ACCESS_AUD = list cfg.preview.accessAudiences;
-  }
-  // optionalAttrs (cfg.ntfy.url != null) {
-    NTFY_URL = cfg.ntfy.url;
-    NTFY_TOPIC = cfg.ntfy.topic;
   }
   // (
     if cfg.github.enable then
@@ -324,7 +316,7 @@ in
       type = types.nullOr types.str;
       default = null;
       example = "https://crm.example.com";
-      description = "Public URL of the app (links in ntfy notifications).";
+      description = "Public URL of the app (its host is allowed; the Web Push contact without vapid.subject).";
     };
 
     gitAuthor = {
@@ -359,26 +351,6 @@ in
           Audience tag(s) of the previews' own Access application (required
           with Cloudflare Access and previews; never one of `auth.audiences`).
         '';
-      };
-    };
-
-    ntfy = {
-      url = mkOption {
-        type = types.nullOr types.str;
-        default = null;
-        example = "https://ntfy.example.com";
-        description = "ntfy server; null turns ntfy off.";
-      };
-      topic = mkOption {
-        type = types.nullOr types.str;
-        default = null;
-        description = "ntfy topic.";
-      };
-      tokenFile = mkOption {
-        type = secretFileType;
-        default = null;
-        example = "/run/secrets/crm/ntfy-token";
-        description = "File with the ntfy access token.";
       };
     };
 
@@ -507,14 +479,6 @@ in
         message = "services.claude-remote-manager: preview.accessAudiences must differ from auth.audiences.";
       }
       {
-        assertion = (cfg.ntfy.url == null) == (cfg.ntfy.topic == null);
-        message = "services.claude-remote-manager: ntfy needs both ntfy.url and ntfy.topic.";
-      }
-      {
-        assertion = cfg.ntfy.url == null || cfg.ntfy.tokenFile != null || cfg.environmentFiles != [ ];
-        message = "services.claude-remote-manager: ntfy needs ntfy.tokenFile.";
-      }
-      {
         assertion = (cfg.gitAuthor.name == null) == (cfg.gitAuthor.email == null);
         message = "services.claude-remote-manager: set both gitAuthor.name and gitAuthor.email, or neither.";
       }
@@ -525,7 +489,7 @@ in
       }
       {
         assertion = lib.all isSecretPath secretPaths;
-        message = "services.claude-remote-manager: secret files (ntfy.tokenFile, vapid.privateKeyFile, environmentFiles) must be absolute paths outside the Nix store, e.g. sops-nix's /run/secrets/...";
+        message = "services.claude-remote-manager: secret files (vapid.privateKeyFile, environmentFiles) must be absolute paths outside the Nix store, e.g. sops-nix's /run/secrets/...";
       }
       {
         assertion = lib.hasPrefix "/" cfg.dataDir;

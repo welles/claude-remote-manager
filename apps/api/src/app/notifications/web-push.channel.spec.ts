@@ -51,7 +51,6 @@ describe('WebPushChannel', () => {
         notifications: {
           publicUrl: 'https://crm.example.com',
           stallMs: 0,
-          ntfy: null,
           vapid: { publicKey: null, privateKeyFile: null, subject: null },
         },
       }),

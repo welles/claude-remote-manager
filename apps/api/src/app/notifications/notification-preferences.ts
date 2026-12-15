@@ -15,11 +15,11 @@ import { appSettings } from '../db/schema';
 /** Key of the preferences in `app_settings`. */
 export const PREFERENCES_KEY = 'notifications';
 
-/** Everything on: a channel only sends once it is set up. */
+/** Everything on: Web Push only sends to devices that subscribed. */
 export function defaultPreferences(): NotificationPreferences {
   const preferences = {} as NotificationPreferences;
   for (const type of NOTIFICATION_EVENT_TYPES) {
-    preferences[type] = { webPush: true, ntfy: true };
+    preferences[type] = { webPush: true };
   }
   return preferences;
 }

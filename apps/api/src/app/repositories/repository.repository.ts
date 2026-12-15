@@ -19,7 +19,6 @@ export interface NewRepository {
   localPath: string;
   setupScript: string | null;
   githubRepositoryId?: number | null;
-  githubInstallationId?: number | null;
   defaultBranch?: string | null;
 }
 
@@ -35,7 +34,6 @@ export type RepositoryPatch = Partial<
     | 'name'
     | 'cloneUrl'
     | 'githubRepositoryId'
-    | 'githubInstallationId'
   >
 >;
 

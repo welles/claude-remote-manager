@@ -119,11 +119,7 @@ in
 
   eval-secret-in-store = expectFailure "secret-in-store" {
     auth.mode = "none";
-    ntfy = {
-      url = "https://ntfy.example.com";
-      topic = "crm";
-      tokenFile = "${pkgs.writeText "token" "not-a-secret"}";
-    };
+    vapid.privateKeyFile = "${pkgs.writeText "vapid-key" "not-a-secret"}";
   } "must be absolute paths outside the Nix store";
 
   eval-missing-user = expectFailure "missing-user" {
