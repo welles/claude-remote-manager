@@ -162,6 +162,36 @@ describe('NewSessionForm', () => {
     ]);
   });
 
+  it('keeps the other repositories in their fields when one is removed', async () => {
+    const { form, fixture, element } = await render([
+      repository('r1', 'acme/app'),
+      repository('r2', 'acme/lib'),
+      repository('r3', 'acme/docs'),
+    ]);
+    for (const [index, id] of ['r1', 'r2', 'r3'].entries()) {
+      if (index > 0) {
+        form.addRepository();
+      }
+      form.chooseRepository(index, id);
+      http
+        .expectOne(`/api/repositories/${id}/branches`)
+        .flush({ defaultBranch: 'main', branches: [] });
+    }
+    fixture.detectChanges();
+    await fixture.whenStable();
+    form.removeRepository(1);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const values = [
+      ...element.querySelectorAll<HTMLInputElement>(
+        '[data-testid="repository-search"]',
+      ),
+    ].map((input) => input.value);
+    expect(values).toEqual(['acme/app', 'acme/docs']);
+  });
+
   it('starts a session on a main repository plus another with a base branch', async () => {
     const { fixture, form, element, created } = await render([
       repository('r1', 'acme/app'),
