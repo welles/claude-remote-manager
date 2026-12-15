@@ -8,6 +8,7 @@ import {
   output,
   signal,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -58,6 +59,7 @@ function matches(fullName: string, words: readonly string[]): boolean {
 export class RepositoryField {
   private readonly github = inject(GitHubApi);
   private readonly repositoriesApi = inject(RepositoriesApi);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly label = input('Repository');
   /** The registered repositories. */
@@ -102,8 +104,10 @@ export class RepositoryField {
     const githubIds = new Set(
       this.repositories().map((repository) => repository.github?.repositoryId),
     );
+    // GitHub's results may still be those of the previous query.
     const remote = this.githubResults().filter(
       (repository) =>
+        matches(repository.fullName, words) &&
         !githubIds.has(repository.id) &&
         !(
           repository.registeredRepositoryId &&
@@ -148,7 +152,7 @@ export class RepositoryField {
         this.githubTotal.set(response?.total ?? 0);
         this.githubError.set(error);
       });
-    inject(DestroyRef).onDestroy(() => subscription.unsubscribe());
+    this.destroyRef.onDestroy(() => subscription.unsubscribe());
   }
 
   /** Focused: the whole list, the chosen name selected to type over. */
@@ -191,20 +195,24 @@ export class RepositoryField {
     const repository = option.repository;
     this.text.set(repository.fullName);
     this.registering.set(repository.fullName);
-    this.repositoriesApi.registerGitHub(repository.id).subscribe({
-      next: (registered) => {
-        this.registering.set(null);
-        this.chosen.emit(registered);
-        this.text.set(registered.fullName);
-      },
-      error: (error: unknown) => {
-        this.registering.set(null);
-        this.text.set(this.chosenName());
-        this.error.set(
-          errorMessage(error, `${repository.fullName} could not be added.`),
-        );
-      },
-    });
+    this.repositoriesApi
+      .registerGitHub(repository.id)
+      // Not into a field that is gone (its choice was removed meanwhile).
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (registered) => {
+          this.registering.set(null);
+          this.chosen.emit(registered);
+          this.text.set(registered.fullName);
+        },
+        error: (error: unknown) => {
+          this.registering.set(null);
+          this.text.set(this.chosenName());
+          this.error.set(
+            errorMessage(error, `${repository.fullName} could not be added.`),
+          );
+        },
+      });
   }
 
   protected isTaken(option: RepositoryOption): boolean {

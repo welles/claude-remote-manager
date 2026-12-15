@@ -75,10 +75,10 @@ describe('adding repositories in the session details', () => {
       const component = fixture.componentInstance as unknown as {
         choose(id: string): void;
         baseBranch: { set(value: string): void };
-        choices(): RepositoryDto[];
+        present(): ReadonlySet<string>;
       };
-      // The session's own repository is not offered.
-      expect(component.choices().map((entry) => entry.id)).toEqual(['r2']);
+      // The session's own repository is not choosable.
+      expect([...component.present()]).toEqual(['r1']);
       component.choose('r2');
       http
         .expectOne('/api/repositories/r2/branches')

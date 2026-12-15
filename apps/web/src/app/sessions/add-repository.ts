@@ -92,12 +92,6 @@ export class AddRepository {
         ),
       ),
   );
-  /** Registered repositories the session does not have yet. */
-  protected readonly choices = computed(() =>
-    this.repositories().filter(
-      (repository) => !this.present().has(repository.id),
-    ),
-  );
   /** A repository is being added already (one at a time). */
   protected readonly adding = computed(() =>
     this.session().directories.some(

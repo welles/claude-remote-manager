@@ -177,6 +177,28 @@ describe('RepositoryField', () => {
     expect(chosen).toEqual([lib]);
   });
 
+  it('emits nothing once the field is gone (its choice was removed)', () => {
+    const { fixture, field, chosen } = render([]);
+    field.choose({ kind: 'github', repository: remote(2, 'acme/lib') });
+    const register = http.expectOne({
+      method: 'POST',
+      url: '/api/repositories',
+    });
+    fixture.destroy();
+    expect(register.cancelled).toBe(true);
+    expect(chosen).toEqual([]);
+  });
+
+  it("filters GitHub's previous results by the new query at once", () => {
+    const { field } = render([]);
+    field.typed('');
+    answer('', [remote(2, 'acme/lib'), remote(3, 'acme/docs')]);
+    field.typed('lib');
+    // GitHub has not answered the new query yet.
+    expect(names(field.options())).toEqual(['github:acme/lib']);
+    answer('lib', [remote(2, 'acme/lib')]);
+  });
+
   it('says why a repository could not be registered', () => {
     const { field, chosen } = render([]);
     field.choose({ kind: 'github', repository: remote(2, 'acme/lib') });

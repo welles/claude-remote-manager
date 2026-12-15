@@ -124,7 +124,7 @@
     <p class="m-0 text-on-surface-variant">
       The session gets an empty directory of its own, without git.
     </p>
-    } @for (choice of choices(); track $index; let index = $index) {
+    } @for (choice of choices(); track choice; let index = $index) {
     <div class="flex flex-col gap-1" data-testid="repository-choice">
       <span class="type-label-large text-on-surface-variant">
         {{ mode() === 'repository' && index === 0 ? 'Main repository' :
