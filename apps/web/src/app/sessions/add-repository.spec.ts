@@ -76,6 +76,8 @@ describe('adding repositories in the session details', () => {
         choose(id: string): void;
         baseBranch: { set(value: string): void };
         present(): ReadonlySet<string>;
+        registered(repository: RepositoryDto): void;
+        fieldBusy: { set(value: boolean): void };
       };
       // The session's own repository is not choosable.
       expect([...component.present()]).toEqual(['r1']);
@@ -84,6 +86,16 @@ describe('adding repositories in the session details', () => {
         .expectOne('/api/repositories/r2/branches')
         .flush({ defaultBranch: 'main', branches: ['main', 'dev'] });
       component.baseBranch.set('dev');
+      // Picked again in the field: the base branch stays.
+      component.registered(repository({}));
+      // Not while the field still registers a repository.
+      component.fieldBusy.set(true);
+      await fixture.whenStable();
+      const submit = element.querySelector<HTMLButtonElement>(
+        '[data-testid="add-repository-submit"]',
+      );
+      expect(submit?.disabled).toBe(true);
+      component.fieldBusy.set(false);
       await fixture.whenStable();
       await click(fixture, 'add-repository-submit');
       const request = http.expectOne('/api/sessions/s1/repositories');

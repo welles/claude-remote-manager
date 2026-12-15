@@ -1935,10 +1935,10 @@ scopes; it starts either way.
 
 ### Repositories
 
-`GET /api/github/repositories?query=&page=&perPage=` lists every repository the owner can
+`GET /api/github/repositories?query=&page=&perPage=&unregistered=` lists every repository the owner can
 access (`GET /user/repos` with `affiliation=owner,collaborator,organization_member`: their
 own, as collaborator and through their organizations; searchable, paginated, cached for a
-minute). The repository field of the new-session form (and of "Add repository" in the session
+minute; `unregistered=true` leaves out the registered ones before paginating). The repository field of the new-session form (and of "Add repository" in the session
 details) is one searchable list: the registered repositories and local projects first, then
 the owner's other GitHub repositories; whether one is registered already does not matter.
 Choosing one that is not, there or on the Repositories page, registers it

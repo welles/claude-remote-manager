@@ -126,6 +126,7 @@
       [value]="repositoryId()"
       [taken]="present()"
       (chosen)="registered($event)"
+      (busy)="fieldBusy.set($event)"
       data-testid="add-repository-select"
     />
     <mat-form-field
@@ -162,7 +163,7 @@
     <button
       matButton="filled"
       type="submit"
-      [disabled]="!repositoryId() || source() !== 'registered' || busy() || !enabled() || adding()"
+      [disabled]="!repositoryId() || source() !== 'registered' || busy() || fieldBusy() || !enabled() || adding()"
       data-testid="add-repository-submit"
     >
       Add to session

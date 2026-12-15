@@ -72,6 +72,8 @@ export class RepositoryField {
   readonly chosen = output<RepositoryDto>();
   /** The user chose an option (before a registration finishes). */
   readonly picking = output<void>();
+  /** A GitHub repository is being registered (the value follows after). */
+  readonly busy = output<boolean>();
 
   private readonly chosenName = computed(
     () =>
@@ -83,6 +85,8 @@ export class RepositoryField {
   /** What the list is filtered by; empty right after focusing. */
   private readonly query = signal('');
   private readonly githubResults = signal<GitHubRepositoryDto[]>([]);
+  /** The query GitHub's results belong to. */
+  private readonly githubQuery = signal<string | null>(null);
   private readonly githubTotal = signal(0);
   protected readonly githubError = signal<string | null>(null);
   protected readonly searching = signal(false);
@@ -106,10 +110,12 @@ export class RepositoryField {
     const githubIds = new Set(
       this.repositories().map((repository) => repository.github?.repositoryId),
     );
-    // GitHub's results may still be those of the previous query.
+    // While GitHub's results are those of the previous query, by name
+    // (GitHub also matches descriptions).
+    const stale = this.githubQuery() !== this.query();
     const remote = this.githubResults().filter(
       (repository) =>
-        matches(repository.fullName, words) &&
+        (!stale || matches(repository.fullName, words)) &&
         !githubIds.has(repository.id) &&
         !(
           repository.registeredRepositoryId &&
@@ -137,19 +143,26 @@ export class RepositoryField {
       .pipe(
         debounceTime(REPOSITORY_SEARCH_DEBOUNCE_MS),
         switchMap((query) =>
-          this.github.repositories(query, { perPage: GITHUB_PAGE_SIZE }).pipe(
-            map((response) => ({ response, error: null })),
-            catchError((error: unknown) =>
-              of({
-                response: null,
-                error: errorMessage(error, 'GitHub could not be asked.'),
-              }),
+          this.github
+            .repositories(query, {
+              perPage: GITHUB_PAGE_SIZE,
+              unregistered: true,
+            })
+            .pipe(
+              map((response) => ({ query, response, error: null })),
+              catchError((error: unknown) =>
+                of({
+                  query,
+                  response: null,
+                  error: errorMessage(error, 'GitHub could not be asked.'),
+                }),
+              ),
             ),
-          ),
         ),
       )
-      .subscribe(({ response, error }) => {
+      .subscribe(({ query, response, error }) => {
         this.searching.set(false);
+        this.githubQuery.set(query);
         this.githubResults.set(response?.repositories ?? []);
         this.githubTotal.set(response?.total ?? 0);
         this.githubError.set(error);
@@ -181,6 +194,7 @@ export class RepositoryField {
   protected closed(): void {
     if (!this.registering()) {
       this.text.set(this.chosenName());
+      this.query.set('');
     }
   }
 
@@ -198,6 +212,7 @@ export class RepositoryField {
     const repository = option.repository;
     this.text.set(repository.fullName);
     this.registering.set(repository.fullName);
+    this.busy.emit(true);
     this.repositoriesApi
       .registerGitHub(repository.id)
       // Not into a field that is gone (its choice was removed meanwhile).
@@ -205,18 +220,30 @@ export class RepositoryField {
       .subscribe({
         next: (registered) => {
           this.registering.set(null);
+          this.busy.emit(false);
           this.chosen.emit(registered);
           // The name follows the value (unchanged if the form ignores it).
           this.text.set(this.chosenName());
         },
         error: (error: unknown) => {
           this.registering.set(null);
+          this.busy.emit(false);
           this.text.set(this.chosenName());
           this.error.set(
             errorMessage(error, `${repository.fullName} could not be added.`),
           );
         },
       });
+  }
+
+  /**
+   * Enter while the list is open never submits the surrounding form: it
+   * picks the highlighted option (the first one is), or does nothing.
+   */
+  protected enter(event: Event, panelOpen: boolean): void {
+    if (panelOpen) {
+      event.preventDefault();
+    }
   }
 
   protected isTaken(option: RepositoryOption): boolean {

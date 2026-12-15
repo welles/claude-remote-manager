@@ -21,7 +21,8 @@ export class GitHubRepositoriesController {
   /**
    * Searchable, paginated list over the owner's repositories (own, as
    * collaborator and of their organizations); GitHub is asked at most once a minute unless
-   * `refresh=true`.
+   * `refresh=true`; `unregistered=true` lists only those not registered
+   * here.
    */
   @Get()
   list(
@@ -29,6 +30,7 @@ export class GitHubRepositoriesController {
     @Query('page') page?: string,
     @Query('perPage') perPage?: string,
     @Query('refresh') refresh?: string,
+    @Query('unregistered') unregistered?: string,
   ): Promise<GitHubRepositoryListResponse> {
     if (
       query !== undefined &&
@@ -43,6 +45,7 @@ export class GitHubRepositoriesController {
       page: positiveInteger(page, 'page'),
       perPage: positiveInteger(perPage, 'perPage'),
       refresh: refresh === 'true',
+      unregistered: unregistered === 'true',
     });
   }
 }

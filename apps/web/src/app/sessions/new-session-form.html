@@ -138,6 +138,7 @@
           [value]="choice.repositoryId"
           [taken]="chosenIds()"
           (picking)="touched = true"
+          (busy)="setRegistering(choice.key, $event)"
           (chosen)="pickRepository(index, $event)"
           data-testid="repository-select"
         />

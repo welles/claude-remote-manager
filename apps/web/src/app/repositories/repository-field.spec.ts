@@ -19,6 +19,7 @@ interface FieldInternals {
   opened(input: HTMLInputElement): void;
   typed(value: unknown): void;
   closed(): void;
+  enter(event: Event, panelOpen: boolean): void;
   choose(option: RepositoryOption): void;
   options(): RepositoryOption[];
   isTaken(option: RepositoryOption): boolean;
@@ -107,6 +108,8 @@ describe('RepositoryField', () => {
       (request) => request.url === '/api/github/repositories',
     );
     expect(search.request.params.get('query')).toBe(query);
+    // Paginated after leaving out the registered ones.
+    expect(search.request.params.get('unregistered')).toBe('true');
     search.flush({
       repositories,
       total: repositories.length,
@@ -156,6 +159,44 @@ describe('RepositoryField', () => {
     expect(field.text()).toBe('acme/app');
   });
 
+  it("keeps GitHub's matches by description for the current query", () => {
+    const { field } = render([]);
+    field.typed('payment');
+    answer('payment', [remote(2, 'acme/lib')]);
+    expect(names(field.options())).toEqual(['github:acme/lib']);
+  });
+
+  it('forgets the typed filter when the list closes', () => {
+    const app = registered('r1', 'acme/app');
+    const lib = registered('r2', 'acme/lib');
+    const { field } = render([app, lib], 'r1');
+    field.typed('lib');
+    answer('lib', []);
+    expect(names(field.options())).toEqual(['registered:acme/lib']);
+    field.closed();
+    expect(field.text()).toBe('acme/app');
+    expect(names(field.options())).toEqual([
+      'registered:acme/app',
+      'registered:acme/lib',
+    ]);
+  });
+
+  it('keeps Enter from submitting the form while the list is open', () => {
+    const { field } = render([]);
+    const open = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      cancelable: true,
+    });
+    field.enter(open, true);
+    expect(open.defaultPrevented).toBe(true);
+    const closed = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      cancelable: true,
+    });
+    field.enter(closed, false);
+    expect(closed.defaultPrevented).toBe(false);
+  });
+
   it('emits a registered repository right away', () => {
     const app = registered('r1', 'acme/app');
     const { field, chosen } = render([app]);
@@ -168,9 +209,12 @@ describe('RepositoryField', () => {
     const { fixture, field, chosen } = render([]);
     let picking = 0;
     fixture.componentInstance.picking.subscribe(() => picking++);
+    const busy: boolean[] = [];
+    fixture.componentInstance.busy.subscribe((value) => busy.push(value));
     field.choose({ kind: 'github', repository: remote(2, 'acme/lib') });
     // Announced before the registration finishes.
     expect(picking).toBe(1);
+    expect(busy).toEqual([true]);
     const register = http.expectOne({
       method: 'POST',
       url: '/api/repositories',
@@ -179,6 +223,7 @@ describe('RepositoryField', () => {
     const lib = registered('r2', 'acme/lib');
     register.flush(lib);
     expect(chosen).toEqual([lib]);
+    expect(busy).toEqual([true, false]);
   });
 
   it('emits nothing once the field is gone (its choice was removed)', () => {

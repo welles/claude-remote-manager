@@ -258,6 +258,12 @@ export class NewSessionForm implements OnInit {
   protected readonly mode = signal<SessionMode>('repository');
   protected readonly choices = signal<RepositoryChoice[]>([emptyChoice()]);
   protected readonly creating = signal(false);
+  /** Keys of the rows whose field registers a repository from GitHub. */
+  private readonly registeringRows = signal<ReadonlySet<number>>(new Set());
+  /** A row's repository is still being registered (its choice follows). */
+  protected readonly registering = computed(() =>
+    this.choices().some((choice) => this.registeringRows().has(choice.key)),
+  );
   protected readonly createError = signal<string | null>(null);
 
   protected readonly chosenIds = computed(
@@ -579,6 +585,19 @@ export class NewSessionForm implements OnInit {
     this.chooseRepository(index, repository.id);
   }
 
+  /** The field of row `key` started or finished registering. */
+  protected setRegistering(key: number, busy: boolean): void {
+    this.registeringRows.update((keys) => {
+      const next = new Set(keys);
+      if (busy) {
+        next.add(key);
+      } else {
+        next.delete(key);
+      }
+      return next;
+    });
+  }
+
   /** Every field has a repository: another one can be added. */
   protected canAddRepository(): boolean {
     return this.choices().every((choice) => choice.repositoryId !== '');
@@ -621,6 +640,7 @@ export class NewSessionForm implements OnInit {
       (!this.prompt.trim() && this.images.ids().length === 0) ||
       this.images.busy() ||
       this.creating() ||
+      this.registering() ||
       this.noAccount() ||
       this.draftReferences.unresolved()
     ) {

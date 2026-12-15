@@ -20,7 +20,13 @@ export class GitHubApi {
 
   repositories(
     query: string,
-    options: { page?: number; perPage?: number; refresh?: boolean } = {},
+    options: {
+      page?: number;
+      perPage?: number;
+      refresh?: boolean;
+      /** Only those not registered here (before paginating). */
+      unregistered?: boolean;
+    } = {},
   ): Observable<GitHubRepositoryListResponse> {
     let params = new HttpParams().set('query', query);
     if (options.page) {
@@ -31,6 +37,9 @@ export class GitHubApi {
     }
     if (options.refresh) {
       params = params.set('refresh', 'true');
+    }
+    if (options.unregistered) {
+      params = params.set('unregistered', 'true');
     }
     return this.http.get<GitHubRepositoryListResponse>(
       '/api/github/repositories',
