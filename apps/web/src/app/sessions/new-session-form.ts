@@ -103,11 +103,16 @@ export type SessionMode = 'repository' | 'project' | 'scratch';
 export interface RepositoryChoice {
   repositoryId: string;
   baseBranch: string;
+  /** Stable identity of the row (its fields keep their state on edits). */
+  key: number;
 }
+
+let nextChoiceKey = 0;
 
 const emptyChoice = (): RepositoryChoice => ({
   repositoryId: '',
   baseBranch: '',
+  key: ++nextChoiceKey,
 });
 
 /** Content shared to the app (share target) for a new session. */
@@ -478,6 +483,7 @@ export class NewSessionForm implements OnInit {
         presets.map((repository) => ({
           repositoryId: repository.repositoryId,
           baseBranch: repository.baseBranch ?? '',
+          key: ++nextChoiceKey,
         })),
       );
       for (const repository of presets) {
@@ -566,7 +572,8 @@ export class NewSessionForm implements OnInit {
             a.fullName.localeCompare(b.fullName),
           ),
     );
-    if (this.choices()[index]?.repositoryId === repository.id) {
+    // Chosen already, here or (while it was registered) in another row.
+    if (this.chosenIds().has(repository.id)) {
       return;
     }
     this.chooseRepository(index, repository.id);

@@ -165,8 +165,12 @@ describe('RepositoryField', () => {
   });
 
   it('registers a repository that is only on GitHub, then emits it', () => {
-    const { field, chosen } = render([]);
+    const { fixture, field, chosen } = render([]);
+    let picking = 0;
+    fixture.componentInstance.picking.subscribe(() => picking++);
     field.choose({ kind: 'github', repository: remote(2, 'acme/lib') });
+    // Announced before the registration finishes.
+    expect(picking).toBe(1);
     const register = http.expectOne({
       method: 'POST',
       url: '/api/repositories',
