@@ -81,6 +81,8 @@ export class AddRepository {
   protected cloneUrl = '';
   protected projectName = '';
   protected readonly busy = signal(false);
+  /** The field registers a repository from GitHub (its choice follows). */
+  protected readonly fieldBusy = signal(false);
   protected readonly error = signal<string | null>(null);
 
   /** Repositories that are part of the session already. */
@@ -117,6 +119,7 @@ export class AddRepository {
   protected show(): void {
     this.open.set(true);
     this.error.set(null);
+    this.fieldBusy.set(false);
     if (!this.loaded()) {
       this.repositoriesApi.list().subscribe({
         next: ({ repositories }) => {
@@ -141,6 +144,7 @@ export class AddRepository {
   protected setSource(source: AdditionSource): void {
     this.source.set(source);
     this.error.set(null);
+    this.fieldBusy.set(false);
   }
 
   protected choose(repositoryId: string): void {
@@ -203,7 +207,7 @@ export class AddRepository {
 
   protected add(): void {
     const repositoryId = this.repositoryId();
-    if (!repositoryId || this.busy() || !this.enabled()) {
+    if (!repositoryId || this.busy() || this.fieldBusy() || !this.enabled()) {
       return;
     }
     this.busy.set(true);
@@ -247,6 +251,9 @@ export class AddRepository {
       this.error.set(`${repository.fullName} is already part of this session.`);
       return;
     }
-    this.choose(repository.id);
+    // Picked again: keep the chosen base branch.
+    if (repository.id !== this.repositoryId()) {
+      this.choose(repository.id);
+    }
   }
 }

@@ -85,6 +85,16 @@ describe('repositories from GitHub', () => {
       query: 'app',
     });
     expect(listed.repositories[0].registeredRepositoryId).toBe(registered.id);
+
+    // Only the unregistered ones, counted before paginating.
+    const unregistered = await harness.repositories.githubRepositories({
+      unregistered: true,
+      perPage: 1,
+    });
+    expect(unregistered).toMatchObject({ total: 1 });
+    expect(
+      unregistered.repositories.map((repository) => repository.fullName),
+    ).toEqual(['acme/tool']);
   });
 
   it('links a repository registered by its https URL and refuses other URLs', async () => {

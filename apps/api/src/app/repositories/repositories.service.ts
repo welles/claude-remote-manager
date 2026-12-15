@@ -350,13 +350,15 @@ export class RepositoriesService implements OnModuleInit {
 
   /**
    * The owner's GitHub repositories, filtered by `query` (owner, name or
-   * description) and paginated, each with the ID of its registration here.
+   * description) and paginated, each with the ID of its registration here;
+   * `unregistered` leaves out the registered ones before paginating.
    */
   async githubRepositories(options: {
     query?: string;
     page?: number;
     perPage?: number;
     refresh?: boolean;
+    unregistered?: boolean;
   }): Promise<GitHubRepositoryListResponse> {
     const listing = await this.github.listing(options.refresh ?? false);
     const page = Math.max(1, options.page ?? 1);
@@ -365,11 +367,6 @@ export class RepositoriesService implements OnModuleInit {
       .toLowerCase()
       .split(/\s+/)
       .filter(Boolean);
-    const matches = listing.repositories.filter((repository) => {
-      const text =
-        `${repository.fullName} ${repository.description ?? ''}`.toLowerCase();
-      return words.every((word) => text.includes(word));
-    });
     const records = this.repositories.list();
     const registered = (id: number, fullName: string) =>
       records.find(
@@ -378,6 +375,16 @@ export class RepositoriesService implements OnModuleInit {
           githubFullName(record.cloneUrl)?.toLowerCase() ===
             fullName.toLowerCase(),
       )?.id ?? null;
+    const matches = listing.repositories.filter((repository) => {
+      const text =
+        `${repository.fullName} ${repository.description ?? ''}`.toLowerCase();
+      return (
+        words.every((word) => text.includes(word)) &&
+        !(
+          options.unregistered && registered(repository.id, repository.fullName)
+        )
+      );
+    });
     return {
       repositories: matches.slice((page - 1) * perPage, page * perPage).map(
         (repository): GitHubRepositoryDto => ({

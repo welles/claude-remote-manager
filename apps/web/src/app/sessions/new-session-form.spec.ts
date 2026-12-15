@@ -65,6 +65,7 @@ interface FormInternals {
   create(): void;
   pickRepository(index: number, repository: RepositoryDto): void;
   canAddRepository(): boolean;
+  setRegistering(key: number, busy: boolean): void;
   images: AttachmentDrafts;
   environmentId(): string;
   chooseEnvironment(id: string): void;
@@ -213,6 +214,27 @@ describe('NewSessionForm', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect(element.querySelector('app-repository-field')).toBe(before);
+  });
+
+  it('does not start while a row registers its repository', async () => {
+    const { form } = await render([repository('r1', 'acme/app')]);
+    form.prompt = 'x';
+    form.chooseRepository(0, 'r1');
+    http
+      .expectOne('/api/repositories/r1/branches')
+      .flush({ defaultBranch: 'main', branches: [] });
+    expect(form.canStart()).toBe(true);
+    const key = form.choices()[0].key;
+    form.setRegistering(key, true);
+    expect(form.canStart()).toBe(false);
+    form.setRegistering(key, false);
+    expect(form.canStart()).toBe(true);
+    // A removed row no longer holds the form up.
+    form.addRepository();
+    const added = form.choices()[1].key;
+    form.setRegistering(added, true);
+    form.removeRepository(1);
+    expect(form.canStart()).toBe(true);
   });
 
   it('ignores a repository another row has already', async () => {
