@@ -31,7 +31,6 @@ import {
   type SessionDto,
   type SessionPermissionMode,
 } from '@claude-remote-manager/shared-types';
-import { GitHubRepositoryPicker } from '../github/github-repository-picker';
 import { AppIcon } from '../ui/icon';
 import { ReferenceAutocomplete } from '../github-references/reference-autocomplete';
 import { ReferenceChips } from '../github-references/reference-chips';
@@ -45,6 +44,7 @@ import {
   RepositoriesApi,
   errorMessage,
 } from '../repositories/repositories-api';
+import { RepositoryField } from '../repositories/repository-field';
 import { ModelsStore } from './models-store';
 import { AccountsStore } from '../accounts/accounts-store';
 import { EnginesStore, agentName } from '../engines/engines-store';
@@ -127,7 +127,6 @@ export interface SessionPrefill {
   imports: [
     DraftImages,
     FormsModule,
-    GitHubRepositoryPicker,
     MatButtonModule,
     AppIcon,
     MarkdownEditor,
@@ -136,6 +135,7 @@ export interface SessionPrefill {
     MatInputModule,
     MatSelectModule,
     ReferenceChips,
+    RepositoryField,
     ReferenceSuggestions,
     RouterLink,
   ],
@@ -347,9 +347,6 @@ export class NewSessionForm implements OnInit {
         this.repositories.set(repositories);
         this.repositoriesLoaded.set(true);
         this.dropUnknownRepositories();
-        if (repositories.length === 0) {
-          this.setMode('project');
-        }
       },
       error: () => this.repositoriesLoaded.set(true),
     });
@@ -558,11 +555,10 @@ export class NewSessionForm implements OnInit {
   }
 
   /**
-   * A repository chosen from GitHub (now registered): it fills the first
-   * empty slot or is added as a further repository.
+   * A repository chosen in the field of choice `index` (registered by the
+   * field if it was only on GitHub): listed and chosen there.
    */
-  protected addFromGitHub(repository: RepositoryDto): void {
-    this.touched = true;
+  protected pickRepository(index: number, repository: RepositoryDto): void {
     this.repositories.update((list) =>
       list.some((entry) => entry.id === repository.id)
         ? list
@@ -570,15 +566,15 @@ export class NewSessionForm implements OnInit {
             a.fullName.localeCompare(b.fullName),
           ),
     );
-    if (this.chosenIds().has(repository.id)) {
+    if (this.choices()[index]?.repositoryId === repository.id) {
       return;
     }
-    const empty = this.choices().findIndex((choice) => !choice.repositoryId);
-    if (empty < 0) {
-      this.addRepository();
-    }
-    const index = empty < 0 ? this.choices().length - 1 : empty;
     this.chooseRepository(index, repository.id);
+  }
+
+  /** Every field has a repository: another one can be added. */
+  protected canAddRepository(): boolean {
+    return this.choices().every((choice) => choice.repositoryId !== '');
   }
 
   protected chooseBaseBranch(index: number, baseBranch: string): void {

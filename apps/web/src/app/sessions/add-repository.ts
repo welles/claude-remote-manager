@@ -18,11 +18,11 @@ import type {
   SessionDto,
 } from '@claude-remote-manager/shared-types';
 import { isRetiredClone } from '@claude-remote-manager/shared-types';
-import { GitHubRepositoryPicker } from '../github/github-repository-picker';
 import {
   RepositoriesApi,
   errorMessage,
 } from '../repositories/repositories-api';
+import { RepositoryField } from '../repositories/repository-field';
 import { AppIcon } from '../ui/icon';
 import { SessionsApi } from './sessions-api';
 import { agentName, engineOf } from '../engines/engines-store';
@@ -31,7 +31,7 @@ import { agentName, engineOf } from '../engines/engines-store';
 const PROJECT_NAME_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 
 /** Where the repository to add comes from (as in the new-session form). */
-export type AdditionSource = 'registered' | 'github' | 'url' | 'project';
+export type AdditionSource = 'registered' | 'url' | 'project';
 
 /**
  * "Add repository" in the session details: the same choices as the
@@ -47,11 +47,11 @@ export type AdditionSource = 'registered' | 'github' | 'url' | 'project';
   imports: [
     AppIcon,
     FormsModule,
-    GitHubRepositoryPicker,
     MatButtonModule,
     MatFormFieldModule,
     MatInputModule,
     MatSelectModule,
+    RepositoryField,
   ],
   templateUrl: './add-repository.html',
 })
@@ -84,7 +84,7 @@ export class AddRepository {
   protected readonly error = signal<string | null>(null);
 
   /** Repositories that are part of the session already. */
-  private readonly present = computed(
+  protected readonly present = computed(
     () =>
       new Set(
         this.session().directories.flatMap((directory) =>
@@ -128,9 +128,6 @@ export class AddRepository {
         next: ({ repositories }) => {
           this.repositories.set(repositories);
           this.loaded.set(true);
-          if (repositories.length === 0) {
-            this.source.set('github');
-          }
         },
         error: (error: unknown) => {
           this.loaded.set(true);
@@ -177,11 +174,6 @@ export class AddRepository {
       this.repositories().find((repository) => repository.id === id)
         ?.defaultBranch;
     return known ? `Default (${known})` : 'Default branch';
-  }
-
-  /** A repository chosen from GitHub (registered by the picker). */
-  protected pickedFromGitHub(repository: RepositoryDto): void {
-    this.registered(repository);
   }
 
   /** Registers a repository by URL or a new local project, then chooses it. */
@@ -244,8 +236,11 @@ export class AddRepository {
       });
   }
 
-  /** A newly registered repository: listed and chosen. */
-  private registered(repository: RepositoryDto): void {
+  /**
+   * A repository chosen in the field (registered by it if it was only on
+   * GitHub) or newly registered here: listed and chosen.
+   */
+  protected registered(repository: RepositoryDto): void {
     this.repositories.update((list) =>
       list.some((entry) => entry.id === repository.id)
         ? list

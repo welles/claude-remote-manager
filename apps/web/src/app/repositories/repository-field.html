@@ -1,0 +1,59 @@
+<mat-form-field appearance="outline" class="w-full" subscriptSizing="dynamic">
+  <mat-label>{{ label() }}</mat-label>
+  <input
+    #field
+    matInput
+    [ngModel]="text()"
+    [ngModelOptions]="{ standalone: true }"
+    (ngModelChange)="typed($event)"
+    (focus)="opened(field)"
+    [matAutocomplete]="auto"
+    [disabled]="registering() !== null"
+    placeholder="Search owner/name"
+    autocomplete="off"
+    autocapitalize="off"
+    spellcheck="false"
+    data-testid="repository-search"
+  />
+  <app-icon matIconSuffix name="search" class="mr-3 text-on-surface-variant" />
+  <mat-autocomplete
+    #auto="matAutocomplete"
+    [displayWith]="display"
+    (optionSelected)="choose($event.option.value)"
+    (closed)="closed()"
+  >
+    @for (option of options(); track option.kind + option.repository.id) {
+    <mat-option
+      [value]="option"
+      [disabled]="isTaken(option)"
+      data-testid="repository-option"
+    >
+      <span>{{ option.repository.fullName }}</span>
+      @if (option.kind === 'registered' && option.repository.local) {
+      <span class="badge ml-2">local project</span>
+      } @if (option.kind === 'github' && option.repository.archived) {
+      <span class="badge ml-2">archived</span>
+      }
+    </mat-option>
+    } @if (more() > 0) {
+    <mat-option disabled
+      >{{ more() }} more on GitHub; type to narrow down</mat-option
+    >
+    } @else if (options().length === 0) {
+    <mat-option disabled data-testid="repository-none"
+      >{{ searching() ? 'Searching…' : 'No repository found' }}</mat-option
+    >
+    } @if (githubError(); as message) {
+    <mat-option disabled data-testid="repository-github-error"
+      >GitHub: {{ message }}</mat-option
+    >
+    }
+  </mat-autocomplete>
+  @if (registering(); as name) {
+  <mat-hint data-testid="repository-registering">Adding {{ name }}…</mat-hint>
+  } @else if (error(); as message) {
+  <mat-hint class="text-error" data-testid="repository-error"
+    >{{ message }}</mat-hint
+  >
+  }
+</mat-form-field>

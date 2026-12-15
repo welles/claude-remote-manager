@@ -63,7 +63,8 @@ interface FormInternals {
   chooseBaseBranch(index: number, branch: string): void;
   canStart(): boolean;
   create(): void;
-  addFromGitHub(repository: RepositoryDto): void;
+  pickRepository(index: number, repository: RepositoryDto): void;
+  canAddRepository(): boolean;
   images: AttachmentDrafts;
   environmentId(): string;
   chooseEnvironment(id: string): void;
@@ -137,22 +138,27 @@ describe('NewSessionForm', () => {
     return { fixture, form, element, created };
   };
 
-  it('uses repositories chosen from GitHub as main or additional repository', async () => {
+  it('uses repositories chosen in the field, also new ones from GitHub', async () => {
     const { form } = await render([repository('r1', 'acme/app')]);
-    form.addFromGitHub(repository('g1', 'alice/tool'));
+    expect(form.canAddRepository()).toBe(false);
+    // Registered by the field: listed and chosen.
+    form.pickRepository(0, repository('g1', 'alice/tool'));
     http
       .expectOne('/api/repositories/g1/branches')
       .flush({ defaultBranch: null, branches: [] });
     expect(form.choices()).toEqual([{ repositoryId: 'g1', baseBranch: '' }]);
-    form.addFromGitHub(repository('g2', 'acme/lib'));
+    expect(form.canAddRepository()).toBe(true);
+    form.addRepository();
+    form.pickRepository(1, repository('r1', 'acme/app'));
     http
-      .expectOne('/api/repositories/g2/branches')
-      .flush({ defaultBranch: null, branches: [] });
-    // Choosing one again changes nothing.
-    form.addFromGitHub(repository('g1', 'alice/tool'));
-    expect(form.choices().map((choice) => choice.repositoryId)).toEqual([
-      'g1',
-      'g2',
+      .expectOne('/api/repositories/r1/branches')
+      .flush({ defaultBranch: 'main', branches: [] });
+    // Choosing the same one again changes nothing.
+    form.chooseBaseBranch(1, 'dev');
+    form.pickRepository(1, repository('r1', 'acme/app'));
+    expect(form.choices()).toEqual([
+      { repositoryId: 'g1', baseBranch: '' },
+      { repositoryId: 'r1', baseBranch: 'dev' },
     ]);
   });
 
@@ -235,11 +241,14 @@ describe('NewSessionForm', () => {
     expect(form.choices()).toEqual([]);
   });
 
-  it('offers a new project when no repository is registered', async () => {
+  it('stays on repositories when none is registered (GitHub has more)', async () => {
     const { form, element, fixture } = await render([]);
     fixture.detectChanges();
-    expect(form.mode()).toBe('project');
-    expect(element.textContent).toContain('No repositories registered yet');
+    expect(form.mode()).toBe('repository');
+    expect(
+      element.querySelector('[data-testid="repository-search"]'),
+    ).not.toBeNull();
+    expect(element.textContent).toContain('Add one by clone URL');
   });
 
   it('shows why a session could not be started', async () => {
@@ -424,7 +433,7 @@ describe('NewSessionForm', () => {
     });
   });
 
-  it('marks local projects in the repository list', async () => {
+  it('shows the chosen repository in its field', async () => {
     const { form, fixture } = await render([
       { ...repository('p1', 'local/tool'), cloneUrl: null, local: true },
     ]);
@@ -434,10 +443,13 @@ describe('NewSessionForm', () => {
       .flush({ defaultBranch: 'main', branches: [] });
     fixture.detectChanges();
     await fixture.whenStable();
-    const select = (fixture.nativeElement as HTMLElement).querySelector(
-      '[data-testid="repository-select"]',
-    );
-    expect(select?.textContent).toContain('local/tool (local project)');
+    // ngModel writes the field's value a tick later.
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const field = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="repository-search"]',
+    ) as HTMLInputElement | null;
+    expect(field?.value).toBe('local/tool');
   });
 
   it('starts a session with images for the first message', async () => {

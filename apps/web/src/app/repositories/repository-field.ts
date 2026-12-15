@@ -1,0 +1,217 @@
+import {
+  Component,
+  DestroyRef,
+  computed,
+  inject,
+  input,
+  linkedSignal,
+  output,
+  signal,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatAutocompleteModule } from '@angular/material/autocomplete';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import type {
+  GitHubRepositoryDto,
+  RepositoryDto,
+} from '@claude-remote-manager/shared-types';
+import { Subject, catchError, debounceTime, map, of, switchMap } from 'rxjs';
+import { GitHubApi } from '../github/github-api';
+import { AppIcon } from '../ui/icon';
+import { RepositoriesApi, errorMessage } from './repositories-api';
+
+/** Delay between typing and asking the server. */
+export const REPOSITORY_SEARCH_DEBOUNCE_MS = 250;
+const GITHUB_PAGE_SIZE = 20;
+
+/** An entry of the list: registered already, or only on GitHub. */
+export type RepositoryOption =
+  | { kind: 'registered'; repository: RepositoryDto }
+  | { kind: 'github'; repository: GitHubRepositoryDto };
+
+/** All words of the query occur in the name (case-insensitive). */
+function matches(fullName: string, words: readonly string[]): boolean {
+  const name = fullName.toLowerCase();
+  return words.every((word) => name.includes(word));
+}
+
+/**
+ * One field to choose a repository: the registered ones (also local
+ * projects) and all repositories the GitHub login can access, in one
+ * searchable list. Whether a GitHub repository was registered before does
+ * not matter: choosing one that is not registers it (cloning starts in the
+ * background), and {@link chosen} emits the registered repository.
+ */
+@Component({
+  selector: 'app-repository-field',
+  host: { class: 'block' },
+  imports: [
+    AppIcon,
+    FormsModule,
+    MatAutocompleteModule,
+    MatFormFieldModule,
+    MatInputModule,
+  ],
+  templateUrl: './repository-field.html',
+})
+export class RepositoryField {
+  private readonly github = inject(GitHubApi);
+  private readonly repositoriesApi = inject(RepositoriesApi);
+
+  readonly label = input('Repository');
+  /** The registered repositories. */
+  readonly repositories = input.required<readonly RepositoryDto[]>();
+  /** ID of the chosen registered repository; `''` for none. */
+  readonly value = input('');
+  /** IDs chosen elsewhere (e.g. in another field): shown, not choosable. */
+  readonly taken = input<ReadonlySet<string>>(new Set());
+  /** A repository was chosen (and registered, if it was not). */
+  readonly chosen = output<RepositoryDto>();
+
+  private readonly chosenName = computed(
+    () =>
+      this.repositories().find((repository) => repository.id === this.value())
+        ?.fullName ?? '',
+  );
+  /** The field's text: the chosen repository's name, or what is typed. */
+  protected readonly text = linkedSignal<unknown>(() => this.chosenName());
+  /** What the list is filtered by; empty right after focusing. */
+  private readonly query = signal('');
+  private readonly githubResults = signal<GitHubRepositoryDto[]>([]);
+  private readonly githubTotal = signal(0);
+  protected readonly githubError = signal<string | null>(null);
+  protected readonly searching = signal(false);
+  protected readonly registering = signal<string | null>(null);
+  protected readonly error = signal<string | null>(null);
+
+  private readonly searches = new Subject<string>();
+
+  private readonly words = computed(() =>
+    this.query().toLowerCase().split(/\s+/).filter(Boolean),
+  );
+  /** Registered repositories first, then GitHub's that are not. */
+  protected readonly options = computed<RepositoryOption[]>(() => {
+    const words = this.words();
+    const registered = this.repositories().filter((repository) =>
+      matches(repository.fullName, words),
+    );
+    const registeredIds = new Set(
+      this.repositories().map((repository) => repository.id),
+    );
+    const githubIds = new Set(
+      this.repositories().map((repository) => repository.github?.repositoryId),
+    );
+    const remote = this.githubResults().filter(
+      (repository) =>
+        !githubIds.has(repository.id) &&
+        !(
+          repository.registeredRepositoryId &&
+          registeredIds.has(repository.registeredRepositoryId)
+        ),
+    );
+    return [
+      ...registered.map((repository) => ({
+        kind: 'registered' as const,
+        repository,
+      })),
+      ...remote.map((repository) => ({
+        kind: 'github' as const,
+        repository,
+      })),
+    ];
+  });
+  /** GitHub has more matches than it listed. */
+  protected readonly more = computed(() =>
+    Math.max(0, this.githubTotal() - this.githubResults().length),
+  );
+
+  constructor() {
+    const subscription = this.searches
+      .pipe(
+        debounceTime(REPOSITORY_SEARCH_DEBOUNCE_MS),
+        switchMap((query) =>
+          this.github.repositories(query, { perPage: GITHUB_PAGE_SIZE }).pipe(
+            map((response) => ({ response, error: null })),
+            catchError((error: unknown) =>
+              of({
+                response: null,
+                error: errorMessage(error, 'GitHub could not be asked.'),
+              }),
+            ),
+          ),
+        ),
+      )
+      .subscribe(({ response, error }) => {
+        this.searching.set(false);
+        this.githubResults.set(response?.repositories ?? []);
+        this.githubTotal.set(response?.total ?? 0);
+        this.githubError.set(error);
+      });
+    inject(DestroyRef).onDestroy(() => subscription.unsubscribe());
+  }
+
+  /** Focused: the whole list, the chosen name selected to type over. */
+  protected opened(input: HTMLInputElement): void {
+    this.search('');
+    input.select();
+  }
+
+  /** The field's value changed: typed text, or the chosen option. */
+  protected typed(value: unknown): void {
+    this.text.set(value);
+    if (typeof value === 'string') {
+      this.search(value.trim());
+    }
+  }
+
+  private search(query: string): void {
+    this.query.set(query);
+    this.searching.set(true);
+    this.searches.next(query);
+  }
+
+  /** The list closed without a choice: back to the chosen name. */
+  protected closed(): void {
+    if (!this.registering()) {
+      this.text.set(this.chosenName());
+    }
+  }
+
+  protected display = (option: RepositoryOption | string | null): string =>
+    typeof option === 'string' ? option : (option?.repository.fullName ?? '');
+
+  protected choose(option: RepositoryOption): void {
+    this.error.set(null);
+    if (option.kind === 'registered') {
+      this.text.set(option.repository.fullName);
+      this.chosen.emit(option.repository);
+      return;
+    }
+    const repository = option.repository;
+    this.text.set(repository.fullName);
+    this.registering.set(repository.fullName);
+    this.repositoriesApi.registerGitHub(repository.id).subscribe({
+      next: (registered) => {
+        this.registering.set(null);
+        this.chosen.emit(registered);
+        this.text.set(registered.fullName);
+      },
+      error: (error: unknown) => {
+        this.registering.set(null);
+        this.text.set(this.chosenName());
+        this.error.set(
+          errorMessage(error, `${repository.fullName} could not be added.`),
+        );
+      },
+    });
+  }
+
+  protected isTaken(option: RepositoryOption): boolean {
+    return (
+      option.kind === 'registered' &&
+      option.repository.id !== this.value() &&
+      this.taken().has(option.repository.id)
+    );
+  }
+}
