@@ -1471,7 +1471,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     if (live && index >= 0 && this.requireRecord(sessionId).limitWait) {
       // Held for the reset of the usage limit: the user tries now.
       this.requireUsable(this.requireRecord(sessionId));
-      this.requireAccountProcess(live);
+      await this.replaceAccountProcess(live);
       const ended = await this.endLimitWait(live);
       live.limitRetries = 0;
       if (ended && this.requireRecord(sessionId).status === 'waiting') {
@@ -5217,7 +5217,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
     this.requireUsable(record);
     const live = this.liveSession(sessionId);
-    this.requireAccountProcess(live);
+    await this.replaceAccountProcess(live);
     // The user tries now: every account counts again.
     this.limitChains.delete(sessionId);
     await this.continueAfterLimit(live, false);
@@ -5237,11 +5237,27 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     return !!live.run && !live.closing;
   }
 
-  /** 409 while {@link keptOnOtherAccount}: nothing goes to the old account. */
-  private requireAccountProcess(live: LiveSession): void {
-    if (this.keptOnOtherAccount(live)) {
-      throw new ConflictException(
-        'The session switched accounts, but its process still runs with the previous one for previews or background tasks; it continues once they end',
+  /**
+   * The user continues now: a process still {@link keptOnOtherAccount} is
+   * closed at once, ending its background tasks and dev servers (the
+   * history says so), so that nothing goes to the old account and the
+   * session goes on with its own (the limit wait ends once it exited).
+   */
+  private async replaceAccountProcess(live: LiveSession): Promise<void> {
+    if (!this.keptOnOtherAccount(live) || !live.run) {
+      return;
+    }
+    this.logger.log(
+      `Closing the process of ${live.id} on its previous account for the user's continuation`,
+    );
+    live.restartPending = false;
+    live.accountRestart = false;
+    this.closeForRestart(live);
+    try {
+      await this.previews?.stopSession(live.id);
+    } catch (error) {
+      this.logger.warn(
+        `Stopping the dev servers of ${live.id} failed: ${String(error)}`,
       );
     }
   }
