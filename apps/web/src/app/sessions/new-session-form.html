@@ -39,8 +39,9 @@
     (optionsChange)="setReferenceOptions($event)"
     (repositoryChosen)="chooseReferenceRepository($event)"
   />
-  <div class="flex flex-col items-start">
-    <app-draft-images [drafts]="images" />
+  <app-draft-images [drafts]="images" />
+  <!-- Stacked on phones, side by side from 600 px. -->
+  <div class="flex flex-col items-start sm:flex-row sm:flex-wrap sm:gap-2">
     <button
       matButton
       type="button"
@@ -123,12 +124,6 @@
     <p class="m-0 text-on-surface-variant">
       The session gets an empty directory of its own, without git.
     </p>
-    } @if (mode() !== 'scratch' && repositoriesLoaded() && repositories().length
-    === 0) {
-    <p class="m-0 text-on-surface-variant">
-      No repositories registered yet. Choose one from GitHub below or
-      <a routerLink="/repositories">add one by URL</a>.
-    </p>
     } @for (choice of choices(); track $index; let index = $index) {
     <div class="flex flex-col gap-1" data-testid="repository-choice">
       <span class="type-label-large text-on-surface-variant">
@@ -137,30 +132,14 @@
       </span>
       <div class="flex flex-wrap items-center gap-2">
         <!-- Below 600 px the branch goes below the repository. -->
-        <mat-form-field
-          appearance="outline"
+        <app-repository-field
           class="basis-full sm:flex-[2_1_220px]"
-          subscriptSizing="dynamic"
-        >
-          <mat-label>Repository</mat-label>
-          <mat-select
-            [value]="choice.repositoryId"
-            (selectionChange)="chooseRepository(index, $event.value)"
-            data-testid="repository-select"
-          >
-            @for (repository of repositories(); track repository.id) {
-            <mat-option
-              [value]="repository.id"
-              [disabled]="
-                repository.id !== choice.repositoryId &&
-                chosenIds().has(repository.id)
-              "
-              >{{ repository.fullName }}@if (repository.local) { (local project)
-              }</mat-option
-            >
-            }
-          </mat-select>
-        </mat-form-field>
+          [repositories]="repositories()"
+          [value]="choice.repositoryId"
+          [taken]="chosenIds()"
+          (chosen)="pickRepository(index, $event)"
+          data-testid="repository-select"
+        />
         <mat-form-field
           appearance="outline"
           class="flex-1 max-sm:min-w-0 sm:flex-[1_1_160px]"
@@ -195,12 +174,12 @@
         }
       </div>
     </div>
-    } @if (mode() !== 'scratch') {
-    <app-github-repository-picker
-      label="Add from GitHub"
-      (picked)="addFromGitHub($event)"
-    />
-    } @if (mode() !== 'scratch' && repositories().length > choices().length) {
+    } @if (mode() !== 'scratch' && repositoriesLoaded() && repositories().length
+    === 0) {
+    <p class="m-0 text-on-surface-variant" data-testid="no-repositories">
+      Not on GitHub? <a routerLink="/repositories">Add one by clone URL</a>.
+    </p>
+    } @if (mode() !== 'scratch' && canAddRepository()) {
     <button
       matButton
       type="button"
@@ -213,14 +192,15 @@
     }
   </div>
 
-  <!-- One field per line below 600 px, so labels and values fit. -->
+  <!-- One field per line below 600 px, so labels and values fit; above,
+       two equal columns, an odd last field over both. -->
   <div
-    class="mt-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
+    class="mt-3 grid grid-cols-1 items-start gap-3 sm:grid-cols-2 sm:[&>*:last-child:nth-child(odd)]:col-span-2"
+    data-testid="session-settings"
   >
     @if (environments().length > 0) {
     <mat-form-field
       appearance="outline"
-      class="sm:max-w-[260px] sm:flex-[1_1_180px]"
       [class.field-changed]="environmentId() !== ''"
       subscriptSizing="dynamic"
     >
@@ -239,7 +219,6 @@
     } @if (enginesStore.several()) {
     <mat-form-field
       appearance="outline"
-      class="sm:w-40"
       [class.field-changed]="engine() !== defaultEngine"
       subscriptSizing="dynamic"
     >
@@ -257,7 +236,6 @@
     } @if (accounts().length > 1) {
     <mat-form-field
       appearance="outline"
-      class="sm:w-48"
       [class.field-changed]="accountChanged()"
       subscriptSizing="dynamic"
     >
@@ -299,7 +277,6 @@
     }
     <mat-form-field
       appearance="outline"
-      class="sm:w-40"
       [class.field-changed]="model !== ''"
       subscriptSizing="dynamic"
     >
@@ -319,7 +296,6 @@
     </mat-form-field>
     <mat-form-field
       appearance="outline"
-      class="sm:max-w-[360px] sm:flex-[1_1_220px]"
       [class.field-changed]="permissionModeChanged()"
       subscriptSizing="dynamic"
     >
@@ -347,6 +323,8 @@
         >{{ modeInfo[permissionMode].description }}</mat-hint
       >
     </mat-form-field>
+  </div>
+  <div class="mt-2 flex flex-col sm:flex-row sm:justify-end">
     <button
       matButton="filled"
       type="submit"

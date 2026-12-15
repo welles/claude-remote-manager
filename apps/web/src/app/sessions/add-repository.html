@@ -40,16 +40,7 @@
       (click)="setSource('registered')"
       data-testid="add-source-registered"
     >
-      Registered
-    </button>
-    <button
-      type="button"
-      class="chip"
-      [attr.aria-pressed]="source() === 'github'"
-      (click)="setSource('github')"
-      data-testid="add-source-github"
-    >
-      GitHub
+      Repository
     </button>
     <button
       type="button"
@@ -71,12 +62,7 @@
     </button>
   </div>
 
-  @switch (source()) { @case ('github') {
-  <app-github-repository-picker
-    label="Repository on GitHub"
-    (picked)="pickedFromGitHub($event)"
-  />
-  } @case ('url') {
+  @switch (source()) { @case ('url') {
   <div class="flex flex-wrap items-center gap-2">
     <mat-form-field
       appearance="outline"
@@ -134,30 +120,14 @@
   </div>
   } @default {
   <div class="flex flex-wrap items-center gap-2">
-    <mat-form-field
-      appearance="outline"
+    <app-repository-field
       class="min-w-0 flex-[2_1_200px]"
-      subscriptSizing="dynamic"
-    >
-      <mat-label>Repository</mat-label>
-      <mat-select
-        [value]="repositoryId()"
-        (selectionChange)="choose($event.value)"
-        data-testid="add-repository-select"
-      >
-        @for (repository of choices(); track repository.id) {
-        <mat-option [value]="repository.id"
-          >{{ repository.fullName }}@if (repository.local) { (local project)
-          }</mat-option
-        >
-        } @empty {
-        <mat-option disabled value=""
-          >{{ loaded() ? 'No other registered repositories' : 'Loading…'
-          }}</mat-option
-        >
-        }
-      </mat-select>
-    </mat-form-field>
+      [repositories]="repositories()"
+      [value]="repositoryId()"
+      [taken]="present()"
+      (chosen)="registered($event)"
+      data-testid="add-repository-select"
+    />
     <mat-form-field
       appearance="outline"
       class="min-w-0 flex-[1_1_140px]"

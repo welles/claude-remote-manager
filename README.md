@@ -1679,8 +1679,8 @@ conversation with both (e.g. a change to an app that also needs one in the machi
 configuration). Two ways in:
 
 - **By the user**: "Add repository" in the session details (Repositories and pull requests),
-  with the choices of the new-session form: a registered repository or local project, one from
-  GitHub, one by clone URL, a new local project (the last three are
+  with the choices of the new-session form: a repository (registered, a local project or any
+  from GitHub, in one field), one by clone URL, a new local project (new ones are
   registered first, through the same routes and validation as in the form), and the base
   branch. `POST /api/sessions/:id/repositories` with `{ repositoryId, baseBranch? }`.
 - **By Claude**: the tool `add_repository` (`repository` as `owner/name`, or `url`; optional
@@ -1921,7 +1921,10 @@ scopes; it starts either way.
 `GET /api/github/repositories?query=&page=&perPage=` lists every repository the owner can
 access (`GET /user/repos` with `affiliation=owner,collaborator,organization_member`: their
 own, as collaborator and through their organizations; searchable, paginated, cached for a
-minute). Choosing one in the new-session form or on the Repositories page registers it
+minute). The repository field of the new-session form (and of "Add repository" in the session
+details) is one searchable list: the registered repositories and local projects first, then
+the owner's other GitHub repositories; whether one is registered already does not matter.
+Choosing one that is not, there or on the Repositories page, registers it
 (`POST /api/repositories` with `githubRepositoryId`, idempotent) and clones its mirror; later
 sessions only fetch.
 
