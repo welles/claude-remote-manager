@@ -17,6 +17,9 @@ import { AppIcon } from '../ui/icon';
 import { Toasts } from '../ui/toasts';
 import { SessionsApi } from './sessions-api';
 
+/** After this, a task asked to stop that still runs can be stopped again. */
+export const STOP_RETRY_MS = 15_000;
+
 /** What kind of task Claude Code's task type stands for. */
 export function backgroundTaskKind(task: BackgroundTaskDto): string {
   switch (task.type) {
@@ -126,10 +129,14 @@ export class BackgroundTasksPanel {
   /** Tasks asked to stop that the server still reports. */
   protected readonly stopping = signal<ReadonlySet<string>>(new Set());
   protected readonly now = signal(Date.now());
+  private readonly retryTimers = new Set<ReturnType<typeof setTimeout>>();
 
   constructor() {
     const timer = setInterval(() => this.now.set(Date.now()), 30_000);
-    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(timer);
+      this.retryTimers.forEach((retry) => clearTimeout(retry));
+    });
     effect(() => {
       const ids = new Set(this.tasks().map((task) => task.id));
       // Ended tasks: a task that runs again under its ID can be stopped.
@@ -155,8 +162,15 @@ export class BackgroundTasksPanel {
     this.dialog().close();
     this.setStopping(task.id, true);
     this.api.stopBackgroundTask(this.sessionId(), task.id).subscribe({
-      // The task leaves the list once Claude Code reports it ended.
-      next: () => undefined,
+      // The task leaves the list once Claude Code reports it ended; if it
+      // still runs after a while, it can be stopped again.
+      next: () => {
+        const retry = setTimeout(() => {
+          this.retryTimers.delete(retry);
+          this.setStopping(task.id, false);
+        }, STOP_RETRY_MS);
+        this.retryTimers.add(retry);
+      },
       error: (error: unknown) => {
         this.setStopping(task.id, false);
         if (error instanceof HttpErrorResponse && error.status === 404) {

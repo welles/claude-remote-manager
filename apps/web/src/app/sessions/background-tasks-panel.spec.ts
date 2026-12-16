@@ -7,6 +7,7 @@ import { TestBed } from '@angular/core/testing';
 import type { BackgroundTaskDto } from '@claude-remote-manager/shared-types';
 import {
   BackgroundTasksPanel,
+  STOP_RETRY_MS,
   backgroundTaskKind,
 } from './background-tasks-panel';
 
@@ -82,8 +83,9 @@ describe('BackgroundTasksPanel', () => {
       '/api/sessions/s1/background-tasks/a%2F1/stop',
     );
     expect(request.request.method).toBe('POST');
+    vi.useFakeTimers();
     request.flush(null, { status: 204, statusText: 'No Content' });
-    await fixture.whenStable();
+    fixture.detectChanges();
     expect(
       (
         rows[0].querySelector(
@@ -91,6 +93,18 @@ describe('BackgroundTasksPanel', () => {
         ) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
+
+    // Still running a while later: it can be stopped again.
+    vi.advanceTimersByTime(STOP_RETRY_MS);
+    vi.useRealTimers();
+    fixture.detectChanges();
+    expect(
+      (
+        rows[0].querySelector(
+          '[data-testid="background-task-stop"]',
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
   });
 
   it('lets a task be stopped again after a failure, quietly when it ended', async () => {
