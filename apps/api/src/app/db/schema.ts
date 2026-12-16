@@ -506,6 +506,18 @@ export const pullRequests = sqliteTable(
     /** When the merge or close was handled (notification, autoclose). */
     closeHandledAt: timestamp('close_handled_at'),
     /**
+     * The commit a merge put on the base branch (GitHub's
+     * `merge_commit_sha`, as last read); null while open or unknown.
+     */
+    mergeCommitSha: text('merge_commit_sha'),
+    /**
+     * Autoclose waits for the CI of the merge commit: `waiting` (checks
+     * run or have not shown up yet), `failed` (a check failed, Claude is
+     * still to be told), `reported` (Claude was told or could not be),
+     * `passed`, `none` (no check showed up in time); null: not watched.
+     */
+    mergeCiState: text('merge_ci_state'),
+    /**
      * Automerge (needs autofix): the app merges once the head commit passed
      * all checks, is approved and no review thread is unresolved.
      */

@@ -503,6 +503,7 @@ export class SessionGitService {
         mergeConflict: info.mergeConflict,
         closedAt: info.closedAt,
         mergedAt: info.mergedAt,
+        mergeCommitSha: info.mergeCommitSha,
         syncedAt: new Date(),
         ...queue,
       },

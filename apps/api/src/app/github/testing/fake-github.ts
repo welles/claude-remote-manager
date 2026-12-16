@@ -47,6 +47,10 @@ export interface FakePullRequest {
     groupSha: string;
     enqueuedAt?: string;
   } | null;
+  /** The commit a merge put on the base branch (returned once merged). */
+  mergeCommitSha?: string;
+  /** When it was merged (default: a fixed date in the past). */
+  mergedAt?: string;
   /** Removals from the merge queue (timeline), oldest first. */
   queueRemovals?: { at: string; reason: string; headSha: string }[];
 }
@@ -397,7 +401,8 @@ export class FakeGitHub {
       title: pull.title,
       state: pull.state,
       draft: pull.draft,
-      merged_at: pull.merged ? '2026-01-02T00:00:00Z' : null,
+      merged_at: pull.merged ? (pull.mergedAt ?? '2026-01-02T00:00:00Z') : null,
+      merge_commit_sha: pull.merged ? (pull.mergeCommitSha ?? null) : null,
       closed_at: pull.state === 'closed' ? '2026-01-02T00:00:00Z' : null,
       created_at: pull.createdAt,
       head: { ref: pull.head, sha: pull.headSha },

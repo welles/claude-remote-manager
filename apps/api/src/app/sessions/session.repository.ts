@@ -122,6 +122,8 @@ export type PullRequestPatch = Partial<
       | 'autofixLastTrigger'
       | 'autofixRunning'
       | 'closeHandledAt'
+      | 'mergeCommitSha'
+      | 'mergeCiState'
       | 'automerge'
       | 'automergeHeldAt'
       | 'automergeHoldReason'
@@ -693,6 +695,19 @@ export class SessionRepository {
           isNotNull(pullRequests.mergeQueuedSha),
           isNotNull(pullRequests.mergeQueueRemovedSha),
         ),
+      ),
+    );
+  }
+
+  /**
+   * Merged pull requests whose merge commit's CI autoclose waits for, or
+   * whose failure Claude is still to be told.
+   */
+  mergeCiPullRequests(): PullRequestRecord[] {
+    return this.pullRequestsWhere(
+      or(
+        eq(pullRequests.mergeCiState, 'waiting'),
+        eq(pullRequests.mergeCiState, 'failed'),
       ),
     );
   }

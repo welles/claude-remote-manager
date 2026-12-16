@@ -1488,7 +1488,9 @@ A "Send test notification" button sends one to every subscribed device.
 `notifyAutomerge(sessionId, pullRequest, kind, detail)` (`held` with Claude's question,
 `failed` with GitHub's reason, `waiting` for threads nobody works on) and
 `notifyPullRequestClosed(sessionId, pullRequest, note)` (merged or closed by
-`pullRequest.state`; `note` says what autoclose did, e.g. that a clone was kept); preferences
+`pullRequest.state`; `note` says what autoclose did, e.g. that a clone was kept, or that it
+waits for the CI of the merge commit) and `notifyMergeCiFailed(sessionId, pullRequest, detail)`
+(the CI after the merge failed; replaces the merge's notification); preferences
 and presence apply as for the other events. The PR automation sends each once per
 pull request.
 
@@ -1644,7 +1646,10 @@ its branches and tags, and points the existing session clones' `origin` there (s
   for merge queues: the head commit the app or Claude added (`merge_queued_sha`, when, place,
   GitHub's entry state, the merge group's commit) and a removal waiting to be handled (head
   commit and GitHub's reason);
-  `checks`: the CI checks of the head commit as last read, for the view (JSON).
+  `checks`: the CI checks of the head commit as last read, for the view (JSON);
+  after a merge with autoclose: the merge commit (`merge_commit_sha`) and where autoclose
+  stands with its CI (`merge_ci_state`: `waiting`, `failed` (Claude still to be told),
+  `reported`, `passed`, `none`).
 - `sessions.autoclosed_at`: when autoclose ended the session; clones still `ready`
   afterwards were kept because they hold work that is not on GitHub.
 - `session_turns`: when each turn of a session started and ended, so the PR automation can
@@ -2080,7 +2085,14 @@ off by default, with what started the last run,
 - **Autoclose**: when the pull request is merged or closed and the session has no open pull
   request left, the session ends, its dev servers stop (`DevServers.stopSession`: its
   previews and the processes behind them) and its clones are removed, except clones with
-  work that is not on GitHub.
+  work that is not on GitHub. After a merge it first waits for the CI of the merge commit
+  (GitHub's `merge_commit_sha`, read with each poll): without any check three minutes
+  (`MERGE_CI_START_MS`) after the merge, or once no check failed, it closes once the turn is
+  over; while checks run it waits without a limit. When a check fails, the session stays open,
+  the owner is notified (`notifyMergeCiFailed`) and Claude is told once the session accepts an
+  app message, to fix it in a new pull request; such a failure holds autoclose until a later
+  merge of the session passed its CI. A close without merge, or a merge without a merge
+  commit named, closes right away as before.
 - **Automerge** (turns autofix on with it; autofix off turns it off): the app merges the pull
   request itself once it is green, approved and without unresolved review threads; findings
   are worked off by autofix first (see [Automerge](#automerge)).
