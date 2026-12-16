@@ -2814,6 +2814,9 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         // Only ambient tasks (e.g. watchers) ended: the list changed.
         this.updates.next(this.toDto(this.requireRecord(live.id)));
       }
+    } else if (hadRunningTasks && status !== 'running') {
+      // E.g. ended with "End session": its tasks ended with the process.
+      this.updates.next(this.toDto(this.requireRecord(live.id)));
     }
     live.closing = null;
     const wait = this.requireRecord(live.id).limitWait;
@@ -4864,6 +4867,12 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       : null;
   }
 
+  /** The process's tasks, none while it is being closed (they end with it). */
+  private runningTasks(sessionId: string): BackgroundTaskDto[] {
+    const live = this.live.get(sessionId);
+    return live && !live.closing ? live.runningTasks : [];
+  }
+
   private backgroundTaskCount(sessionId: string): number {
     return this.live.get(sessionId)?.backgroundTasks.size ?? 0;
   }
@@ -6126,11 +6135,13 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const known = new Map(live.runningTasks.map((task) => [task.id, task]));
     const ids = new Set(tasks.map((task) => task.id));
     const now = new Date().toISOString();
+    // A command's description can hold a secret of the environment.
+    const mask = this.maskFor(live);
     const next = tasks.map(
       (task): BackgroundTaskDto => ({
         id: task.id,
         type: task.type,
-        description: task.description,
+        description: mask.text(task.description),
         agentType: task.agentType,
         ambient: task.ambient,
         parentId:
@@ -6140,10 +6151,25 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         since: known.get(task.id)?.since ?? now,
       }),
     );
-    // Oldest first; a new task goes after the ones already shown.
+    // Oldest first (a new task goes after the ones already shown), each
+    // task's own tasks right after it.
     next.sort((a, b) => a.since.localeCompare(b.since));
-    const changed = JSON.stringify(next) !== JSON.stringify(live.runningTasks);
-    live.runningTasks = next;
+    const ordered: BackgroundTaskDto[] = [];
+    const placed = new Set<string>();
+    const place = (task: BackgroundTaskDto) => {
+      if (placed.has(task.id)) {
+        return;
+      }
+      placed.add(task.id);
+      ordered.push(task);
+      next.filter((child) => child.parentId === task.id).forEach(place);
+    };
+    next.filter((task) => task.parentId === null).forEach(place);
+    // Tasks in a cycle of parents (not expected) still show.
+    next.forEach(place);
+    const changed =
+      JSON.stringify(ordered) !== JSON.stringify(live.runningTasks);
+    live.runningTasks = ordered;
     return changed;
   }
 
@@ -6161,7 +6187,21 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     if (!live.runningTasks.some((task) => task.id === taskId)) {
       throw new NotFoundException(`Task ${taskId} is not running`);
     }
-    await live.run.stopTask(taskId);
+    const run = live.run;
+    try {
+      await run.stopTask(taskId);
+    } catch (error) {
+      if (
+        live.run !== run ||
+        !live.runningTasks.some((task) => task.id === taskId)
+      ) {
+        // It ended meanwhile (by itself or with its process).
+        return;
+      }
+      throw new ConflictException(
+        `The task could not be stopped: ${this.maskFor(live).text(errorMessage(error, run))}`,
+      );
+    }
   }
 
   /** Whether the session goes on by itself after its turn (`background`). */
@@ -6638,7 +6678,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       ...this.effectiveStatus(record),
       pendingRequests: this.pendingSummary(record),
       backgroundTasks: this.backgroundTaskCount(record.id),
-      runningTasks: this.live.get(record.id)?.runningTasks ?? [],
+      runningTasks: this.runningTasks(record.id),
       waitingReason: this.waitingReason(record),
       limitResumesAt:
         record.limitWait && record.status === 'waiting'

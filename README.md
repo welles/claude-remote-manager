@@ -343,8 +343,12 @@ browser ──REST /api/sessions──▶ SessionsController ─┐
   shows them in the session details ("Background tasks", a chip in the strip leads there);
   each has a Stop button that asks first and calls
   `POST /api/sessions/:id/background-tasks/:taskId/stop` (Claude Code's `stopTask`; 404 for a
-  task that does not run, 409 without process). Claude Code reports the stopped task to Claude,
-  which may go on by itself. Codex reports no background tasks.
+  task that does not run, 409 without process or when Claude Code refuses, success when the
+  task ended meanwhile). Claude Code reports the stopped task to Claude, which may go on by
+  itself. Descriptions are masked like the log; a task's own tasks follow it; the list is
+  empty while the process closes. The strip's chip is left out while the state chip already
+  names the tasks ("2 background tasks"), which then leads to them. Codex reports no
+  background tasks.
 - Approvals: see [Approval requests](#approval-requests).
 - Model and permission mode: chosen when the session is created and switchable at any time
   (`PATCH /api/sessions/:id` or the `session.update` frame): a running process switches right

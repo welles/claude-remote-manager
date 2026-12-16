@@ -23,7 +23,8 @@ export type DetailSection =
 /**
  * The session at a glance, under the app bar while the conversation
  * scrolls: state (what it needs), context use, pull request, tasks,
- * background tasks, previews, engine (when there is a choice), model and permissions. Each chip opens the details at its
+ * background tasks, previews, engine (when there is a choice), model and
+ * permissions. Each chip opens the details at its
  * section; the state chip of a session that needs the user goes to the
  * request at the bottom instead.
  */
@@ -35,7 +36,7 @@ export type DetailSection =
     <button
       type="button"
       class="chip {{ toneClass() }}"
-      (click)="opened.emit(kind() === 'attention' ? 'dock' : 'status')"
+      (click)="opened.emit(stateSection())"
       data-testid="strip-state"
     >
       <app-status-dot [kind]="kind()" />
@@ -86,14 +87,15 @@ export type DetailSection =
         <app-icon name="check" />Tasks {{ done() }}/{{ todos().length }}
       </button>
     }
-    @if (running() > 0) {
+    @if (runningLabel(); as text) {
       <button
         type="button"
         class="chip"
         (click)="opened.emit('background')"
+        [attr.aria-label]="text + ': show'"
         data-testid="strip-background"
       >
-        <app-icon name="terminal" />{{ running() }} background
+        <app-icon name="terminal" />{{ text }}
       </button>
     }
     @if (previews() > 0) {
@@ -157,10 +159,39 @@ export class SessionStrip {
       .join(' '),
   );
   protected readonly label = computed(() => needLabel(this.session()));
-  /** Background tasks of the process (ambient ones too). */
-  protected readonly running = computed(
-    () => this.session().runningTasks?.length ?? 0,
+  /**
+   * The state chip already names the background tasks it waits for: it
+   * leads to them.
+   */
+  private readonly stateNamesTasks = computed(() => {
+    const s = this.session();
+    return (
+      s.status === 'waiting' &&
+      s.waitingFor === 'background' &&
+      !s.waitingReason &&
+      (s.backgroundTasks ?? 0) > 0
+    );
+  });
+  protected readonly stateSection = computed((): DetailSection | 'dock' =>
+    this.kind() === 'attention'
+      ? 'dock'
+      : this.stateNamesTasks() && this.session().runningTasks?.length
+        ? 'background'
+        : 'status',
   );
+  /**
+   * The chip of the process's background tasks (watchers named as such),
+   * unless the state chip already names them.
+   */
+  protected readonly runningLabel = computed(() => {
+    const tasks = this.session().runningTasks ?? [];
+    if (tasks.length === 0 || this.stateNamesTasks()) {
+      return null;
+    }
+    const watchers = tasks.every((task) => task.ambient);
+    const noun = watchers ? 'watcher' : 'background task';
+    return `${tasks.length} ${noun}${tasks.length === 1 ? '' : 's'}`;
+  });
   protected readonly percent = computed(() =>
     Math.min(100, Math.round(this.context()?.percentage ?? 0)),
   );

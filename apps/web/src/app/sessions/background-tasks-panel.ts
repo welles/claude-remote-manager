@@ -1,11 +1,13 @@
 import {
   Component,
   DestroyRef,
+  effect,
   inject,
   input,
   signal,
   viewChild,
 } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { MatButtonModule } from '@angular/material/button';
 import type { BackgroundTaskDto } from '@claude-remote-manager/shared-types';
 import { errorMessage } from '../repositories/repositories-api';
@@ -128,6 +130,20 @@ export class BackgroundTasksPanel {
   constructor() {
     const timer = setInterval(() => this.now.set(Date.now()), 30_000);
     inject(DestroyRef).onDestroy(() => clearInterval(timer));
+    effect(() => {
+      const ids = new Set(this.tasks().map((task) => task.id));
+      // Ended tasks: a task that runs again under its ID can be stopped.
+      this.stopping.update((stopping) =>
+        [...stopping].every((id) => ids.has(id))
+          ? stopping
+          : new Set([...stopping].filter((id) => ids.has(id))),
+      );
+      const confirming = this.confirming();
+      if (confirming && !ids.has(confirming.id)) {
+        // The task ended while the user was asked.
+        this.dialog().close();
+      }
+    });
   }
 
   protected ask(task: BackgroundTaskDto): void {
@@ -143,6 +159,10 @@ export class BackgroundTasksPanel {
       next: () => undefined,
       error: (error: unknown) => {
         this.setStopping(task.id, false);
+        if (error instanceof HttpErrorResponse && error.status === 404) {
+          // It ended before the request arrived.
+          return;
+        }
         this.toasts.show({
           title: 'The task was not stopped',
           lines: [errorMessage(error, 'The server did not answer.')],
