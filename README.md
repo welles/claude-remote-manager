@@ -2070,8 +2070,8 @@ off by default, with what started the last run,
   feedback from someone with write access to the repository, continues the session with what
   failed or what the reviewers wrote. Claude fixes it, commits and pushes the session branch.
   When GitHub reports merge conflicts with the base branch (`mergeable: false`, read with the
-  pull request; while GitHub computes it, the app looks again after 10 seconds, up to three
-  times per head commit), a run asks Claude to rebase onto the latest `origin/<base>`, resolve
+  pull request; while GitHub computes it, the last answer for the same head commit stays and
+  the app looks again after 10 seconds, up to three times per head commit), a run asks Claude to rebase onto the latest `origin/<base>`, resolve
   the conflicts and push with `git push --force-with-lease` (see
   [git during autofix](#git-during-autofix)); once per head commit,
   with failed checks and feedback of the commit along as context. A commit with merge

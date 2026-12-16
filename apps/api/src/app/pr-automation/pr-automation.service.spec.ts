@@ -3062,6 +3062,38 @@ describe('PrAutomationService', () => {
       }
     });
 
+    it('keeps a known conflict while GitHub recomputes, and looks again soon', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { automerge: true });
+      await harness.service.sendMessage(session.id, { text: 'Go on' });
+      await waitFor(
+        () => harness.service.get(session.id).status === 'running',
+      );
+      conflicting(pull);
+      await automation.check(pull.id);
+      expect(record(pull).automergeWaiting).toBe('merge conflicts with main');
+
+      // The base branch moved: GitHub computes again for the same head.
+      const fake = fakePull(pull.number);
+      fake.mergeable = null;
+      fake.mergeableState = 'unknown';
+      await automation.check(pull.id);
+      expect(record(pull).mergeConflict).toBe(true);
+      expect(record(pull).automergeWaiting).toBe('merge conflicts with main');
+      expect(harness.sessionGit.mergeabilityPending(pull.id)).toBe(true);
+
+      // A new head commit starts unknown.
+      fake.headSha = sha('9');
+      await automation.check(pull.id);
+      expect(record(pull).mergeConflict).toBeNull();
+
+      // The recheck finds GitHub's answer.
+      fake.mergeable = true;
+      fake.mergeableState = 'clean';
+      await waitFor(() => record(pull).mergeConflict === false);
+      expect(harness.sessionGit.mergeabilityPending(pull.id)).toBe(false);
+    });
+
     it('shows no conflicts for a closed pull request', async () => {
       const { session, pull } = await sessionWithPullRequest();
       harness.sessions.updatePullRequest(pull.id, {
