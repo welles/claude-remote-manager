@@ -4604,6 +4604,43 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       expect(harness.service.get(session.id).status).not.toBe('finished');
     });
 
+    it("handles a merge in the working clone at once while Claude's own wait holds the process", async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      const second = await secondPullRequest(session.id);
+      automation.update(session.id, second.pull.id, { autoclose: true });
+      const hourAgo = new Date(Date.now() - 60 * 60_000);
+      harness.sessions.updatePullRequest(pull.id, {
+        state: 'merged',
+        mergedAt: hourAgo,
+        closedAt: hourAgo,
+        closeHandledAt: hourAgo,
+      });
+      const switcher = harness.runner.last.options.tools?.find(
+        (entry) => entry.name === 'switch_directory',
+      );
+      if (!switcher) {
+        throw new Error('no switch_directory tool');
+      }
+      // In a turn, Claude moves to the second clone and says it goes on.
+      await harness.service.sendMessage(session.id, { text: 'Next PR' });
+      await switcher.handler({ branch: second.branch }, { toolUseId: 't1' });
+      await setWaiting('work');
+      harness.runner.last.emit(resultMessage(30, 0.03));
+      await waitFor(
+        () => harness.service.get(session.id).waitingFor === 'background',
+      );
+      harness.github.checkRuns.set(mergeSha, [run('in_progress')]);
+      merge(second.pull.number);
+
+      await automation.check(second.pull.id);
+      await waitFor(() => notifications.closed.length === 1);
+      expect(harness.sessions.pullRequest(second.pull.id)?.mergeCiState).toBe(
+        'waiting',
+      );
+      expect(wakeMessages()).toEqual([]);
+      expect(harness.service.get(session.id).status).not.toBe('finished');
+    }, 20_000);
+
     it('keeps waiting after a restart', async () => {
       const { session, pull } = await sessionWithPullRequest();
       automation.update(session.id, pull.id, { autoclose: true });
