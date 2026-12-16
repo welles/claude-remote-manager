@@ -92,4 +92,65 @@ describe('BackgroundTasksPanel', () => {
       ).disabled,
     ).toBe(true);
   });
+
+  it('lets a task be stopped again after a failure, quietly when it ended', async () => {
+    const fixture = TestBed.createComponent(BackgroundTasksPanel);
+    fixture.componentRef.setInput('sessionId', 's1');
+    fixture.componentRef.setInput('tasks', [task({ id: 'x' })]);
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    const stopButton = () =>
+      element.querySelector(
+        '[data-testid="background-task-stop"]',
+      ) as HTMLButtonElement;
+    const confirm = async () => {
+      stopButton().click();
+      await fixture.whenStable();
+      (
+        element.querySelector(
+          '[data-testid="stop-task-confirm"]',
+        ) as HTMLButtonElement
+      ).click();
+      await fixture.whenStable();
+    };
+
+    await confirm();
+    http
+      .expectOne('/api/sessions/s1/background-tasks/x/stop')
+      .flush(
+        { message: 'The task could not be stopped' },
+        { status: 409, statusText: 'Conflict' },
+      );
+    await fixture.whenStable();
+    expect(stopButton().disabled).toBe(false);
+
+    await confirm();
+    http
+      .expectOne('/api/sessions/s1/background-tasks/x/stop')
+      .flush(null, { status: 404, statusText: 'Not Found' });
+    await fixture.whenStable();
+    expect(stopButton().disabled).toBe(false);
+  });
+
+  it('closes the question when the task ends meanwhile', async () => {
+    const fixture = TestBed.createComponent(BackgroundTasksPanel);
+    fixture.componentRef.setInput('sessionId', 's1');
+    fixture.componentRef.setInput('tasks', [task({ id: 'x' })]);
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    (
+      element.querySelector(
+        '[data-testid="background-task-stop"]',
+      ) as HTMLButtonElement
+    ).click();
+    await fixture.whenStable();
+    const dialog = element.querySelector(
+      '[data-testid="stop-task-dialog"]',
+    ) as HTMLDialogElement;
+    expect(dialog.open || dialog.hasAttribute('open')).toBe(true);
+
+    fixture.componentRef.setInput('tasks', []);
+    await fixture.whenStable();
+    expect(dialog.open || dialog.hasAttribute('open')).toBe(false);
+  });
 });

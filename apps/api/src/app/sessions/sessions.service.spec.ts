@@ -2764,6 +2764,72 @@ describe('SessionsService', () => {
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
+    it('shows the tasks of a task right after it', async () => {
+      const session = await startSession();
+      runner.last.emit(backgroundTasks({ task_id: 'agent' }));
+      await flush();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      runner.last.emit(
+        backgroundTasks({ task_id: 'agent' }, { task_id: 'other' }),
+      );
+      await flush();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      runner.last.emit({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: [
+          { task_id: 'agent', task_type: 'local_agent', description: 'a' },
+          { task_id: 'other', task_type: 'local_bash', description: 'o' },
+          {
+            task_id: 'child',
+            task_type: 'local_bash',
+            description: 'c',
+            parent_task_id: 'agent',
+          },
+        ],
+      } as never);
+      await flush();
+      expect(
+        service.get(session.id).runningTasks?.map((task) => task.id),
+      ).toEqual(['agent', 'child', 'other']);
+    });
+
+    it('answers a failed stop with a conflict, unless the task ended', async () => {
+      const session = await startSession();
+      runner.last.emit(backgroundTasks({ task_id: 'shell' }));
+      await flush();
+      runner.last.failStopTask = new Error('no such task');
+      await expect(
+        service.stopBackgroundTask(session.id, 'shell'),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      // Ended between the check and the request: nothing to stop.
+      const run = runner.last;
+      run.stopTask = async () => {
+        run.emit(backgroundTasks());
+        await flush();
+        throw new Error('no such task');
+      };
+      await expect(
+        service.stopBackgroundTask(session.id, 'shell'),
+      ).resolves.toBeUndefined();
+    });
+
+    it('empties the task list when the session is ended', async () => {
+      const session = await startSession();
+      runner.last.emit(
+        backgroundTasks({ task_id: 'watcher', ambient: true }),
+        resultMessage(1, 0),
+      );
+      await flush();
+      expect(service.get(session.id).runningTasks).toHaveLength(1);
+      await service.end(session.id);
+      await flush();
+      expect(service.get(session.id).status).toBe('finished');
+      expect(service.get(session.id).runningTasks).toEqual([]);
+      expect(updates.at(-1)?.runningTasks).toEqual([]);
+    });
+
     it('empties the task list when the process ends', async () => {
       config.sessionIdleTimeoutMs = 20;
       service = await createService();

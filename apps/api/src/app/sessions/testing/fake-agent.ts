@@ -157,7 +157,13 @@ export class FakeRun implements AgentRun {
   /** Tasks the app stopped. */
   readonly stoppedTasks: string[] = [];
 
+  /** Set to make stopping a task fail. */
+  failStopTask: Error | null = null;
+
   async stopTask(taskId: string): Promise<void> {
+    if (this.failStopTask) {
+      throw this.failStopTask;
+    }
     this.stoppedTasks.push(taskId);
   }
 
