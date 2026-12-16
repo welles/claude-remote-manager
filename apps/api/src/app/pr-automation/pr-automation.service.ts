@@ -1079,7 +1079,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     if (!pull.autofix) {
       return;
     }
-    if (pull.mergeConflict === null && pull.headSha) {
+    if (this.sessionGit.mergeabilityPending(pull.id) && pull.headSha) {
       // Asking made GitHub compute it: look again soon.
       const key = `${pull.id}:${pull.headSha}`;
       const count = this.mergeableRechecks.get(key) ?? 0;
@@ -1109,7 +1109,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
           // Shown meanwhile: GitHub would refuse the merge.
           this.setWaiting(pull.id, reason);
         } else if (
-          pull.mergeConflict !== true &&
+          pull.mergeConflict === false &&
           pull.automergeWaiting === reason
         ) {
           // Resolved meanwhile (a rebase pushed during the turn).
@@ -2167,8 +2167,8 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       this.sessions.publishUpdate(session.id);
     }
     if (this.ciSettled.has(session.id)) {
-      // CI that settled before the other CI, background tasks or a review
-      // of the session ended.
+      // CI that settled before the other CI of the session, a review or
+      // the turn ended.
       this.wakeAfterCiLater(session.id);
     }
   }
@@ -2666,8 +2666,8 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
    * CI of its pull requests settled (passed or not) without a run, ready
    * message or merge taking the turn over: it is woken with the outcome,
    * once no CI of the session runs any more (one wake for all), and only
-   * when an app message may start a turn (no background task or review
-   * still to report). Pull requests in a merge queue (the merge wakes it)
+   * once the turn is over and no independent review runs (Claude's
+   * background tasks do not hold it back, see `idle`). Pull requests in a merge queue (the merge wakes it)
    * or closed meanwhile are left out. CI that settled during a turn is
    * kept until the turn is over: it wakes Claude if the turn ended with
    * "work" (owner's decision; Claude may have seen it already). When the

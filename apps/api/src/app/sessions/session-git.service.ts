@@ -148,6 +148,18 @@ export class SessionGitService {
    * Per pull request and queued commit: reads in a row that found it in no
    * queue without a removal listed, and when the first of them was.
    */
+  /** Pull requests whose last read found GitHub still computing mergeability. */
+  private readonly mergeabilityUnknown = new Set<number>();
+
+  /**
+   * Whether GitHub was still computing the mergeability of a pull request
+   * when it was last read (the stored `mergeConflict` is then the last
+   * answer for the same head commit, or `null`).
+   */
+  mergeabilityPending(pullRequestId: number): boolean {
+    return this.mergeabilityUnknown.has(pullRequestId);
+  }
+
   private readonly queueAbsent = new Map<
     number,
     { key: string; reads: number; since: number }
@@ -484,12 +496,27 @@ export class SessionGitService {
       pull.draft !== info.draft ||
       (queue.mergeQueuedSha !== undefined &&
         queue.mergeQueuedSha !== pull.mergeQueuedSha);
+    // While GitHub computes mergeability (`null`, e.g. after the base
+    // branch moved), the last answer for the same head commit stays: a
+    // conflict does not vanish from the view meanwhile. A new head commit
+    // starts unknown. The automation looks again soon (see
+    // `mergeabilityPending`).
+    const mergeConflict =
+      info.mergeConflict ??
+      (info.headSha !== null && info.headSha === pull.headSha
+        ? pull.mergeConflict
+        : null);
+    if (info.mergeConflict === null && info.state === 'open') {
+      this.mergeabilityUnknown.add(pull.id);
+    } else {
+      this.mergeabilityUnknown.delete(pull.id);
+    }
     // A new place in the queue, or merge conflicts that came or went, are
     // shown, but move nothing up the list.
     const moved =
       (queue.mergeQueuePosition !== undefined &&
         queue.mergeQueuePosition !== pull.mergeQueuePosition) ||
-      (info.mergeConflict === true) !== (pull.mergeConflict === true);
+      (mergeConflict === true) !== (pull.mergeConflict === true);
     // Reading the same state again does not move the session up the list.
     const touch = changed || pull.headSha !== info.headSha;
     this.sessions.updatePullRequest(
@@ -500,9 +527,7 @@ export class SessionGitService {
         draft: info.draft,
         baseBranch: info.baseBranch,
         headSha: info.headSha,
-        // As GitHub says now: `null` while it computes it (the automation
-        // looks again shortly), never an older answer.
-        mergeConflict: info.mergeConflict,
+        mergeConflict,
         closedAt: info.closedAt,
         mergedAt: info.mergedAt,
         syncedAt: new Date(),
