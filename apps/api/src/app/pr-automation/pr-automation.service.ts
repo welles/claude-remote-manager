@@ -2694,14 +2694,21 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     }
     // Claude said it goes on by itself: the close wakes it. Its own wait
     // then does not keep the process (the wake starts a new turn).
-    // A failed CI after an earlier merge keeps the session open: then the
-    // close wakes Claude as without autoclose (unless the CI of this merge
-    // is still to come).
-    const heldByFailure =
-      !!owner &&
+    // A failed CI after an earlier merge keeps the session open, and this
+    // close cannot release it (no merge, or one into another repository or
+    // base branch, or from before the failure): the close wakes Claude as
+    // without autoclose.
+    const hold = owner && autocloseDue ? mergeCiHoldNow(owner, pull) : null;
+    const heldByFailure = hold?.kind === 'failed';
+    // Autoclose will not end the session now (held, or waiting for the CI
+    // of this merge): the clone of its branch goes as without autoclose,
+    // so the process must be free first.
+    const autocloseHeld =
       autocloseDue &&
-      !(pull.state === 'merged' && pull.mergeCommitSha) &&
-      mergeCiHoldNow(owner, pull)?.kind === 'failed';
+      (hold !== null ||
+        (pull.state === 'merged' &&
+          pull.mergeCommitSha !== null &&
+          pull.mergeCiState === null));
     const wake =
       !!owner &&
       !owner.autoclosedAt &&
@@ -2716,7 +2723,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         // (background tasks, its own wait, previews): moving it away
         // would end them. Also when the working directory was switched
         // already but the process still runs in the clone.
-        (!autocloseDue &&
+        ((!autocloseDue || autocloseHeld) &&
           ownClone !== null &&
           (workingDirectoryOf(owner).position === ownClone.position ||
             this.sessions.processDirectory(owner.id) === ownClone.path) &&
