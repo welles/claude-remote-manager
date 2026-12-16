@@ -256,6 +256,34 @@ export class NotificationsService implements OnModuleDestroy {
     });
   }
 
+  /**
+   * PR automation: the CI of a merged pull request's merge commit failed,
+   * so autoclose keeps the session open. Replaces the notification of the
+   * merge (same key).
+   */
+  notifyMergeCiFailed(
+    sessionId: string,
+    pullRequest: PullRequestDto,
+    detail: string,
+  ): boolean {
+    const session = this.sessionOrNull(sessionId);
+    return this.notify({
+      type: 'pull_request_closed',
+      key: notificationKeys.pullRequest(pullRequest.id),
+      sessionId,
+      title: `CI failed after the merge: ${pullRequestLabel(pullRequest)}`,
+      body: [
+        shorten(detail, 160),
+        session ? sessionContext(session) : shorten(pullRequest.title, 80),
+      ].join('\n'),
+      path: `/sessions/${sessionId}`,
+      requestId: null,
+      actions: [],
+      urgent: false,
+      at: Date.now(),
+    });
+  }
+
   // --- REST -----------------------------------------------------------------
 
   status(): NotificationStatusDto {

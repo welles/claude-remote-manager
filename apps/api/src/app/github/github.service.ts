@@ -120,6 +120,11 @@ export interface PullRequestInfo {
   closedAt: Date | null;
   mergedAt: Date | null;
   /**
+   * The commit the merge put on the base branch; `null` unless merged (or
+   * GitHub did not say).
+   */
+  mergeCommitSha: string | null;
+  /**
    * GitHub reports merge conflicts with the base branch (`mergeable_state`
    * `dirty`); `null` while GitHub has not computed it (or did not say).
    */
@@ -162,6 +167,7 @@ interface RawPullRequest {
   state: 'open' | 'closed';
   draft?: boolean;
   merged_at?: string | null;
+  merge_commit_sha?: string | null;
   closed_at?: string | null;
   created_at: string;
   head: { ref: string; sha?: string };
@@ -466,6 +472,13 @@ function toPullRequest(raw: RawPullRequest): PullRequestInfo {
     createdAt: new Date(raw.created_at),
     closedAt: raw.closed_at ? new Date(raw.closed_at) : null,
     mergedAt: raw.merged_at ? new Date(raw.merged_at) : null,
+    // Before the merge GitHub names a test merge commit: only kept after.
+    mergeCommitSha:
+      raw.merged_at &&
+      typeof raw.merge_commit_sha === 'string' &&
+      /^[0-9a-f]{40}$/.test(raw.merge_commit_sha)
+        ? raw.merge_commit_sha
+        : null,
     mergeConflict: mergeConflict(raw),
   };
 }

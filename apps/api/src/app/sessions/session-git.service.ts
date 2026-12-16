@@ -531,6 +531,7 @@ export class SessionGitService {
         mergeConflict,
         closedAt: info.closedAt,
         mergedAt: info.mergedAt,
+        mergeCommitSha: info.mergeCommitSha,
         syncedAt: new Date(),
         ...queue,
       },

@@ -44,7 +44,10 @@ import {
   type PullRequestAutomationSwitches,
 } from '../sessions/session-automation-hooks';
 import { parseAutofixGitCommand } from './autofix-git';
-import { PullRequestChecksService } from './pull-request-checks.service';
+import {
+  checkState,
+  PullRequestChecksService,
+} from './pull-request-checks.service';
 import { SessionGitService } from '../sessions/session-git.service';
 import {
   cloneOf,
@@ -100,6 +103,11 @@ export const CI_RECHECK_MS = 2 * 60_000;
  */
 export const MERGEABLE_RECHECK_MS = 10_000;
 const MAX_MERGEABLE_RECHECKS = 3;
+/**
+ * After a merge, autoclose waits this long for the CI of the merge commit
+ * to show up before it takes the base branch to have none for it.
+ */
+export const MERGE_CI_START_MS = 3 * 60_000;
 /** Logs fetched per run (the first failed GitHub Actions jobs). */
 const MAX_LOGS = 5;
 
@@ -111,6 +119,8 @@ export interface PrAutomationTiming {
   ciRecheckMs: number;
   /** Default {@link MERGEABLE_RECHECK_MS}. */
   mergeableRecheckMs?: number;
+  /** Default {@link MERGE_CI_START_MS}. */
+  mergeCiStartMs?: number;
 }
 
 /** Timing from the configuration (tests pass their own). */
@@ -286,6 +296,55 @@ export function reviewLoopWaiting(pull: PullRequestRecord): string | null {
   return pull.reviewLoopState === 'fix'
     ? `review loop round ${pull.reviewLoopRound}: its findings are being fixed`
     : `review loop round ${pull.reviewLoopRound + 1}`;
+}
+
+/** Short form of a commit SHA for texts. */
+function shortSha(sha: string | null): string {
+  return sha ? sha.slice(0, 7) : 'unknown';
+}
+
+/**
+ * What keeps autoclose of a session from ending it because of the CI of
+ * merge commits (`null`: nothing): CI that still runs or has not shown up,
+ * a failure Claude is still to be told, or one it was told of, unless
+ * `mergedAfter` (the merge whose CI passed, or that has none) came later:
+ * that merge may well be the fix.
+ */
+export function mergeCiHold(
+  session: SessionRecord,
+  mergedAfter: Date | null,
+): { text: string; note: string } | null {
+  const waiting = session.pullRequests.filter(
+    (entry) => entry.mergeCiState === 'waiting',
+  );
+  const failed = session.pullRequests.filter(
+    (entry) =>
+      entry.mergeCiState === 'failed' ||
+      (entry.mergeCiState === 'reported' &&
+        (!mergedAfter ||
+          !entry.mergedAt ||
+          entry.mergedAt.getTime() >= mergedAfter.getTime())),
+  );
+  const names = (entries: PullRequestRecord[]) =>
+    entries
+      .map(
+        (entry) =>
+          `${shortSha(entry.mergeCommitSha)} (${entry.repositoryName}#${entry.number})`,
+      )
+      .join(', ');
+  if (failed.length > 0) {
+    return {
+      text: `Autoclose keeps the session open: the CI of the merge commit${failed.length === 1 ? '' : 's'} ${names(failed)} failed.`,
+      note: 'Autoclose keeps the session open: the CI after a merge failed',
+    };
+  }
+  if (waiting.length > 0) {
+    return {
+      text: `Autoclose waits for the CI of the merge commit${waiting.length === 1 ? '' : 's'} ${names(waiting)} and ends the session once it passed; if a check fails, the session stays open and Claude is told.`,
+      note: 'Autoclose waits for the CI of the merge commit',
+    };
+  }
+  return null;
 }
 
 /**
@@ -988,6 +1047,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       }
       await this.check(pull.id);
     }
+    await this.checkMergeCi();
   }
 
   /** Checks a pull request after `delayMs` (later calls join the timer). */
@@ -2154,6 +2214,8 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     }
     // Closes whose autoclose waited for the end of the turn.
     this.handleUnhandledCloses(session.id);
+    // Merge CI that settled during the turn: autoclose, or tell Claude.
+    this.afterMergeCiLater(session.id);
     // Free for a run (see `idle`): waits for a message, or only for what
     // Claude said it goes on with by itself.
     const free =
@@ -2631,22 +2693,44 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       // finds no wait left and sends no second wake.
       this.sessions.releaseClaudeWait(pull.sessionId);
     }
-    const session = this.records.get(pull.sessionId);
-    if (!session) {
+    const before = this.records.get(pull.sessionId);
+    if (!before) {
       return;
     }
+    const autocloseOn =
+      !before.autoclosedAt &&
+      before.pullRequests.some((entry) => entry.autoclose);
+    const merged = this.records.pullRequest(pull.id) ?? pull;
+    if (
+      autocloseOn &&
+      merged.state === 'merged' &&
+      merged.mergeCommitSha &&
+      merged.mergeCiState === null
+    ) {
+      // The merge may start CI on the base branch (owner's decision,
+      // 2026-12-16): autoclose waits for it, see `checkMergeCi`.
+      this.records.updatePullRequest(pull.id, { mergeCiState: 'waiting' });
+    }
+    const session = this.records.get(pull.sessionId) ?? before;
     const open = session.pullRequests.filter((entry) => entry.state === 'open');
-    const autoclose =
-      !session.autoclosedAt &&
-      open.length === 0 &&
-      session.pullRequests.some((entry) => entry.autoclose);
+    const autoclose = autocloseOn && open.length === 0;
+    const held = autoclose
+      ? mergeCiHold(session, merged.state === 'merged' ? merged.mergedAt : null)
+      : null;
     let note: string | null = null;
-    if (autoclose) {
+    if (autoclose && !held) {
       const kept = await this.autoclose(session, pull);
       note =
         kept.length > 0
           ? `Session ended; kept the clone of ${kept.join(', ')}: it has work that is not on GitHub`
           : 'Session ended and its clones removed';
+    } else if (held) {
+      note = held.note;
+      this.sessions.recordEvent(session.id, {
+        type: 'notice',
+        level: 'info',
+        text: `${pull.repositoryName}#${pull.number} was ${pull.state}. ${held.text}`,
+      });
     } else {
       if (pull.autoclose && open.length > 0) {
         this.sessions.recordEvent(session.id, {
@@ -2807,6 +2891,228 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         type: 'notice',
         level: 'warning',
         text: `${name} was ${pull.state}, but Claude could not be woken to go on: ${errorText(error)}`,
+      });
+      this.sessions.wakeFailed(sessionId);
+    }
+  }
+
+  // --- CI after a merge (autoclose) ----------------------------------------
+
+  /**
+   * Reads the CI of the merge commits autoclose waits for (polling, and
+   * Claude is told of a failure once the session is free). No time limit
+   * once checks showed up (owner's decision, 2026-12-16); without any
+   * after {@link MERGE_CI_START_MS}, the base branch has none for it.
+   */
+  private async checkMergeCi(): Promise<void> {
+    for (const pull of this.records.mergeCiPullRequests()) {
+      if (this.stopped || Date.now() < this.pausedUntil) {
+        break;
+      }
+      try {
+        await this.checkMergeCiOf(pull);
+      } catch (error) {
+        if (error instanceof GitHubRateLimitError) {
+          this.pausedUntil = error.resetAt.getTime();
+          this.logger.warn(
+            `GitHub's rate limit pauses the PR automation until ${error.resetAt.toISOString()}`,
+          );
+          break;
+        }
+        this.logger.warn(
+          `Reading the CI after the merge of ${pull.repositoryName}#${pull.number} failed: ${errorText(error)}`,
+        );
+      }
+    }
+  }
+
+  private async checkMergeCiOf(pull: PullRequestRecord): Promise<void> {
+    if (pull.mergeCiState === 'failed') {
+      await this.reportMergeCiFailure(pull.sessionId);
+      return;
+    }
+    const repository = this.feedbackRepository(pull);
+    const sha = pull.mergeCommitSha;
+    if (!repository || !sha) {
+      this.records.updatePullRequest(pull.id, { mergeCiState: 'none' });
+      await this.afterMergeCi(pull.sessionId);
+      return;
+    }
+    const states = (await this.feedback.checks(repository, sha)).map(
+      checkState,
+    );
+    const current = this.records.pullRequest(pull.id);
+    if (current?.mergeCiState !== 'waiting') {
+      // Handled meanwhile (another read).
+      return;
+    }
+    const name = `${pull.repositoryName}#${pull.number}`;
+    if (states.length === 0) {
+      const since = (
+        pull.mergedAt ??
+        pull.closeHandledAt ??
+        new Date()
+      ).getTime();
+      if (
+        Date.now() - since <
+        (this.timing.mergeCiStartMs ?? MERGE_CI_START_MS)
+      ) {
+        return;
+      }
+      this.records.updatePullRequest(pull.id, { mergeCiState: 'none' });
+      this.sessions.recordEvent(pull.sessionId, {
+        type: 'notice',
+        level: 'info',
+        text: `No CI showed up for the merge commit ${shortSha(sha)} of ${name}.`,
+      });
+      await this.afterMergeCi(pull.sessionId);
+      return;
+    }
+    if (states.some((state) => state === 'pending')) {
+      return;
+    }
+    const failed = states.filter((state) => state === 'failure').length;
+    if (failed === 0) {
+      this.records.updatePullRequest(pull.id, { mergeCiState: 'passed' });
+      this.sessions.recordEvent(pull.sessionId, {
+        type: 'notice',
+        level: 'info',
+        text: `The CI of the merge commit ${shortSha(sha)} of ${name} passed (${states.length} check${states.length === 1 ? '' : 's'}).`,
+      });
+      await this.afterMergeCi(pull.sessionId);
+      return;
+    }
+    this.records.updatePullRequest(pull.id, { mergeCiState: 'failed' });
+    const detail = `${failed} of ${states.length} check${states.length === 1 ? '' : 's'} of the merge commit ${shortSha(sha)} failed`;
+    this.sessions.recordEvent(pull.sessionId, {
+      type: 'notice',
+      level: 'warning',
+      text: `The CI after the merge of ${name} failed: ${detail}. Autoclose keeps the session open; Claude is told.`,
+    });
+    this.notifications.notifyMergeCiFailed(
+      pull.sessionId,
+      pullRequestDto(this.records.pullRequest(pull.id) ?? pull),
+      `${detail}. Autoclose keeps the session open; Claude is told.`,
+    );
+    this.sessions.publishUpdate(pull.sessionId);
+    await this.reportMergeCiFailure(pull.sessionId);
+  }
+
+  /** {@link afterMergeCi} without waiting (errors are logged). */
+  private afterMergeCiLater(sessionId: string): void {
+    this.afterMergeCi(sessionId).catch((error: unknown) =>
+      this.logger.warn(
+        `Acting on the CI after a merge in ${sessionId} failed: ${errorText(error)}`,
+      ),
+    );
+  }
+
+  /**
+   * The CI of a merge commit settled: Claude is told of failures, and
+   * autoclose ends the session once nothing holds it (see
+   * {@link mergeCiHold}), both only when the turn is over (else again when
+   * the session changes).
+   */
+  private async afterMergeCi(sessionId: string): Promise<void> {
+    const session = this.records.get(sessionId);
+    if (
+      !session ||
+      session.autoclosedAt ||
+      !session.pullRequests.some((entry) => entry.mergeCiState !== null)
+    ) {
+      return;
+    }
+    if (session.pullRequests.some((entry) => entry.mergeCiState === 'failed')) {
+      await this.reportMergeCiFailure(sessionId);
+      return;
+    }
+    // The latest merge whose CI passed or that had none.
+    const settled = session.pullRequests
+      .filter(
+        (entry) =>
+          entry.mergeCiState === 'passed' || entry.mergeCiState === 'none',
+      )
+      .sort(
+        (a, b) => (b.mergedAt?.getTime() ?? 0) - (a.mergedAt?.getTime() ?? 0),
+      )[0];
+    if (
+      !settled ||
+      !session.pullRequests.some((entry) => entry.autoclose) ||
+      session.pullRequests.some(
+        (entry) => entry.state === 'open' || !entry.closeHandledAt,
+      ) ||
+      mergeCiHold(session, settled.mergedAt) ||
+      !turnIsOver(this.sessions.get(sessionId))
+    ) {
+      return;
+    }
+    // Synchronously up to here: `autoclose` marks the session first, so a
+    // second call at the same time finds it autoclosed.
+    const kept = await this.autoclose(session, settled);
+    this.notifications.notifyPullRequestClosed(
+      sessionId,
+      pullRequestDto(this.records.pullRequest(settled.id) ?? settled),
+      kept.length > 0
+        ? `CI passed; session ended, kept the clone of ${kept.join(', ')}: it has work that is not on GitHub`
+        : 'CI passed; session ended and its clones removed',
+    );
+    this.sessions.publishUpdate(sessionId);
+  }
+
+  /**
+   * Tells Claude that the CI of merge commits failed (autoclose keeps the
+   * session open), once the session is free for a message of the app. A
+   * finished session is not resumed for it.
+   */
+  private async reportMergeCiFailure(sessionId: string): Promise<void> {
+    const session = this.records.get(sessionId);
+    if (!session) {
+      return;
+    }
+    const failed = session.pullRequests.filter(
+      (entry) => entry.mergeCiState === 'failed',
+    );
+    if (failed.length === 0) {
+      return;
+    }
+    const finished =
+      session.status === 'finished' || session.status === 'failed';
+    if (
+      !finished &&
+      (!turnIsOver(this.sessions.get(sessionId)) || !this.idle(session))
+    ) {
+      // Again when the session changes (`sessionChanged`) or at the next poll.
+      return;
+    }
+    // Synchronously, before any await: a second call finds nothing to tell.
+    for (const entry of failed) {
+      this.records.updatePullRequest(entry.id, { mergeCiState: 'reported' });
+    }
+    if (finished) {
+      return;
+    }
+    const lines = failed.map((entry) => {
+      // Branch names come from GitHub: only plain ones go into the text.
+      const base = /^[\w./-]+$/.test(entry.baseBranch)
+        ? entry.baseBranch
+        : 'its base branch';
+      return `- ${entry.repositoryName}#${entry.number}: merge commit ${entry.mergeCommitSha ?? 'unknown'} on ${base}`;
+    });
+    const text = `The CI that the merge of your pull request${failed.length === 1 ? '' : 's'} started failed:\n${lines.join('\n')}\nAutoclose keeps the session open so that you can react. Look at the failed checks with read-only commands (e.g. gh run list --commit <sha>, gh run view --log-failed). If the change caused it, fix it in a new pull request (add_branch); if it does not belong to the change (flaky, infrastructure), say so.`;
+    if (this.sessions.claudeGoesOn(sessionId)) {
+      this.sessions.releaseClaudeWait(sessionId);
+    }
+    try {
+      await this.sessions.sendMessage(sessionId, { text, origin: 'app' });
+      this.logger.log(`Told ${sessionId}: CI after a merge failed`);
+    } catch (error) {
+      this.logger.warn(
+        `Could not tell ${sessionId} that the CI after a merge failed: ${errorText(error)}`,
+      );
+      this.sessions.recordEvent(sessionId, {
+        type: 'notice',
+        level: 'warning',
+        text: `The CI after a merge failed, but Claude could not be told: ${errorText(error)}`,
       });
       this.sessions.wakeFailed(sessionId);
     }

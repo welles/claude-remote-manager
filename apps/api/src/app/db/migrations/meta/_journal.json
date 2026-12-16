@@ -267,6 +267,13 @@
       "when": 1797335168987,
       "tag": "0037_drop_github_app",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1797438705296,
+      "tag": "0038_merge_ci",
+      "breakpoints": true
     }
   ]
 }
