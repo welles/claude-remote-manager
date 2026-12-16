@@ -682,6 +682,51 @@ describe('PrAutomationService', () => {
           expect(harness.service.get(session.id).status).toBe('running');
         });
 
+        it('names merge conflicts in the wake, with a plain base branch only', async () => {
+          const { session, pull } = await sessionWithPullRequest();
+          const fake = fakePull(pull.number);
+          fake.mergeable = false;
+          fake.mergeableState = 'dirty';
+          await harness.sessionGit.refreshPullRequest(pull.id);
+          await claudeGoesOn(session.id);
+          await runCi(pull, 'success');
+          await waitFor(() => ciWakes().length === 1);
+          expect(ciWakes()[0]).toContain(
+            'all 1 check passed; it has merge conflicts with main, so it cannot be merged before the session branch is rebased',
+          );
+
+          harness.runner.last.emit(resultMessage(10, 0.01));
+          fake.base = 'release@{1}';
+          fake.headSha = sha('e');
+          await harness.sessionGit.refreshPullRequest(pull.id);
+          await claudeGoesOn(session.id);
+          await runCi(pull, 'success');
+          await waitFor(() => ciWakes().length === 2);
+          expect(ciWakes()[1]).toContain('merge conflicts with its base branch');
+          expect(ciWakes()[1]).not.toContain('@');
+        });
+
+        it('wakes Claude while its background tasks still run', async () => {
+          const { session, pull } = await sessionWithPullRequest();
+          await harness.service.sendMessage(session.id, { text: 'Push it' });
+          await setWaitingState({ waiting_on: 'work', reason: 'CI of #1' });
+          harness.runner.last.emit(
+            {
+              type: 'system',
+              subtype: 'background_tasks_changed',
+              tasks: [
+                { task_id: 'loop', task_type: 'local_bash', description: 'x' },
+              ],
+            } as never,
+            resultMessage(30, 0.03),
+          );
+          await waitFor(
+            () => harness.service.get(session.id).backgroundTasks === 1,
+          );
+          await runCi(pull, 'success');
+          await waitFor(() => ciWakes().length === 1);
+        });
+
         it('wakes Claude when the CI of a pull request without autofix failed', async () => {
           const { session, pull } = await sessionWithPullRequest();
           await claudeGoesOn(session.id);
@@ -2986,7 +3031,7 @@ describe('PrAutomationService', () => {
       return fake.headSha;
     };
 
-    it('publishes conflicts that come or go, and shows them only for open pull requests', async () => {
+    it('publishes conflicts that come or go', async () => {
       const { session, pull } = await sessionWithPullRequest();
       const changed: string[] = [];
       const subscription = harness.sessionGit.changes$.subscribe((id) =>
@@ -3015,6 +3060,38 @@ describe('PrAutomationService', () => {
       } finally {
         subscription.unsubscribe();
       }
+    });
+
+    it('shows no conflicts for a closed pull request', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      harness.sessions.updatePullRequest(pull.id, {
+        mergeConflict: true,
+        state: 'closed',
+      });
+      expect(
+        harness.service.get(session.id).pullRequests[0].mergeConflict,
+      ).toBeNull();
+    });
+
+    it('clears the conflict reason while busy once the conflict is gone', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { automerge: true });
+      await harness.service.sendMessage(session.id, { text: 'Go on' });
+      await waitFor(
+        () => harness.service.get(session.id).status === 'running',
+      );
+      conflicting(pull);
+      await automation.check(pull.id);
+      expect(record(pull).automergeWaiting).toBe('merge conflicts with main');
+
+      // Rebased and pushed during the turn.
+      const fake = fakePull(pull.number);
+      fake.headSha = sha('f');
+      fake.mergeable = true;
+      fake.mergeableState = 'clean';
+      await automation.check(pull.id);
+      expect(record(pull).automergeWaiting).toBeNull();
+      expect(appMessages()).toHaveLength(0);
     });
 
     it('starts one rebase run per head commit', async () => {

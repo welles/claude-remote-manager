@@ -1096,16 +1096,25 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     if (!this.idle(session) || pull.autofixRunning) {
-      // Looked at again when the session waits for a message again.
+      // Looked at again once the turn is over.
       this.deferred.add(pull.id);
-      if (
-        pull.automerge &&
-        pull.mergeConflict === true &&
-        !pull.autofixRunning &&
-        !pull.automergeHeldAt
-      ) {
-        // Shown meanwhile: GitHub would refuse the merge.
-        this.setWaiting(pull.id, `merge conflicts with ${pull.baseBranch}`);
+      if (pull.automerge && !pull.autofixRunning) {
+        const reason = `merge conflicts with ${pull.baseBranch}`;
+        if (
+          pull.mergeConflict === true &&
+          !pull.automergeHeldAt &&
+          !reviewLoopWaiting(pull) &&
+          pull.mergeQueuedSha !== pull.headSha
+        ) {
+          // Shown meanwhile: GitHub would refuse the merge.
+          this.setWaiting(pull.id, reason);
+        } else if (
+          pull.mergeConflict !== true &&
+          pull.automergeWaiting === reason
+        ) {
+          // Resolved meanwhile (a rebase pushed during the turn).
+          this.setWaiting(pull.id, null);
+        }
       }
       return;
     }
@@ -1294,7 +1303,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       return { kind: 'blocked' };
     }
     if (current.autofixRunning || !this.idle(session)) {
-      // Looked at again when the session waits for a message again.
+      // Looked at again once the turn is over.
       this.deferred.add(pull.id);
       return { kind: 'blocked' };
     }

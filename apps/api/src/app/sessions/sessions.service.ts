@@ -5214,7 +5214,10 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * its pull requests, an independent review), not for a permission, the
    * usage limit or its setup. The owner's decision: automerge and autofix
    * runs do not wait for Claude's own background work, Claude may well be
-   * waiting for exactly them (e.g. a loop waiting for the merge).
+   * waiting for exactly them (e.g. a loop waiting for the merge). Unlike
+   * {@link acceptsAppMessage} it does not wait for the grace period after
+   * the last background task: a message of the app may then meet a turn
+   * Claude Code starts for the task's report (as a user's message may).
    */
   turnOver(sessionId: string): boolean {
     const record = this.sessions.get(sessionId);
@@ -6305,8 +6308,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         this.startIdleTimer(live);
         if (!this.publishStatus(live) && live.claudeWait?.on === 'work') {
           // Still "background" for Claude's word, but now free for app
-          // messages (`acceptsAppMessage`): subscribers such as the PR
-          // automation look again.
+          // messages (`acceptsAppMessage`): subscribers such as the
+          // reviews look again.
           this.updates.next(this.toDto(this.requireRecord(live.id)));
         }
       }
