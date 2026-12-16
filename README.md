@@ -2097,7 +2097,10 @@ off by default, with what started the last run,
   release it (another repository or base branch, or merged before the failure), while a
   failure holds autoclose (not while it only waits) wakes Claude as without autoclose; the
   clone of a further branch goes after its merge also while autoclose waits, once the process
-  is free there as without autoclose. A close without merge, or a merge without a merge
+  is free there as without autoclose. Turning autoclose off on every pull request of the
+  session drops the wait (and any failure not yet reported); a merge commit whose CI cannot be
+  read (404/422, or `MAX_MERGE_CI_READ_FAILURES` failed reads in a row) counts as without CI,
+  with a notice. A close without merge, or a merge without a merge
   commit named, closes right away as before.
 - **Automerge** (turns autofix on with it; autofix off turns it off): the app merges the pull
   request itself once it is green, approved and without unresolved review threads; findings

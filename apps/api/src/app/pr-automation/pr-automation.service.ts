@@ -108,6 +108,8 @@ const MAX_MERGEABLE_RECHECKS = 3;
  * to show up before it takes the base branch to have none for it.
  */
 export const MERGE_CI_START_MS = 3 * 60_000;
+/** Failed reads in a row after which autoclose stops waiting for merge CI. */
+export const MAX_MERGE_CI_READ_FAILURES = 5;
 /** Logs fetched per run (the first failed GitHub Actions jobs). */
 const MAX_LOGS = 5;
 
@@ -303,20 +305,39 @@ function shortSha(sha: string | null): string {
   return sha ? sha.slice(0, 7) : 'unknown';
 }
 
+type MergeCiRelease = Pick<
+  PullRequestRecord,
+  'repositoryId' | 'baseBranch' | 'mergedAt'
+>;
+
+/**
+ * Whether `released` (a merge whose CI passed, that has none, or whose
+ * close is being handled) releases the failure of `failed`: it went into
+ * the same repository and base branch after the failure was seen, so it
+ * may well be the fix.
+ */
+function releasesFailure(
+  released: MergeCiRelease,
+  failed: PullRequestRecord,
+): boolean {
+  return (
+    !!released.mergedAt &&
+    !!failed.mergeCiFailedAt &&
+    released.repositoryId === failed.repositoryId &&
+    released.baseBranch === failed.baseBranch &&
+    released.mergedAt.getTime() > failed.mergeCiFailedAt.getTime()
+  );
+}
+
 /**
  * What keeps autoclose of a session from ending it because of the CI of
- * merge commits (`null`: nothing): CI that still runs or has not shown up,
- * a failure Claude is still to be told, or one it was told of, unless
- * `released` (a merge whose CI passed, that has none, or whose close is
- * being handled) went into the same repository and base branch after the
- * failure was seen: that merge may well be the fix.
+ * merge commits (`null`: nothing): a failure Claude is still to be told,
+ * or one it was told of that none of `releases` releases (see
+ * {@link releasesFailure}); else CI that still runs or has not shown up.
  */
 export function mergeCiHold(
   session: SessionRecord,
-  released: Pick<
-    PullRequestRecord,
-    'repositoryId' | 'baseBranch' | 'mergedAt'
-  > | null,
+  releases: readonly MergeCiRelease[],
 ): { kind: 'failed' | 'waiting'; text: string; note: string } | null {
   const waiting = session.pullRequests.filter(
     (entry) => entry.mergeCiState === 'waiting',
@@ -325,13 +346,7 @@ export function mergeCiHold(
     (entry) =>
       entry.mergeCiState === 'failed' ||
       (entry.mergeCiState === 'reported' &&
-        !(
-          released?.mergedAt &&
-          entry.mergeCiFailedAt &&
-          released.repositoryId === entry.repositoryId &&
-          released.baseBranch === entry.baseBranch &&
-          released.mergedAt.getTime() > entry.mergeCiFailedAt.getTime()
-        )),
+        !releases.some((released) => releasesFailure(released, entry))),
   );
   const names = (entries: PullRequestRecord[]) =>
     entries
@@ -358,28 +373,22 @@ export function mergeCiHold(
 }
 
 /**
- * {@link mergeCiHold} for a close being handled (`closing`, released by
- * it when merged), or for none: any merge of the session whose CI passed
- * or that had none may release a failure too (e.g. the fix, merged
- * before another pull request was closed without merging).
+ * {@link mergeCiHold} now: a failure may be released by the close being
+ * handled (`closing`, when merged) or by any merge of the session whose
+ * CI passed or that had none (e.g. the fix, merged before another pull
+ * request was closed without merging).
  */
 function mergeCiHoldNow(
   session: SessionRecord,
   closing: PullRequestRecord | null,
 ): ReturnType<typeof mergeCiHold> {
-  const hold = mergeCiHold(
-    session,
-    closing?.state === 'merged' ? closing : null,
-  );
-  if (!hold || hold.kind === 'waiting') {
-    return hold;
-  }
-  const released = session.pullRequests.some(
-    (entry) =>
-      (entry.mergeCiState === 'passed' || entry.mergeCiState === 'none') &&
-      mergeCiHold(session, entry) === null,
-  );
-  return released ? null : hold;
+  return mergeCiHold(session, [
+    ...(closing?.state === 'merged' ? [closing] : []),
+    ...session.pullRequests.filter(
+      (entry) =>
+        entry.mergeCiState === 'passed' || entry.mergeCiState === 'none',
+    ),
+  ]);
 }
 
 /**
@@ -417,6 +426,8 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
    * request (see `checkMergeCiOf`).
    */
   private readonly mergeCiSeen = new Map<number, string>();
+  /** Failed reads of a merge commit's CI in a row, per pull request. */
+  private readonly mergeCiReadFailures = new Map<number, number>();
   /** Pull requests closed while a turn ran: their close wakes nobody. */
   private readonly closedInTurn = new Set<number>();
   /** Whether the first poll looked for closes left unhandled. */
@@ -2952,11 +2963,45 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(
           `Reading the CI after the merge of ${pull.repositoryName}#${pull.number} failed: ${errorText(error)}`,
         );
+        const failures = (this.mergeCiReadFailures.get(pull.id) ?? 0) + 1;
+        this.mergeCiReadFailures.set(pull.id, failures);
+        const gone =
+          error instanceof GitHubApiError &&
+          (error.githubStatus === 404 || error.githubStatus === 422);
+        if (gone || failures >= MAX_MERGE_CI_READ_FAILURES) {
+          await this.unreadableMergeCi(pull, errorText(error));
+        }
       }
     }
   }
 
+  /**
+   * The CI of a merge commit cannot be read (the commit or repository is
+   * gone, access was lost, or reads keep failing): autoclose stops waiting
+   * for it, as for a merge without CI, and says so.
+   */
+  private async unreadableMergeCi(
+    pull: PullRequestRecord,
+    reason: string,
+  ): Promise<void> {
+    this.mergeCiReadFailures.delete(pull.id);
+    this.mergeCiSeen.delete(pull.id);
+    if (this.records.pullRequest(pull.id)?.mergeCiState !== 'waiting') {
+      return;
+    }
+    this.records.updatePullRequest(pull.id, { mergeCiState: 'none' });
+    this.sessions.recordEvent(pull.sessionId, {
+      type: 'notice',
+      level: 'warning',
+      text: `The CI of the merge commit ${shortSha(pull.mergeCommitSha)} of ${pull.repositoryName}#${pull.number} could not be read (${reason}); autoclose no longer waits for it.`,
+    });
+    await this.afterMergeCi(pull.sessionId);
+  }
+
   private async checkMergeCiOf(pull: PullRequestRecord): Promise<void> {
+    if (this.dropMergeCiWithoutAutoclose(pull.sessionId)) {
+      return;
+    }
     if (pull.mergeCiState === 'failed') {
       await this.reportMergeCiFailure(pull.sessionId);
       return;
@@ -2971,6 +3016,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     const states = (await this.feedback.checks(repository, sha)).map(
       checkState,
     );
+    this.mergeCiReadFailures.delete(pull.id);
     const current = this.records.pullRequest(pull.id);
     if (current?.mergeCiState !== 'waiting') {
       // Handled meanwhile (another read).
@@ -3048,6 +3094,26 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     await this.reportMergeCiFailure(pull.sessionId);
   }
 
+  /**
+   * The owner turned autoclose off on every pull request of the session
+   * after a merge: nothing waits for the CI of merge commits any more, and
+   * a failure is no longer reported. Returns whether it dropped the watch.
+   */
+  private dropMergeCiWithoutAutoclose(sessionId: string): boolean {
+    const session = this.records.get(sessionId);
+    if (!session || session.pullRequests.some((entry) => entry.autoclose)) {
+      return false;
+    }
+    for (const entry of session.pullRequests) {
+      if (entry.mergeCiState === 'waiting' || entry.mergeCiState === 'failed') {
+        this.records.updatePullRequest(entry.id, { mergeCiState: null });
+        this.mergeCiSeen.delete(entry.id);
+        this.mergeCiReadFailures.delete(entry.id);
+      }
+    }
+    return true;
+  }
+
   /** {@link afterMergeCi} without waiting (errors are logged). */
   private afterMergeCiLater(sessionId: string): void {
     this.afterMergeCi(sessionId).catch((error: unknown) =>
@@ -3076,7 +3142,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       await this.reportMergeCiFailure(sessionId);
       return;
     }
-    // A merge whose CI passed or that had none, and that holds nothing.
+    // The latest merge whose CI passed or that had none.
     const settled = session.pullRequests
       .filter(
         (entry) =>
@@ -3084,10 +3150,10 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       )
       .sort(
         (a, b) => (b.mergedAt?.getTime() ?? 0) - (a.mergedAt?.getTime() ?? 0),
-      )
-      .find((entry) => mergeCiHold(session, entry) === null);
+      )[0];
     if (
       !settled ||
+      mergeCiHoldNow(session, null) ||
       !session.pullRequests.some((entry) => entry.autoclose) ||
       session.pullRequests.some(
         (entry) => entry.state === 'open' || !entry.closeHandledAt,
@@ -3117,6 +3183,9 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
    * finished session is not resumed for it.
    */
   private async reportMergeCiFailure(sessionId: string): Promise<void> {
+    if (this.dropMergeCiWithoutAutoclose(sessionId)) {
+      return;
+    }
     const session = this.records.get(sessionId);
     if (!session) {
       return;
