@@ -4570,6 +4570,40 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       ).toBe(true);
     });
 
+    it('reports a failed check while another check still runs', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { autoclose: true });
+      harness.github.checkRuns.set(mergeSha, [
+        run('completed', 'failure', 'test'),
+        run('queued', null, 'deploy'),
+      ]);
+      merge(pull.number);
+      await automation.check(pull.id);
+      await waitFor(() => notifications.closed.length === 1);
+
+      await automation.poll();
+      await waitFor(() => toldMessages().length === 1);
+      expect(record(pull).mergeCiState).toBe('reported');
+      expect(notifications.mergeCi[0].detail).toContain('1 of 2 checks');
+    });
+
+    it('does not let a merge without a merge commit release a failure', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { autoclose: true });
+      const hourAgo = new Date(Date.now() - 60 * 60_000);
+      mergedPull(session.id, pull.number + 100, hourAgo, {
+        mergeCiState: 'reported',
+        mergeCiFailedAt: hourAgo,
+      });
+      merge(pull.number);
+      delete fakePull(pull.number).mergeCommitSha;
+
+      await automation.check(pull.id);
+      await waitFor(() => notifications.closed.length === 1);
+      expect(notifications.closed[0].note).toContain('keeps the session open');
+      expect(harness.service.get(session.id).status).not.toBe('finished');
+    });
+
     it('keeps waiting after a restart', async () => {
       const { session, pull } = await sessionWithPullRequest();
       automation.update(session.id, pull.id, { autoclose: true });

@@ -2093,12 +2093,12 @@ off by default, with what started the last run,
   (GitHub's `merge_commit_sha`, read with each poll): without any check three minutes
   (`MERGE_CI_START_MS`) after the merge, or once no check failed (not before those three
   minutes, and only after two reads in a row with the same complete checks, so that a check
-  starting later is not missed), it closes once the turn is over; while checks run it waits without a limit. When a check fails, the session stays open,
+  starting later is not missed), it closes once the turn is over; while checks run it waits without a limit. When a check fails (also while others still run), the session stays open,
   the owner is notified (`notifyMergeCiFailed`) and Claude is told once the session accepts an
   app message (an ended session is not resumed for it), to fix it in a new pull request; such
   a failure (`merge_ci_failed_at`) holds autoclose until a merge of the session into the same
   repository and base branch after it passed its CI. A close without merge, or a merge that cannot
-  release it (another repository or base branch, or merged before the failure), while a
+  release it (another repository or base branch, merged before the failure, or without a merge commit), while a
   failure holds autoclose (not while it only waits) wakes Claude as without autoclose; the
   clone of a further branch goes after its merge also while autoclose waits, once the process
   is free there as without autoclose. Turning autoclose off on every pull request of the
