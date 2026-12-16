@@ -336,6 +336,15 @@ browser ──REST /api/sessions──▶ SessionsController ─┐
   theoretical cost in USD are stored per request and model in `usage_records`; the session
   shows the totals (see [Usage and cost](#usage-and-cost)). Context window usage is read from Claude Code (no API request) during a
   turn (at most every 5 s, live only) and after each turn (stored), so it survives reloads.
+- Background tasks: the session lists every background task of its Claude Code process that
+  runs now (`runningTasks` on the session, from `background_tasks_changed`, ambient ones such
+  as watchers too, marked; with the task type, description, the subagent's type, the subagent
+  that started it and when the app first saw it), during a turn as well as after it. The UI
+  shows them in the session details ("Background tasks", a chip in the strip leads there);
+  each has a Stop button that asks first and calls
+  `POST /api/sessions/:id/background-tasks/:taskId/stop` (Claude Code's `stopTask`; 404 for a
+  task that does not run, 409 without process). Claude Code reports the stopped task to Claude,
+  which may go on by itself. Codex reports no background tasks.
 - Approvals: see [Approval requests](#approval-requests).
 - Model and permission mode: chosen when the session is created and switchable at any time
   (`PATCH /api/sessions/:id` or the `session.update` frame): a running process switches right
@@ -455,6 +464,7 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
 `POST /api/sessions/:id/queued-messages/:messageId/send`,
 `GET /api/sessions/:id/permission-requests`,
 `POST /api/sessions/:id/permission-requests/:requestId`, `POST /api/sessions/:id/interrupt`,
+`POST /api/sessions/:id/background-tasks/:taskId/stop`,
 `POST /api/sessions/:id/end`, `POST /api/sessions/:id/pending-message/send`,
 `POST /api/sessions/:id/setup/rerun`, `POST /api/sessions/:id/repositories`,
 `POST /api/sessions/:id/repositories/:repositoryId/addition/retry` (and `/accept`, `/remove`),

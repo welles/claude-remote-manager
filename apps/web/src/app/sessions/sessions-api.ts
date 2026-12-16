@@ -54,6 +54,14 @@ export class SessionsApi {
     );
   }
 
+  /** Stops a background task of the session's process. */
+  stopBackgroundTask(sessionId: string, taskId: string): Observable<void> {
+    return this.http.post<void>(
+      `${sessionPath(sessionId)}/background-tasks/${encodeURIComponent(taskId)}/stop`,
+      null,
+    );
+  }
+
   /** Renames a session (only the title changes). */
   rename(sessionId: string, title: string): Observable<SessionDto> {
     return this.http.patch<SessionDto>(sessionPath(sessionId), { title });

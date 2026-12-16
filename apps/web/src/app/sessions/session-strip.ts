@@ -15,6 +15,7 @@ export type DetailSection =
   | 'status'
   | 'context'
   | 'tasks'
+  | 'background'
   | 'git'
   | 'previews'
   | 'settings';
@@ -22,7 +23,7 @@ export type DetailSection =
 /**
  * The session at a glance, under the app bar while the conversation
  * scrolls: state (what it needs), context use, pull request, tasks,
- * previews, engine (when there is a choice), model and permissions. Each chip opens the details at its
+ * background tasks, previews, engine (when there is a choice), model and permissions. Each chip opens the details at its
  * section; the state chip of a session that needs the user goes to the
  * request at the bottom instead.
  */
@@ -83,6 +84,16 @@ export type DetailSection =
         data-testid="strip-tasks"
       >
         <app-icon name="check" />Tasks {{ done() }}/{{ todos().length }}
+      </button>
+    }
+    @if (running() > 0) {
+      <button
+        type="button"
+        class="chip"
+        (click)="opened.emit('background')"
+        data-testid="strip-background"
+      >
+        <app-icon name="terminal" />{{ running() }} background
       </button>
     }
     @if (previews() > 0) {
@@ -146,6 +157,10 @@ export class SessionStrip {
       .join(' '),
   );
   protected readonly label = computed(() => needLabel(this.session()));
+  /** Background tasks of the process (ambient ones too). */
+  protected readonly running = computed(
+    () => this.session().runningTasks?.length ?? 0,
+  );
   protected readonly percent = computed(() =>
     Math.min(100, Math.round(this.context()?.percentage ?? 0)),
   );

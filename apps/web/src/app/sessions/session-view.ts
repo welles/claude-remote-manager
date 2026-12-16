@@ -80,6 +80,7 @@ import { SessionDirectories } from './session-directories';
 import { AddRepository } from './add-repository';
 import { AdditionBanners } from './addition-banners';
 import { TodoPanel } from './todo-panel';
+import { BackgroundTasksPanel } from './background-tasks-panel';
 import { todoList } from './todos';
 import { SessionGitPanel } from './session-git-panel';
 import { SessionSocket } from './session-socket';
@@ -131,6 +132,7 @@ const MENTION_TOKEN = /^@(?:"[^"\n]{1,4096}"|[^\s"]{1,4096})$/;
     SessionPreviews,
     SessionReviewPanel,
     TodoPanel,
+    BackgroundTasksPanel,
   ],
   templateUrl: './session-view.html',
 })

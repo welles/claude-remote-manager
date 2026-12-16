@@ -13,6 +13,7 @@ import {
 import { Subject } from 'rxjs';
 import type {
   AgentApprover,
+  AgentBackgroundTask,
   AgentEvent,
   AgentHistoryEntry,
   AgentImage,
@@ -48,6 +49,7 @@ import {
   type PullRequestMergeCall,
   type RepositoryAddedBy,
   type ReviewThreadReplyCall,
+  type BackgroundTaskDto,
   type SessionDto,
   type SessionEnvironmentDto,
   type SessionEvent,
@@ -448,6 +450,12 @@ interface LiveSession {
    * idleness. Empty without process.
    */
   backgroundTasks: Set<string>;
+  /**
+   * All background tasks of the current process that run now, ambient ones
+   * too, with when the app first saw each; shown to the user, who can stop
+   * them. Empty without process.
+   */
+  runningTasks: BackgroundTaskDto[];
   /**
    * Runs after the last background task ended while the session waits:
    * Claude Code usually takes the task's report as a turn of its own, which
@@ -2323,6 +2331,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       restartPending: false,
       autofixTurn: null,
       backgroundTasks: new Set(),
+      runningTasks: [],
       backgroundGrace: null,
       backgroundLimit: null,
       backgroundOverdue: false,
@@ -2762,6 +2771,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const hadBackgroundTasks =
       live.backgroundTasks.size > 0 || live.claudeWait?.on === 'work';
     live.backgroundTasks.clear();
+    const hadRunningTasks = live.runningTasks.length > 0;
+    live.runningTasks = [];
     this.clearBackgroundGrace(live);
     this.clearBackgroundLimit(live);
     this.clearClaudeWait(live);
@@ -2799,7 +2810,10 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
     if (status === 'waiting') {
       // Background tasks end with the process.
-      this.publishStatus(live);
+      if (!this.publishStatus(live) && hadRunningTasks) {
+        // Only ambient tasks (e.g. watchers) ended: the list changed.
+        this.updates.next(this.toDto(this.requireRecord(live.id)));
+      }
     }
     live.closing = null;
     const wait = this.requireRecord(live.id).limitWait;
@@ -2889,7 +2903,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         this.slashCommands?.remember(live.id, event.commands);
         return;
       case 'background':
-        this.backgroundTasksChanged(live, event.taskIds);
+        this.backgroundTasksChanged(live, event.tasks);
         return;
       case 'activity':
         this.turnStartedByClaude(live);
@@ -4778,6 +4792,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     this.runningDirectories.clear(live.id);
     live.autofixTurn = null;
     live.backgroundTasks.clear();
+    live.runningTasks = [];
     this.clearBackgroundGrace(live);
     this.clearBackgroundLimit(live);
     this.clearClaudeWait(live);
@@ -6065,9 +6080,15 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * waits for them (or for the next message once the last one ended), and
    * its process stays while they run (closing it would end them).
    */
-  private backgroundTasksChanged(live: LiveSession, taskIds: string[]): void {
+  private backgroundTasksChanged(
+    live: LiveSession,
+    tasks: AgentBackgroundTask[],
+  ): void {
     const before = live.backgroundTasks.size;
-    live.backgroundTasks = new Set(taskIds);
+    live.backgroundTasks = new Set(
+      tasks.filter((task) => !task.ambient).map((task) => task.id),
+    );
+    const listChanged = this.updateRunningTasks(live, tasks);
     const waiting = this.requireRecord(live.id).status === 'waiting';
     if (live.backgroundTasks.size > 0) {
       this.clearBackgroundGrace(live);
@@ -6075,6 +6096,9 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       this.startBackgroundGrace(live);
     }
     if (!waiting || live.closing) {
+      if (listChanged) {
+        this.updates.next(this.toDto(this.requireRecord(live.id)));
+      }
       return;
     }
     if (this.keepsProcess(live)) {
@@ -6082,10 +6106,62 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     } else if (!live.idleTimer) {
       this.startIdleTimer(live);
     }
-    if (!this.publishStatus(live) && before !== live.backgroundTasks.size) {
-      // Still waiting for background tasks, but for another number.
+    if (
+      !this.publishStatus(live) &&
+      (listChanged || before !== live.backgroundTasks.size)
+    ) {
+      // Still waiting for background tasks, but for others.
       this.updates.next(this.toDto(this.requireRecord(live.id)));
     }
+  }
+
+  /**
+   * Replaces the shown list of running tasks, keeping when each known one
+   * was first seen. Whether the list changed.
+   */
+  private updateRunningTasks(
+    live: LiveSession,
+    tasks: AgentBackgroundTask[],
+  ): boolean {
+    const known = new Map(live.runningTasks.map((task) => [task.id, task]));
+    const ids = new Set(tasks.map((task) => task.id));
+    const now = new Date().toISOString();
+    const next = tasks.map(
+      (task): BackgroundTaskDto => ({
+        id: task.id,
+        type: task.type,
+        description: task.description,
+        agentType: task.agentType,
+        ambient: task.ambient,
+        parentId:
+          task.parentId !== null && ids.has(task.parentId)
+            ? task.parentId
+            : null,
+        since: known.get(task.id)?.since ?? now,
+      }),
+    );
+    // Oldest first; a new task goes after the ones already shown.
+    next.sort((a, b) => a.since.localeCompare(b.since));
+    const changed = JSON.stringify(next) !== JSON.stringify(live.runningTasks);
+    live.runningTasks = next;
+    return changed;
+  }
+
+  /**
+   * Stops a background task of the session's process on the user's
+   * request. Claude Code reports it as stopped to Claude, which may go on
+   * by itself.
+   */
+  async stopBackgroundTask(sessionId: string, taskId: string): Promise<void> {
+    this.requireRecord(sessionId);
+    const live = this.live.get(sessionId);
+    if (!live?.run || live.closing) {
+      throw new ConflictException('The session has no running process');
+    }
+    if (!live.runningTasks.some((task) => task.id === taskId)) {
+      throw new NotFoundException(`Task ${taskId} is not running`);
+    }
+    await live.run.stopTask(taskId);
   }
 
   /** Whether the session goes on by itself after its turn (`background`). */
@@ -6562,6 +6638,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       ...this.effectiveStatus(record),
       pendingRequests: this.pendingSummary(record),
       backgroundTasks: this.backgroundTaskCount(record.id),
+      runningTasks: this.live.get(record.id)?.runningTasks ?? [],
       waitingReason: this.waitingReason(record),
       limitResumesAt:
         record.limitWait && record.status === 'waiting'

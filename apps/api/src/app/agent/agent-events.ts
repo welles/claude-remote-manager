@@ -88,6 +88,20 @@ export interface AgentTurnResult {
   queuedTurns: number;
 }
 
+/** A background task of the process, as the engine reports it. */
+export interface AgentBackgroundTask {
+  id: string;
+  /** The engine's task type (Claude Code: `local_agent`, `local_bash`, …). */
+  type: string;
+  description: string;
+  /** Agent type of a subagent, else `null`. */
+  agentType: string | null;
+  /** Not activity (e.g. a watcher): does not hold the session. */
+  ambient: boolean;
+  /** The subagent task that started it, if known. */
+  parentId: string | null;
+}
+
 export type AgentEvent =
   /** The process is ready: the conversation's ID and its settings. */
   | {
@@ -99,8 +113,11 @@ export type AgentEvent =
     }
   /** The commands of the process changed. */
   | { type: 'commands'; commands: AgentCommand[] }
-  /** Background tasks (subagents, commands) that run now, by ID. */
-  | { type: 'background'; taskIds: string[] }
+  /**
+   * Background tasks (subagents, commands, monitors, workflows) that run
+   * now, all of them (replaces the previous list).
+   */
+  | { type: 'background'; tasks: AgentBackgroundTask[] }
   /** The main agent produces output (a turn runs, also one it started). */
   | { type: 'activity' }
   /** The agent changed its permission mode itself (e.g. plan mode). */

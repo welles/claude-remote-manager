@@ -131,6 +131,16 @@ export class SessionsController {
     return this.sessions.interrupt(id);
   }
 
+  /** Stops a background task of the session's process (see `runningTasks`). */
+  @Post(':id/background-tasks/:taskId/stop')
+  @HttpCode(204)
+  stopBackgroundTask(
+    @Param('id') id: string,
+    @Param('taskId') taskId: string,
+  ): Promise<void> {
+    return this.sessions.stopBackgroundTask(id, taskId);
+  }
+
   /** Changes the model or permission mode, also while the session runs. */
   @Patch(':id')
   update(

@@ -305,6 +305,13 @@
     <section class="panel-section" id="details-tasks">
       <app-todo-panel [todos]="todos()" />
     </section>
+    } @if (s.runningTasks?.length) {
+    <section class="panel-section" id="details-background">
+      <app-background-tasks-panel
+        [sessionId]="s.id"
+        [tasks]="s.runningTasks"
+      />
+    </section>
     }
     <section class="panel-section" id="details-git">
       <h3 class="app-section-label">Repositories and pull requests</h3>

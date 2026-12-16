@@ -2699,6 +2699,90 @@ describe('SessionsService', () => {
       expect(runner.last.closed).toBe(true);
     });
 
+    it('lists all running tasks, ambient ones too, and stops one on request', async () => {
+      const session = await startSession();
+      runner.last.emit({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: [
+          {
+            task_id: 'agent',
+            task_type: 'local_agent',
+            subagent_type: 'Explore',
+            description: 'Search the code',
+          },
+          {
+            task_id: 'shell',
+            task_type: 'local_bash',
+            description: 'npm test',
+            parent_task_id: 'agent',
+          },
+          {
+            task_id: 'watcher',
+            task_type: 'local_bash',
+            description: 'Watch files',
+            parent_task_id: 'gone',
+            ambient: true,
+          },
+        ],
+      } as never);
+      await flush();
+      const listed = service.get(session.id).runningTasks ?? [];
+      expect(listed).toEqual([
+        expect.objectContaining({
+          id: 'agent',
+          type: 'local_agent',
+          agentType: 'Explore',
+          description: 'Search the code',
+          ambient: false,
+          parentId: null,
+        }),
+        expect.objectContaining({ id: 'shell', parentId: 'agent' }),
+        expect.objectContaining({
+          id: 'watcher',
+          ambient: true,
+          parentId: null,
+        }),
+      ]);
+      // Published while the turn runs.
+      expect(updates.at(-1)?.runningTasks).toHaveLength(3);
+      expect(service.get(session.id).backgroundTasks).toBe(2);
+
+      // A known task keeps when it was first seen.
+      const since = listed[0].since;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      runner.last.emit(backgroundTasks({ task_id: 'agent' }));
+      await flush();
+      expect(service.get(session.id).runningTasks).toEqual([
+        expect.objectContaining({ id: 'agent', since }),
+      ]);
+
+      await service.stopBackgroundTask(session.id, 'agent');
+      expect(runner.last.stoppedTasks).toEqual(['agent']);
+      await expect(
+        service.stopBackgroundTask(session.id, 'unknown'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('empties the task list when the process ends', async () => {
+      config.sessionIdleTimeoutMs = 20;
+      service = await createService();
+      const session = await startSession();
+      runner.last.emit(
+        backgroundTasks({ task_id: 'watcher', ambient: true }),
+        resultMessage(1, 0),
+      );
+      await flush();
+      expect(service.get(session.id).runningTasks).toHaveLength(1);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(runner.last.closed).toBe(true);
+      expect(service.get(session.id).runningTasks).toEqual([]);
+      expect(updates.at(-1)?.runningTasks).toEqual([]);
+      await expect(
+        service.stopBackgroundTask(session.id, 'watcher'),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
     it('runs a turn Claude Code starts on its own after a background task', async () => {
       const session = await startSession();
       runner.last.emit(

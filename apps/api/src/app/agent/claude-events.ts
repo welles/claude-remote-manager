@@ -197,9 +197,14 @@ export class ClaudeEventTranslator {
       return [
         {
           type: 'background',
-          taskIds: message.tasks
-            .filter((task) => !task.ambient)
-            .map((task) => task.task_id),
+          tasks: message.tasks.map((task) => ({
+            id: task.task_id,
+            type: task.task_type,
+            description: task.description,
+            agentType: task.subagent_type ?? null,
+            ambient: task.ambient === true,
+            parentId: task.parent_task_id ?? null,
+          })),
         },
       ];
     }
