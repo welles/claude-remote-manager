@@ -2087,13 +2087,14 @@ off by default, with what started the last run,
   previews and the processes behind them) and its clones are removed, except clones with
   work that is not on GitHub. After a merge it first waits for the CI of the merge commit
   (GitHub's `merge_commit_sha`, read with each poll): without any check three minutes
-  (`MERGE_CI_START_MS`) after the merge, or once no check failed, it closes once the turn is
-  over; while checks run it waits without a limit. When a check fails, the session stays open,
+  (`MERGE_CI_START_MS`) after the merge, or once no check failed (not before those three
+  minutes, and only after two reads in a row with the same complete checks, so that a check
+  starting later is not missed), it closes once the turn is over; while checks run it waits without a limit. When a check fails, the session stays open,
   the owner is notified (`notifyMergeCiFailed`) and Claude is told once the session accepts an
   app message (an ended session is not resumed for it), to fix it in a new pull request; such
   a failure (`merge_ci_failed_at`) holds autoclose until a merge of the session into the same
   repository and base branch after it passed its CI. A close without merge while a failure
-  holds autoclose wakes Claude as without autoclose; the clone of a further branch goes after
+  holds autoclose (not while it only waits) wakes Claude as without autoclose; the clone of a further branch goes after
   its merge also while autoclose waits. A close without merge, or a merge without a merge
   commit named, closes right away as before.
 - **Automerge** (turns autofix on with it; autofix off turns it off): the app merges the pull

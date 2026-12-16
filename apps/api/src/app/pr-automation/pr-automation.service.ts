@@ -317,7 +317,7 @@ export function mergeCiHold(
     PullRequestRecord,
     'repositoryId' | 'baseBranch' | 'mergedAt'
   > | null,
-): { text: string; note: string } | null {
+): { kind: 'failed' | 'waiting'; text: string; note: string } | null {
   const waiting = session.pullRequests.filter(
     (entry) => entry.mergeCiState === 'waiting',
   );
@@ -342,17 +342,44 @@ export function mergeCiHold(
       .join(', ');
   if (failed.length > 0) {
     return {
+      kind: 'failed',
       text: `Autoclose keeps the session open: the CI of the merge commit${failed.length === 1 ? '' : 's'} ${names(failed)} failed.`,
       note: 'Autoclose keeps the session open: the CI after a merge failed',
     };
   }
   if (waiting.length > 0) {
     return {
+      kind: 'waiting',
       text: `Autoclose waits for the CI of the merge commit${waiting.length === 1 ? '' : 's'} ${names(waiting)} and ends the session once it passed; if a check fails, the session stays open and Claude is told.`,
       note: 'Autoclose waits for the CI of the merge commit',
     };
   }
   return null;
+}
+
+/**
+ * {@link mergeCiHold} for a close being handled (`closing`, released by
+ * it when merged), or for none: any merge of the session whose CI passed
+ * or that had none may release a failure too (e.g. the fix, merged
+ * before another pull request was closed without merging).
+ */
+function mergeCiHoldNow(
+  session: SessionRecord,
+  closing: PullRequestRecord | null,
+): ReturnType<typeof mergeCiHold> {
+  const hold = mergeCiHold(
+    session,
+    closing?.state === 'merged' ? closing : null,
+  );
+  if (!hold || hold.kind === 'waiting') {
+    return hold;
+  }
+  const released = session.pullRequests.some(
+    (entry) =>
+      (entry.mergeCiState === 'passed' || entry.mergeCiState === 'none') &&
+      mergeCiHold(session, entry) === null,
+  );
+  return released ? null : hold;
 }
 
 /**
@@ -385,6 +412,11 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
    * settled CI went to Claude with it and is not noted for a wake.
    */
   private readonly ciTold = new Set<number>();
+  /**
+   * Complete, passing checks of a merge commit as last read, per pull
+   * request (see `checkMergeCiOf`).
+   */
+  private readonly mergeCiSeen = new Map<number, string>();
   /** Pull requests closed while a turn ran: their close wakes nobody. */
   private readonly closedInTurn = new Set<number>();
   /** Whether the first poll looked for closes left unhandled. */
@@ -2644,7 +2676,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       !!owner &&
       autocloseDue &&
       !(pull.state === 'merged' && pull.mergeCommitSha) &&
-      mergeCiHold(owner, pull.state === 'merged' ? pull : null) !== null;
+      mergeCiHoldNow(owner, pull)?.kind === 'failed';
     const wake =
       !!owner &&
       !owner.autoclosedAt &&
@@ -2707,9 +2739,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     const session = this.records.get(pull.sessionId) ?? before;
     const open = session.pullRequests.filter((entry) => entry.state === 'open');
     const autoclose = autocloseOn && open.length === 0;
-    const held = autoclose
-      ? mergeCiHold(session, merged.state === 'merged' ? merged : null)
-      : null;
+    const held = autoclose ? mergeCiHoldNow(session, merged) : null;
     let note: string | null = null;
     if (autoclose && !held) {
       const kept = await this.autoclose(session, pull);
@@ -2940,16 +2970,17 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const name = `${pull.repositoryName}#${pull.number}`;
+    const since = (
+      pull.mergedAt ??
+      pull.closeHandledAt ??
+      new Date()
+    ).getTime();
+    // Checks of the merge show up one by one (a deploy may start only
+    // after the build): nothing counts as passed or absent before this.
+    const early =
+      Date.now() - since < (this.timing.mergeCiStartMs ?? MERGE_CI_START_MS);
     if (states.length === 0) {
-      const since = (
-        pull.mergedAt ??
-        pull.closeHandledAt ??
-        new Date()
-      ).getTime();
-      if (
-        Date.now() - since <
-        (this.timing.mergeCiStartMs ?? MERGE_CI_START_MS)
-      ) {
+      if (early) {
         return;
       }
       this.records.updatePullRequest(pull.id, { mergeCiState: 'none' });
@@ -2962,10 +2993,20 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     if (states.some((state) => state === 'pending')) {
+      this.mergeCiSeen.delete(pull.id);
       return;
     }
     const failed = states.filter((state) => state === 'failure').length;
     if (failed === 0) {
+      // Passed only when the same complete set was read twice in a row
+      // (a check that starts later is seen meanwhile).
+      const seen = JSON.stringify([...states].sort()) + `:${states.length}`;
+      const before = this.mergeCiSeen.get(pull.id);
+      this.mergeCiSeen.set(pull.id, seen);
+      if (early || before !== seen) {
+        return;
+      }
+      this.mergeCiSeen.delete(pull.id);
       this.records.updatePullRequest(pull.id, { mergeCiState: 'passed' });
       this.sessions.recordEvent(pull.sessionId, {
         type: 'notice',
@@ -2979,6 +3020,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       mergeCiState: 'failed',
       mergeCiFailedAt: new Date(),
     });
+    this.mergeCiSeen.delete(pull.id);
     const session = this.records.get(pull.sessionId);
     const told =
       session && session.status !== 'finished' && session.status !== 'failed'
@@ -3049,13 +3091,15 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     }
     // Synchronously up to here: `autoclose` marks the session first, so a
     // second call at the same time finds it autoclosed.
+    const outcome =
+      settled.mergeCiState === 'passed' ? 'CI passed' : 'No CI after the merge';
     const kept = await this.autoclose(session, settled);
     this.notifications.notifyPullRequestClosed(
       sessionId,
       pullRequestDto(this.records.pullRequest(settled.id) ?? settled),
       kept.length > 0
-        ? `CI passed; session ended, kept the clone of ${kept.join(', ')}: it has work that is not on GitHub`
-        : 'CI passed; session ended and its clones removed',
+        ? `${outcome}; session ended, kept the clone of ${kept.join(', ')}: it has work that is not on GitHub`
+        : `${outcome}; session ended and its clones removed`,
     );
     this.sessions.publishUpdate(sessionId);
   }
