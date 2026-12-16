@@ -144,22 +144,12 @@ export interface SessionPush {
 export class SessionGitService {
   private readonly logger = new Logger(SessionGitService.name);
   private readonly locks = new KeyedMutex();
+  /** Pull requests whose last read found GitHub still computing mergeability. */
+  private readonly mergeabilityUnknown = new Set<number>();
   /**
    * Per pull request and queued commit: reads in a row that found it in no
    * queue without a removal listed, and when the first of them was.
    */
-  /** Pull requests whose last read found GitHub still computing mergeability. */
-  private readonly mergeabilityUnknown = new Set<number>();
-
-  /**
-   * Whether GitHub was still computing the mergeability of a pull request
-   * when it was last read (the stored `mergeConflict` is then the last
-   * answer for the same head commit, or `null`).
-   */
-  mergeabilityPending(pullRequestId: number): boolean {
-    return this.mergeabilityUnknown.has(pullRequestId);
-  }
-
   private readonly queueAbsent = new Map<
     number,
     { key: string; reads: number; since: number }
@@ -448,6 +438,15 @@ export class SessionGitService {
       `${repository.owner}/${repository.name}`,
       pull.baseBranch,
     );
+  }
+
+  /**
+   * Whether GitHub was still computing the mergeability of a pull request
+   * when it was last read (the stored `mergeConflict` is then the last
+   * answer for the same head commit, or `null`).
+   */
+  mergeabilityPending(pullRequestId: number): boolean {
+    return this.mergeabilityUnknown.has(pullRequestId);
   }
 
   /**

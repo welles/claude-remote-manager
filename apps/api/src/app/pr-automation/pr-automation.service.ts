@@ -1109,8 +1109,8 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
           // Shown meanwhile: GitHub would refuse the merge.
           this.setWaiting(pull.id, reason);
         } else if (
-          pull.mergeConflict === false &&
-          pull.automergeWaiting === reason
+          pull.mergeConflict !== true &&
+          pull.automergeWaiting?.startsWith('merge conflicts with ')
         ) {
           // Resolved meanwhile (a rebase pushed during the turn).
           this.setWaiting(pull.id, null);
@@ -1612,7 +1612,13 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         (pull.automerge && checked && !verdict.changesRequested));
     // A commit with merge conflicts is not ready: it has to be rebased.
     const conflicting = pull.mergeConflict === true && headSha !== null;
-    const conflict = conflicting && headSha !== pull.autofixConflictSha;
+    // A run only on GitHub's current answer: while it recomputes (the base
+    // branch moved), the kept answer still holds automerge back, but the
+    // conflict may be gone (a recheck follows).
+    const conflict =
+      conflicting &&
+      headSha !== pull.autofixConflictSha &&
+      !this.sessionGit.mergeabilityPending(pull.id);
     const ready = passed && !conflicting && headSha !== pull.autofixReadySha;
     const dequeued =
       headSha !== null && pull.mergeQueueRemovedSha === headSha

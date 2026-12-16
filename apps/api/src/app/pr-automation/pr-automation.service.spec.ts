@@ -3094,6 +3094,58 @@ describe('PrAutomationService', () => {
       expect(harness.sessionGit.mergeabilityPending(pull.id)).toBe(false);
     });
 
+    it('starts no rebase run on a kept answer while GitHub recomputes', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      enableAutofix(session.id, pull);
+      await harness.service.sendMessage(session.id, { text: 'Go on' });
+      await waitFor(
+        () => harness.service.get(session.id).status === 'running',
+      );
+      conflicting(pull);
+      await automation.check(pull.id);
+      expect(record(pull).mergeConflict).toBe(true);
+
+      // The base branch moved meanwhile; GitHub recomputes.
+      const fake = fakePull(pull.number);
+      fake.mergeable = null;
+      fake.mergeableState = 'unknown';
+      await automation.check(pull.id);
+      harness.runner.last.emit(resultMessage(30, 0.03));
+      await waitFor(
+        () => harness.service.get(session.id).status === 'waiting',
+      );
+      await automation.check(pull.id);
+      expect(appMessages()).toHaveLength(0);
+
+      // The recheck finds the conflict gone: no run at all.
+      fake.mergeable = true;
+      fake.mergeableState = 'clean';
+      await waitFor(() => record(pull).mergeConflict === false);
+      await automation.check(pull.id);
+      expect(appMessages()).toHaveLength(0);
+    });
+
+    it('clears the conflict reason while busy once a new head commit is pushed', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { automerge: true });
+      await harness.service.sendMessage(session.id, { text: 'Go on' });
+      await waitFor(
+        () => harness.service.get(session.id).status === 'running',
+      );
+      conflicting(pull);
+      await automation.check(pull.id);
+      expect(record(pull).automergeWaiting).toBe('merge conflicts with main');
+
+      // Rebased and pushed; GitHub has not computed the new head yet.
+      const fake = fakePull(pull.number);
+      fake.headSha = sha('8');
+      fake.mergeable = null;
+      fake.mergeableState = 'unknown';
+      await automation.check(pull.id);
+      expect(record(pull).mergeConflict).toBeNull();
+      expect(record(pull).automergeWaiting).toBeNull();
+    });
+
     it('shows no conflicts for a closed pull request', async () => {
       const { session, pull } = await sessionWithPullRequest();
       harness.sessions.updatePullRequest(pull.id, {
