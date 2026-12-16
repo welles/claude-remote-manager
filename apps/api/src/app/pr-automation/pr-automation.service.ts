@@ -307,14 +307,16 @@ function shortSha(sha: string | null): string {
 
 type MergeCiRelease = Pick<
   PullRequestRecord,
-  'repositoryId' | 'baseBranch' | 'mergedAt'
+  'repositoryId' | 'baseBranch' | 'mergedAt' | 'mergeCiSettledAt'
 >;
 
 /**
  * Whether `released` (a merge whose CI passed, that has none, or whose
  * close is being handled) releases the failure of `failed`: it went into
- * the same repository and base branch after the failure was seen, so it
- * may well be the fix.
+ * the same repository and base branch after the failed merge, and its CI
+ * settled only after the failure was seen (a merge that passed before
+ * cannot be its fix). Times of GitHub's merges and of the app's reads, so
+ * that a late read of the failure does not keep a fix from counting.
  */
 function releasesFailure(
   released: MergeCiRelease,
@@ -322,10 +324,13 @@ function releasesFailure(
 ): boolean {
   return (
     !!released.mergedAt &&
-    !!failed.mergeCiFailedAt &&
+    !!failed.mergedAt &&
     released.repositoryId === failed.repositoryId &&
     released.baseBranch === failed.baseBranch &&
-    released.mergedAt.getTime() > failed.mergeCiFailedAt.getTime()
+    released.mergedAt.getTime() > failed.mergedAt.getTime() &&
+    (!released.mergeCiSettledAt ||
+      !failed.mergeCiFailedAt ||
+      released.mergeCiSettledAt.getTime() >= failed.mergeCiFailedAt.getTime())
   );
 }
 
@@ -2717,15 +2722,6 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     // without autoclose.
     const hold = owner && autocloseDue ? mergeCiHoldNow(owner, pull) : null;
     const heldByFailure = hold?.kind === 'failed';
-    // Autoclose will not end the session now (held, or waiting for the CI
-    // of this merge): the clone of its branch goes as without autoclose,
-    // so the process must be free first.
-    const autocloseHeld =
-      autocloseDue &&
-      (hold !== null ||
-        (pull.state === 'merged' &&
-          pull.mergeCommitSha !== null &&
-          pull.mergeCiState === null));
     const wake =
       !!owner &&
       !owner.autoclosedAt &&
@@ -2740,16 +2736,12 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         // (background tasks, its own wait, previews): moving it away
         // would end them. Also when the working directory was switched
         // already but the process still runs in the clone.
-        ((!autocloseDue || autocloseHeld) &&
+        (!autocloseDue &&
           ownClone !== null &&
           (workingDirectoryOf(owner).position === ownClone.position ||
             this.sessions.processDirectory(owner.id) === ownClone.path) &&
-          // Claude's own wait does not keep it when the close wakes it,
-          // nor when autoclose is held: the merge has to be handled (its
-          // CI watched) while Claude waits, and the idle process moves
-          // once that wait ends.
           this.sessions.processMustStay(owner.id, {
-            exceptClaudeWait: wake || autocloseHeld,
+            exceptClaudeWait: wake,
           })))
     ) {
       // Autoclose would end the turn that is going (e.g. the one that
@@ -2808,9 +2800,18 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         text: `${pull.repositoryName}#${pull.number} was ${pull.state}. ${held.text}`,
       });
       // The session may stay open for long: the clone of the merged
-      // branch goes as without autoclose.
+      // branch goes as without autoclose, unless Claude Code's process
+      // must stay in it (background tasks, previews; its own wait does
+      // not count, the idle process moves once it ends). The close is
+      // handled anyway, so that the CI of the merge is watched; a clone
+      // kept goes with autoclose, or the owner deletes it.
       const extra = extraCloneOf(session, pull);
-      if (extra) {
+      const busy =
+        extra !== null &&
+        (workingDirectoryOf(session).position === extra.position ||
+          this.sessions.processDirectory(session.id) === extra.path) &&
+        this.sessions.processMustStay(session.id, { exceptClaudeWait: true });
+      if (extra && !busy) {
         await this.removeExtraClone(session, pull, extra);
       }
     } else {
@@ -3002,16 +3003,8 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
           break;
         }
         this.logger.warn(
-          `Reading the CI after the merge of ${pull.repositoryName}#${pull.number} failed: ${errorText(error)}`,
+          `Acting on the CI after the merge of ${pull.repositoryName}#${pull.number} failed: ${errorText(error)}`,
         );
-        const failures = (this.mergeCiReadFailures.get(pull.id) ?? 0) + 1;
-        this.mergeCiReadFailures.set(pull.id, failures);
-        const gone =
-          error instanceof GitHubApiError &&
-          (error.githubStatus === 404 || error.githubStatus === 422);
-        if (gone || failures >= MAX_MERGE_CI_READ_FAILURES) {
-          await this.unreadableMergeCi(pull, errorText(error));
-        }
       }
     }
   }
@@ -3030,7 +3023,10 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     if (this.records.pullRequest(pull.id)?.mergeCiState !== 'waiting') {
       return;
     }
-    this.records.updatePullRequest(pull.id, { mergeCiState: 'none' });
+    this.records.updatePullRequest(pull.id, {
+      mergeCiState: 'none',
+      mergeCiSettledAt: new Date(),
+    });
     this.sessions.recordEvent(pull.sessionId, {
       type: 'notice',
       level: 'warning',
@@ -3050,17 +3046,11 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     const repository = this.feedbackRepository(pull);
     const sha = pull.mergeCommitSha;
     if (!repository || !sha) {
-      this.records.updatePullRequest(pull.id, { mergeCiState: 'none' });
+      this.records.updatePullRequest(pull.id, {
+        mergeCiState: 'none',
+        mergeCiSettledAt: new Date(),
+      });
       await this.afterMergeCi(pull.sessionId);
-      return;
-    }
-    const states = (await this.feedback.checks(repository, sha)).map(
-      checkState,
-    );
-    this.mergeCiReadFailures.delete(pull.id);
-    const current = this.records.pullRequest(pull.id);
-    if (current?.mergeCiState !== 'waiting') {
-      // Handled meanwhile (another read).
       return;
     }
     const name = `${pull.repositoryName}#${pull.number}`;
@@ -3073,11 +3063,42 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     // after the build): nothing counts as passed or absent before this.
     const early =
       Date.now() - since < (this.timing.mergeCiStartMs ?? MERGE_CI_START_MS);
+    let states: ReturnType<typeof checkState>[];
+    try {
+      states = (await this.feedback.checks(repository, sha)).map(checkState);
+    } catch (error) {
+      if (error instanceof GitHubRateLimitError) {
+        throw error;
+      }
+      this.logger.warn(
+        `Reading the CI after the merge of ${name} failed: ${errorText(error)}`,
+      );
+      const failures = (this.mergeCiReadFailures.get(pull.id) ?? 0) + 1;
+      this.mergeCiReadFailures.set(pull.id, failures);
+      // Gone (or never readable): final once GitHub had time to create
+      // the commit's checks; other errors after several reads in a row.
+      const gone =
+        error instanceof GitHubApiError &&
+        (error.githubStatus === 404 || error.githubStatus === 422);
+      if ((gone && !early) || failures >= MAX_MERGE_CI_READ_FAILURES) {
+        await this.unreadableMergeCi(pull, errorText(error));
+      }
+      return;
+    }
+    this.mergeCiReadFailures.delete(pull.id);
+    const current = this.records.pullRequest(pull.id);
+    if (current?.mergeCiState !== 'waiting') {
+      // Handled meanwhile (another read).
+      return;
+    }
     if (states.length === 0) {
       if (early) {
         return;
       }
-      this.records.updatePullRequest(pull.id, { mergeCiState: 'none' });
+      this.records.updatePullRequest(pull.id, {
+        mergeCiState: 'none',
+        mergeCiSettledAt: new Date(),
+      });
       this.sessions.recordEvent(pull.sessionId, {
         type: 'notice',
         level: 'info',
@@ -3103,7 +3124,10 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       this.mergeCiSeen.delete(pull.id);
-      this.records.updatePullRequest(pull.id, { mergeCiState: 'passed' });
+      this.records.updatePullRequest(pull.id, {
+        mergeCiState: 'passed',
+        mergeCiSettledAt: new Date(),
+      });
       this.sessions.recordEvent(pull.sessionId, {
         type: 'notice',
         level: 'info',
