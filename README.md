@@ -2093,9 +2093,11 @@ off by default, with what started the last run,
   the owner is notified (`notifyMergeCiFailed`) and Claude is told once the session accepts an
   app message (an ended session is not resumed for it), to fix it in a new pull request; such
   a failure (`merge_ci_failed_at`) holds autoclose until a merge of the session into the same
-  repository and base branch after it passed its CI. A close without merge while a failure
-  holds autoclose (not while it only waits) wakes Claude as without autoclose; the clone of a further branch goes after
-  its merge also while autoclose waits. A close without merge, or a merge without a merge
+  repository and base branch after it passed its CI. A close without merge, or a merge that cannot
+  release it (another repository or base branch, or merged before the failure), while a
+  failure holds autoclose (not while it only waits) wakes Claude as without autoclose; the
+  clone of a further branch goes after its merge also while autoclose waits, once the process
+  is free there as without autoclose. A close without merge, or a merge without a merge
   commit named, closes right away as before.
 - **Automerge** (turns autofix on with it; autofix off turns it off): the app merges the pull
   request itself once it is green, approved and without unresolved review threads; findings

@@ -4177,6 +4177,83 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       expect(harness.service.get(session.id).status).not.toBe('finished');
     });
 
+    it('wakes Claude on a merge that cannot release the failure holding autoclose', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { autoclose: true });
+      const hourAgo = new Date(Date.now() - 60 * 60_000);
+      mergedPull(session.id, pull.number + 100, hourAgo, {
+        mergeCiState: 'reported',
+        mergeCiFailedAt: hourAgo,
+      });
+      await claudeGoesOn(session.id);
+      merge(pull.number);
+      fakePull(pull.number).base = 'release';
+
+      await automation.check(pull.id);
+      await waitFor(() => wakeMessages().length === 1);
+      expect(wakeMessages()[0]).toContain('was merged into release');
+      expect(record(pull).mergeCiState).toBe('waiting');
+      expect(harness.service.get(session.id).autoclosedAt).toBeNull();
+    });
+
+    it('does not wake Claude on a merge that may release the failure', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { autoclose: true });
+      const hourAgo = new Date(Date.now() - 60 * 60_000);
+      mergedPull(session.id, pull.number + 100, hourAgo, {
+        mergeCiState: 'reported',
+        mergeCiFailedAt: hourAgo,
+      });
+      await claudeGoesOn(session.id);
+      merge(pull.number);
+
+      await automation.check(pull.id);
+      await waitFor(() => notifications.closed.length === 1);
+      expect(notifications.closed[0].note).toContain('waits for the CI');
+      expect(wakeMessages()).toEqual([]);
+    });
+
+    it('keeps the clone of a merged branch while the process must stay and autoclose waits', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { autoclose: true });
+      const second = await secondPullRequest(session.id);
+      const hourAgo = new Date(Date.now() - 60 * 60_000);
+      harness.sessions.updatePullRequest(pull.id, {
+        state: 'merged',
+        mergedAt: hourAgo,
+        closedAt: hourAgo,
+        closeHandledAt: hourAgo,
+        mergeCommitSha: sha('8'),
+        mergeCiState: 'reported',
+        mergeCiFailedAt: hourAgo,
+      });
+      const switcher = harness.runner.last.options.tools?.find(
+        (entry) => entry.name === 'switch_directory',
+      );
+      if (!switcher) {
+        throw new Error('no switch_directory tool');
+      }
+      await switcher.handler({ branch: second.branch }, { toolUseId: 't1' });
+      const stay = jest
+        .spyOn(harness.service, 'processMustStay')
+        .mockReturnValue(true);
+      try {
+        merge(second.pull.number);
+        await automation.check(second.pull.id);
+        expect(
+          harness.sessions.pullRequest(second.pull.id)?.closeHandledAt,
+        ).toBeNull();
+        expect(existsSync(second.path)).toBe(true);
+      } finally {
+        stay.mockRestore();
+      }
+      await automation.check(second.pull.id);
+      await waitFor(() => notifications.closed.length === 1);
+      expect(harness.sessions.pullRequest(second.pull.id)?.mergeCiState).toBe(
+        'waiting',
+      );
+    });
+
     it('keeps waiting after a restart', async () => {
       const { session, pull } = await sessionWithPullRequest();
       automation.update(session.id, pull.id, { autoclose: true });
