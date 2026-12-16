@@ -115,6 +115,24 @@ describe('SessionGitPanel', () => {
     expect(state?.classList).not.toContain('tone-open');
   });
 
+  it('marks an open pull request with merge conflicts', async () => {
+    const { all, element } = await render(
+      githubSession({
+        pullRequests: [
+          pull({ mergeConflict: true }),
+          pull({ id: 2, number: 2, mergeConflict: false }),
+          pull({ id: 3, number: 3, mergeConflict: null }),
+        ],
+      }),
+    );
+    expect(all('pull-request-conflict')).toEqual(['Conflicts']);
+    const badge = element.querySelector(
+      '[data-testid="pull-request-conflict"]',
+    );
+    expect(badge?.classList).toContain('tone-error');
+    expect(badge?.getAttribute('title')).toContain('Merge conflicts with main');
+  });
+
   it('shows that an open pull request is in the merge queue, with its place', async () => {
     const { all, element } = await render(
       githubSession({

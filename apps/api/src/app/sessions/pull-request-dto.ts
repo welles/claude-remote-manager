@@ -64,5 +64,6 @@ export function pullRequestDto(pull: PullRequestRecord): PullRequestDto {
             state: pull.mergeQueueState,
           }
         : null,
+    mergeConflict: pull.state === 'open' ? pull.mergeConflict : null,
   };
 }

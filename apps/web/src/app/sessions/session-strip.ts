@@ -72,6 +72,11 @@ export type DetailSection =
             >· in queue</span
           >
         }
+        @if (p.state === 'open' && p.mergeConflict) {
+          <span class="text-error" data-testid="strip-pr-conflict"
+            >· conflicts</span
+          >
+        }
         @if (p.automation.autofix && p.state === 'open') {
           <span class="text-on-surface-variant">· autofix</span>
         }

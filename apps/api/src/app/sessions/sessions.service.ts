@@ -5208,6 +5208,27 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Whether Claude's turn is over in the sense of the PR automation:
+   * the session waits for a message, or only for background work (Claude
+   * said it goes on by itself, its background tasks still run, the CI of
+   * its pull requests, an independent review), not for a permission, the
+   * usage limit or its setup. The owner's decision: automerge and autofix
+   * runs do not wait for Claude's own background work, Claude may well be
+   * waiting for exactly them (e.g. a loop waiting for the merge).
+   */
+  turnOver(sessionId: string): boolean {
+    const record = this.sessions.get(sessionId);
+    if (!record) {
+      return false;
+    }
+    const { status, waitingFor } = this.effectiveStatus(record);
+    return (
+      status === 'waiting' &&
+      (waitingFor === 'message' || waitingFor === 'background')
+    );
+  }
+
+  /**
    * Whether a message of the app (such as an autofix run) may start a turn
    * now: the session waits for a message, or only because Claude said it
    * goes on by itself (`set_waiting_state` with `work`, e.g. "CI of PR #12")

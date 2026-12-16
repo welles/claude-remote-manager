@@ -303,6 +303,12 @@ export interface PullRequestDto {
    * added it); `null` (or absent from older servers) otherwise.
    */
   mergeQueue?: MergeQueueDto | null;
+  /**
+   * GitHub reports merge conflicts of the head commit with the base branch
+   * (open pull requests only); `null` (or absent from older servers) while
+   * GitHub has not computed it, or when not known.
+   */
+  mergeConflict?: boolean | null;
 }
 
 /**

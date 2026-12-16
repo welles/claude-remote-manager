@@ -484,10 +484,12 @@ export class SessionGitService {
       pull.draft !== info.draft ||
       (queue.mergeQueuedSha !== undefined &&
         queue.mergeQueuedSha !== pull.mergeQueuedSha);
-    // A new place in the queue is shown, but moves nothing up the list.
+    // A new place in the queue, or merge conflicts that came or went, are
+    // shown, but move nothing up the list.
     const moved =
-      queue.mergeQueuePosition !== undefined &&
-      queue.mergeQueuePosition !== pull.mergeQueuePosition;
+      (queue.mergeQueuePosition !== undefined &&
+        queue.mergeQueuePosition !== pull.mergeQueuePosition) ||
+      (info.mergeConflict === true) !== (pull.mergeConflict === true);
     // Reading the same state again does not move the session up the list.
     const touch = changed || pull.headSha !== info.headSha;
     this.sessions.updatePullRequest(
