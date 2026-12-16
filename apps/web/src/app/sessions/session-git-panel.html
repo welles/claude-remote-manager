@@ -160,6 +160,17 @@
           >In queue{{ queue.position === null ? '' : ' #' + queue.position
           }}</span
         >
+        } @if (pull.state === 'open' && pull.mergeConflict) {
+        <span
+          class="badge tone-error"
+          [title]="
+            'Merge conflicts with ' +
+            pull.baseBranch +
+            ': the branch has to be rebased before it can be merged'
+          "
+          data-testid="pull-request-conflict"
+          >Conflicts</span
+        >
         }
         <a
           class="min-w-0 flex-[1_1_12rem] wrap-anywhere"

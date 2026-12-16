@@ -651,6 +651,11 @@ export class SessionRepository {
     patch: PullRequestPatch,
     { touch = true }: { touch?: boolean } = {},
   ): void {
+    if (Object.values(patch).every((value) => value === undefined)) {
+      // Nothing to change (e.g. switches set as they are): the database
+      // refuses an empty update.
+      return;
+    }
     const row = this.db
       .update(pullRequests)
       .set(patch)

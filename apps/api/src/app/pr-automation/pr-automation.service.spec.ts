@@ -719,8 +719,7 @@ describe('PrAutomationService', () => {
           expect(ciWakes()).toHaveLength(0);
         });
 
-        it('leaves failed CI with autofix to the run that waited for background tasks', async () => {
-          harness.service.backgroundReportGraceMs = 30;
+        it('starts the run for failed CI while background tasks still run, and wakes nobody for it', async () => {
           const { session, pull } = await sessionWithPullRequest();
           enableAutofix(session.id, pull);
           const tasks = (...ids: string[]) =>
@@ -740,13 +739,8 @@ describe('PrAutomationService', () => {
             () => harness.service.get(session.id).backgroundTasks === 1,
           );
           await runCi(pull, 'failure');
-          await waitFor(
-            () => harness.service.ciWaitPhase(session.id, pull.id) === null,
-          );
-          expect(appMessages()).toHaveLength(0);
-
-          // The task ends without a turn for its report: the run comes.
-          harness.runner.last.emit(tasks());
+          // The owner's decision: the turn is over, Claude may be waiting
+          // for exactly this run.
           await waitFor(() => appMessages().length === 1);
           await new Promise((resolve) => setTimeout(resolve, 50));
           expect(ciWakes()).toHaveLength(0);
@@ -858,7 +852,7 @@ describe('PrAutomationService', () => {
       });
     });
 
-    it('waits while background tasks of Claude still run', async () => {
+    it('does not wait for background tasks of Claude once its turn is over', async () => {
       const { session, pull } = await sessionWithPullRequest();
       enableAutofix(session.id, pull);
       await harness.service.sendMessage(session.id, { text: 'Push the fix' });
@@ -883,41 +877,23 @@ describe('PrAutomationService', () => {
 
       failingCheck(fakePull(pull.number).headSha);
       await automation.check(pull.id);
-      expect(appMessages()).toHaveLength(0);
+      expect(appMessages()).toHaveLength(1);
+      expect(harness.service.get(session.id).status).toBe('running');
     });
 
-    it('runs once the background tasks ended and Claude took no turn for their report', async () => {
-      harness.service.backgroundReportGraceMs = 30;
+    it('waits while a turn runs, and runs once it is over', async () => {
       const { session, pull } = await sessionWithPullRequest();
       enableAutofix(session.id, pull);
-      await harness.service.sendMessage(session.id, { text: 'Push the fix' });
-      await setWaitingState({ waiting_on: 'work', reason: 'Review agent' });
-      const tasks = (...ids: string[]) =>
-        ({
-          type: 'system',
-          subtype: 'background_tasks_changed',
-          tasks: ids.map((id) => ({
-            task_id: id,
-            task_type: 'local_agent',
-            description: id,
-          })),
-        }) as never;
-      harness.runner.last.emit(tasks('agent'), resultMessage(30, 0.03));
+      await harness.service.sendMessage(session.id, { text: 'Go on' });
       await waitFor(
-        () => harness.service.get(session.id).backgroundTasks === 1,
+        () => harness.service.get(session.id).status === 'running',
       );
       failingCheck(fakePull(pull.number).headSha);
       await automation.check(pull.id);
       expect(appMessages()).toHaveLength(0);
 
-      // The task ends; within the grace period Claude may still answer.
-      harness.runner.last.emit(tasks());
-      await waitFor(
-        () => harness.service.get(session.id).backgroundTasks === 0,
-      );
-      expect(appMessages()).toHaveLength(0);
+      harness.runner.last.emit(resultMessage(30, 0.03));
       await waitFor(() => appMessages().length === 1);
-      expect(harness.service.get(session.id).status).toBe('running');
     });
 
     it('has no attempt limit: every new failing head commit gets a run', async () => {
@@ -2585,6 +2561,68 @@ describe('PrAutomationService', () => {
       ).toBe('merge conflicts with main');
     });
 
+    it('takes switches set as they are without an error', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      enableAutomerge(session.id, pull);
+      expect(() => enableAutomerge(session.id, pull)).not.toThrow();
+      expect(() => automation.update(session.id, pull.id, {})).not.toThrow();
+    });
+
+    it("merges while Claude's background tasks still run (Claude may wait for the merge)", async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      enableAutomerge(session.id, pull);
+      await harness.service.sendMessage(session.id, { text: 'Merge it' });
+      await setWaiting('work');
+      harness.runner.last.emit(
+        {
+          type: 'system',
+          subtype: 'background_tasks_changed',
+          tasks: [
+            {
+              task_id: 'loop',
+              task_type: 'local_bash',
+              description: 'Wait for the merge',
+            },
+          ],
+        } as never,
+        resultMessage(30, 0.03),
+      );
+      await waitFor(
+        () => harness.service.get(session.id).backgroundTasks === 1,
+      );
+      green(pull);
+
+      await automation.check(pull.id);
+
+      expect(harness.github.merges).toHaveLength(1);
+    });
+
+    it('shows merge conflicts while a turn runs, and asks for the rebase after it', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      enableAutomerge(session.id, pull);
+      green(pull);
+      await harness.service.sendMessage(session.id, { text: 'Go on' });
+      await waitFor(
+        () => harness.service.get(session.id).status === 'running',
+      );
+      fakePull(pull.number).mergeable = false;
+      fakePull(pull.number).mergeableState = 'dirty';
+
+      await automation.check(pull.id);
+
+      expect(harness.github.merges).toHaveLength(0);
+      expect(appMessages()).toHaveLength(0);
+      const shown = harness.service.get(session.id).pullRequests[0];
+      expect(shown.mergeConflict).toBe(true);
+      expect(shown.automation.automerge.waiting).toBe(
+        'merge conflicts with main',
+      );
+
+      harness.runner.last.emit(resultMessage(30, 0.03));
+      await waitFor(() => appMessages().length === 1);
+      expect(appMessages()[0].text).toContain('merge conflicts');
+    });
+
     describe('with a merge queue', () => {
       const notices = (sessionId: string) =>
         harness
@@ -2947,6 +2985,37 @@ describe('PrAutomationService', () => {
       fake.mergeableState = 'dirty';
       return fake.headSha;
     };
+
+    it('publishes conflicts that come or go, and shows them only for open pull requests', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      const changed: string[] = [];
+      const subscription = harness.sessionGit.changes$.subscribe((id) =>
+        changed.push(id),
+      );
+      try {
+        await harness.sessionGit.refreshPullRequest(pull.id);
+        expect(changed).toHaveLength(0);
+        conflicting(pull);
+        await harness.sessionGit.refreshPullRequest(pull.id);
+        expect(changed).toEqual([session.id]);
+        expect(harness.service.get(session.id).pullRequests[0]).toMatchObject(
+          { mergeConflict: true },
+        );
+        // Unchanged: nothing new to show.
+        await harness.sessionGit.refreshPullRequest(pull.id);
+        expect(changed).toHaveLength(1);
+        const fake = fakePull(pull.number);
+        fake.mergeable = true;
+        fake.mergeableState = 'clean';
+        await harness.sessionGit.refreshPullRequest(pull.id);
+        expect(changed).toHaveLength(2);
+        expect(
+          harness.service.get(session.id).pullRequests[0].mergeConflict,
+        ).toBe(false);
+      } finally {
+        subscription.unsubscribe();
+      }
+    });
 
     it('starts one rebase run per head commit', async () => {
       const { session, pull } = await sessionWithPullRequest();

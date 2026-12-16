@@ -1098,6 +1098,15 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     if (!this.idle(session) || pull.autofixRunning) {
       // Looked at again when the session waits for a message again.
       this.deferred.add(pull.id);
+      if (
+        pull.automerge &&
+        pull.mergeConflict === true &&
+        !pull.autofixRunning &&
+        !pull.automergeHeldAt
+      ) {
+        // Shown meanwhile: GitHub would refuse the merge.
+        this.setWaiting(pull.id, `merge conflicts with ${pull.baseBranch}`);
+      }
       return;
     }
     this.deferred.delete(pull.id);
@@ -1130,10 +1139,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     } else if (pull.automerge) {
       if (triggers.conflicting) {
         // GitHub would refuse the merge: the branch is rebased first.
-        this.setWaiting(
-          pull.id,
-          triggers.passed ? `merge conflicts with ${pull.baseBranch}` : null,
-        );
+        this.setWaiting(pull.id, `merge conflicts with ${pull.baseBranch}`);
       } else if (
         triggers.passed &&
         triggers.headSha &&
@@ -2132,8 +2138,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     // Free for a run (see `idle`): waits for a message, or only for what
     // Claude said it goes on with by itself.
     const free =
-      session.status === 'waiting' &&
-      this.sessions.acceptsAppMessage(session.id);
+      session.status === 'waiting' && this.sessions.turnOver(session.id);
     let changed = false;
     for (const pull of session.pullRequests) {
       if (pull.automation.running) {
@@ -2160,11 +2165,12 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Whether an autofix run may start now: the session waits for a message,
-   * or only because Claude said it goes on by itself (`set_waiting_state`
-   * with `work`, typically "CI and review of PR #12") without background
-   * tasks still running. Claude then waits for what the run brings: holding
-   * the run back until Claude's word runs out would make both wait.
+   * Whether an autofix run may start or automerge merge now: Claude's turn
+   * is over (`SessionsService.turnOver`), also when Claude said it goes on
+   * by itself (`set_waiting_state` with `work`, typically "CI and review of
+   * PR #12") and its background tasks still run. Claude then waits for what
+   * the run or the merge brings: holding them back until Claude's wait
+   * ends would make both wait (the owner's decision).
    */
   private idle(session: SessionRecord): boolean {
     if (session.status !== 'waiting' || session.pendingMessage) {
@@ -2175,7 +2181,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       return false;
     }
     return (
-      this.sessions.acceptsAppMessage(session.id) &&
+      this.sessions.turnOver(session.id) &&
       session.directories.every(
         (directory) =>
           !isActiveDirectory(directory) || directory.state === 'ready',
@@ -2722,8 +2728,14 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         passed === checks.length
           ? `all ${checks.length} check${checks.length === 1 ? '' : 's'} passed`
           : `${checks.length - passed} of ${checks.length} check${checks.length === 1 ? '' : 's'} did not pass`;
+      // Branch names come from GitHub: only plain ones go into the text
+      // (app text must not contain @).
+      const conflict =
+        pull.mergeConflict === true
+          ? `; it has merge conflicts with ${/^[\w./-]+$/.test(pull.baseBranch) ? pull.baseBranch : 'its base branch'}, so it cannot be merged before the session branch is rebased`
+          : '';
       lines.push(
-        `- ${pull.repositoryName}#${pull.number} at ${pull.headSha.slice(0, 7)}: ${outcome}`,
+        `- ${pull.repositoryName}#${pull.number} at ${pull.headSha.slice(0, 7)}: ${outcome}${conflict}`,
       );
     }
     this.ciSettled.delete(sessionId);
