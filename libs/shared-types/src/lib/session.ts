@@ -351,6 +351,34 @@ export interface CreatePullRequestRequest {
   draft?: boolean;
 }
 
+/**
+ * A background task of a session's Claude Code process (a subagent, a
+ * background command, a monitor, a workflow), as Claude Code reports it.
+ * The user can stop it with
+ * `POST /api/sessions/:id/background-tasks/:taskId/stop`.
+ */
+export interface BackgroundTaskDto {
+  /** Claude Code's task ID. */
+  id: string;
+  /**
+   * Claude Code's task type, e.g. `local_agent` (subagent), `local_bash`
+   * (background command), `local_workflow`; others as reported.
+   */
+  type: string;
+  description: string;
+  /** Agent type of a subagent (e.g. `general-purpose`), else `null`. */
+  agentType: string | null;
+  /**
+   * Not activity (e.g. a watcher): does not count as background work
+   * of the session and does not keep its process.
+   */
+  ambient: boolean;
+  /** The subagent task that started this task, if it still runs. */
+  parentId: string | null;
+  /** When the app first saw the task running (ISO 8601). */
+  since: string;
+}
+
 /** A session as returned by the REST API and pushed over the WebSocket. */
 export interface SessionDto {
   /** ID of the session in this app (UUID). */
@@ -386,6 +414,13 @@ export interface SessionDto {
    * `0` without process. Absent from older servers.
    */
   backgroundTasks?: number;
+  /**
+   * All background tasks of the session's process that run now, including
+   * ambient ones such as watchers (which `backgroundTasks` does not
+   * count), in the order they started; empty without process. Absent from
+   * older servers.
+   */
+  runningTasks?: BackgroundTaskDto[];
   /**
    * With `waitingFor: 'background'`: what Claude said it waits for (e.g.
    * "CI of PR #12"), when it did, else `Reviewing` while an independent
