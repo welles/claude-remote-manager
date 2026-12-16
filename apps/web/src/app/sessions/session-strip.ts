@@ -184,8 +184,12 @@ export class SessionStrip {
    * unless the state chip already names them.
    */
   protected readonly runningLabel = computed(() => {
-    const tasks = this.session().runningTasks ?? [];
-    if (tasks.length === 0 || this.stateNamesTasks()) {
+    let tasks = this.session().runningTasks ?? [];
+    if (this.stateNamesTasks()) {
+      // The state chip names the others; watchers still get a hint.
+      tasks = tasks.filter((task) => task.ambient);
+    }
+    if (tasks.length === 0) {
       return null;
     }
     const watchers = tasks.every((task) => task.ambient);
