@@ -124,6 +124,7 @@ export type PullRequestPatch = Partial<
       | 'closeHandledAt'
       | 'mergeCommitSha'
       | 'mergeCiState'
+      | 'mergeCiFailedAt'
       | 'automerge'
       | 'automergeHeldAt'
       | 'automergeHoldReason'

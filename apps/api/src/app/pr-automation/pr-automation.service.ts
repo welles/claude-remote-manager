@@ -307,12 +307,16 @@ function shortSha(sha: string | null): string {
  * What keeps autoclose of a session from ending it because of the CI of
  * merge commits (`null`: nothing): CI that still runs or has not shown up,
  * a failure Claude is still to be told, or one it was told of, unless
- * `mergedAfter` (the merge whose CI passed, or that has none) came later:
- * that merge may well be the fix.
+ * `released` (a merge whose CI passed, that has none, or whose close is
+ * being handled) went into the same repository and base branch after the
+ * failure was seen: that merge may well be the fix.
  */
 export function mergeCiHold(
   session: SessionRecord,
-  mergedAfter: Date | null,
+  released: Pick<
+    PullRequestRecord,
+    'repositoryId' | 'baseBranch' | 'mergedAt'
+  > | null,
 ): { text: string; note: string } | null {
   const waiting = session.pullRequests.filter(
     (entry) => entry.mergeCiState === 'waiting',
@@ -321,9 +325,13 @@ export function mergeCiHold(
     (entry) =>
       entry.mergeCiState === 'failed' ||
       (entry.mergeCiState === 'reported' &&
-        (!mergedAfter ||
-          !entry.mergedAt ||
-          entry.mergedAt.getTime() >= mergedAfter.getTime())),
+        !(
+          released?.mergedAt &&
+          entry.mergeCiFailedAt &&
+          released.repositoryId === entry.repositoryId &&
+          released.baseBranch === entry.baseBranch &&
+          released.mergedAt.getTime() > entry.mergeCiFailedAt.getTime()
+        )),
   );
   const names = (entries: PullRequestRecord[]) =>
     entries
@@ -1038,6 +1046,8 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       for (const session of this.records.list()) {
         if (session.status !== 'running' && session.status !== 'preparing') {
           this.handleUnhandledCloses(session.id);
+          // Merge CI that settled during a turn a restart cut off.
+          this.afterMergeCiLater(session.id);
         }
       }
     }
@@ -2652,10 +2662,18 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     }
     // Claude said it goes on by itself: the close wakes it. Its own wait
     // then does not keep the process (the wake starts a new turn).
+    // A failed CI after an earlier merge keeps the session open: then the
+    // close wakes Claude as without autoclose (unless the CI of this merge
+    // is still to come).
+    const heldByFailure =
+      !!owner &&
+      autocloseDue &&
+      !(pull.state === 'merged' && pull.mergeCommitSha) &&
+      mergeCiHold(owner, pull.state === 'merged' ? pull : null) !== null;
     const wake =
       !!owner &&
       !owner.autoclosedAt &&
-      !autocloseDue &&
+      (!autocloseDue || heldByFailure) &&
       !this.closedInTurn.has(pull.id) &&
       this.sessions.claudeGoesOn(owner.id);
     if (
@@ -2715,7 +2733,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     const open = session.pullRequests.filter((entry) => entry.state === 'open');
     const autoclose = autocloseOn && open.length === 0;
     const held = autoclose
-      ? mergeCiHold(session, merged.state === 'merged' ? merged.mergedAt : null)
+      ? mergeCiHold(session, merged.state === 'merged' ? merged : null)
       : null;
     let note: string | null = null;
     if (autoclose && !held) {
@@ -2731,6 +2749,12 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         level: 'info',
         text: `${pull.repositoryName}#${pull.number} was ${pull.state}. ${held.text}`,
       });
+      // The session may stay open for long: the clone of the merged
+      // branch goes as without autoclose.
+      const extra = extraCloneOf(session, pull);
+      if (extra) {
+        await this.removeExtraClone(session, pull, extra);
+      }
     } else {
       if (pull.autoclose && open.length > 0) {
         this.sessions.recordEvent(session.id, {
@@ -2750,7 +2774,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       note,
     );
     this.sessions.publishUpdate(session.id);
-    if (wake && !autoclose) {
+    if (wake && (!autoclose || held)) {
       await this.wakeAfterClose(session.id, pull);
     }
   }
@@ -2982,17 +3006,25 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       await this.afterMergeCi(pull.sessionId);
       return;
     }
-    this.records.updatePullRequest(pull.id, { mergeCiState: 'failed' });
+    this.records.updatePullRequest(pull.id, {
+      mergeCiState: 'failed',
+      mergeCiFailedAt: new Date(),
+    });
+    const session = this.records.get(pull.sessionId);
+    const told =
+      session && session.status !== 'finished' && session.status !== 'failed'
+        ? 'Claude is told'
+        : 'the session has ended, so Claude is not told';
     const detail = `${failed} of ${states.length} check${states.length === 1 ? '' : 's'} of the merge commit ${shortSha(sha)} failed`;
     this.sessions.recordEvent(pull.sessionId, {
       type: 'notice',
       level: 'warning',
-      text: `The CI after the merge of ${name} failed: ${detail}. Autoclose keeps the session open; Claude is told.`,
+      text: `The CI after the merge of ${name} failed: ${detail}. Autoclose keeps the session open; ${told}.`,
     });
     this.notifications.notifyMergeCiFailed(
       pull.sessionId,
       pullRequestDto(this.records.pullRequest(pull.id) ?? pull),
-      `${detail}. Autoclose keeps the session open; Claude is told.`,
+      `${detail}. Autoclose keeps the session open; ${told}.`,
     );
     this.sessions.publishUpdate(pull.sessionId);
     await this.reportMergeCiFailure(pull.sessionId);
@@ -3026,7 +3058,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       await this.reportMergeCiFailure(sessionId);
       return;
     }
-    // The latest merge whose CI passed or that had none.
+    // A merge whose CI passed or that had none, and that holds nothing.
     const settled = session.pullRequests
       .filter(
         (entry) =>
@@ -3034,14 +3066,14 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       )
       .sort(
         (a, b) => (b.mergedAt?.getTime() ?? 0) - (a.mergedAt?.getTime() ?? 0),
-      )[0];
+      )
+      .find((entry) => mergeCiHold(session, entry) === null);
     if (
       !settled ||
       !session.pullRequests.some((entry) => entry.autoclose) ||
       session.pullRequests.some(
         (entry) => entry.state === 'open' || !entry.closeHandledAt,
       ) ||
-      mergeCiHold(session, settled.mergedAt) ||
       !turnIsOver(this.sessions.get(sessionId))
     ) {
       return;

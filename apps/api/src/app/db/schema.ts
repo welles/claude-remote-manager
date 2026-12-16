@@ -518,6 +518,11 @@ export const pullRequests = sqliteTable(
      */
     mergeCiState: text('merge_ci_state'),
     /**
+     * When a check of the merge commit was seen failing: only a merge into
+     * the same repository and base branch after it releases autoclose.
+     */
+    mergeCiFailedAt: timestamp('merge_ci_failed_at'),
+    /**
      * Automerge (needs autofix): the app merges once the head commit passed
      * all checks, is approved and no review thread is unresolved.
      */
