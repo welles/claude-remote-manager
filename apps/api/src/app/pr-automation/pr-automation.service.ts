@@ -2719,8 +2719,12 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
           ownClone !== null &&
           (workingDirectoryOf(owner).position === ownClone.position ||
             this.sessions.processDirectory(owner.id) === ownClone.path) &&
+          // Claude's own wait does not keep it when the close wakes it,
+          // nor when autoclose is held: the merge has to be handled (its
+          // CI watched) while Claude waits, and the idle process moves
+          // once that wait ends.
           this.sessions.processMustStay(owner.id, {
-            exceptClaudeWait: wake,
+            exceptClaudeWait: wake || autocloseHeld,
           })))
     ) {
       // Autoclose would end the turn that is going (e.g. the one that
