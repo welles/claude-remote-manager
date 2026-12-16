@@ -3146,6 +3146,27 @@ describe('PrAutomationService', () => {
       expect(record(pull).automergeWaiting).toBeNull();
     });
 
+    it('looks again soon each time GitHub recomputes the same head commit', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      enableAutofix(session.id, pull);
+      await harness.service.sendMessage(session.id, { text: 'Go on' });
+      await waitFor(
+        () => harness.service.get(session.id).status === 'running',
+      );
+      const fake = fakePull(pull.number);
+      // The base branch moves more often than the rechecks per answer.
+      for (let round = 0; round < 5; round++) {
+        fake.mergeable = null;
+        fake.mergeableState = 'unknown';
+        await automation.check(pull.id);
+        expect(harness.sessionGit.mergeabilityPending(pull.id)).toBe(true);
+        fake.mergeable = false;
+        fake.mergeableState = 'dirty';
+        await waitFor(() => !harness.sessionGit.mergeabilityPending(pull.id));
+      }
+      expect(record(pull).mergeConflict).toBe(true);
+    });
+
     it('shows no conflicts for a closed pull request', async () => {
       const { session, pull } = await sessionWithPullRequest();
       harness.sessions.updatePullRequest(pull.id, {
