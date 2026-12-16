@@ -382,8 +382,14 @@ function mergeCiHoldNow(
   session: SessionRecord,
   closing: PullRequestRecord | null,
 ): ReturnType<typeof mergeCiHold> {
+  // A merge releases a failure only through its own CI: one GitHub named
+  // no merge commit for is not watched, so it releases nothing.
+  const watched =
+    closing?.state === 'merged' &&
+    (closing.mergeCiState === 'waiting' ||
+      (closing.mergeCiState === null && closing.mergeCommitSha !== null));
   return mergeCiHold(session, [
-    ...(closing?.state === 'merged' ? [closing] : []),
+    ...(closing && watched ? [closing] : []),
     ...session.pullRequests.filter(
       (entry) =>
         entry.mergeCiState === 'passed' || entry.mergeCiState === 'none',
@@ -3045,11 +3051,13 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       await this.afterMergeCi(pull.sessionId);
       return;
     }
-    if (states.some((state) => state === 'pending')) {
+    // A failure counts at once, also while other checks still run (e.g. a
+    // deploy waiting for an approval); passing needs all of them.
+    const failed = states.filter((state) => state === 'failure').length;
+    if (failed === 0 && states.some((state) => state === 'pending')) {
       this.mergeCiSeen.delete(pull.id);
       return;
     }
-    const failed = states.filter((state) => state === 'failure').length;
     if (failed === 0) {
       // Passed only when the same complete set was read twice in a row
       // (a check that starts later is seen meanwhile).
