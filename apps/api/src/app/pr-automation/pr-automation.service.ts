@@ -1079,7 +1079,11 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     if (!pull.autofix) {
       return;
     }
-    if (this.sessionGit.mergeabilityPending(pull.id) && pull.headSha) {
+    if (!this.sessionGit.mergeabilityPending(pull.id) && pull.headSha) {
+      // GitHub answered: the next recomputation (the base branch moved
+      // again) gets its rechecks too.
+      this.mergeableRechecks.delete(`${pull.id}:${pull.headSha}`);
+    } else if (pull.headSha) {
       // Asking made GitHub compute it: look again soon.
       const key = `${pull.id}:${pull.headSha}`;
       const count = this.mergeableRechecks.get(key) ?? 0;

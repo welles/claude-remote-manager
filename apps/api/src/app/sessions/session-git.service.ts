@@ -500,10 +500,12 @@ export class SessionGitService {
     // conflict does not vanish from the view meanwhile. A new head commit
     // starts unknown. The automation looks again soon (see
     // `mergeabilityPending`).
+    // Kept from the record as it is now: a concurrent read may have stored
+    // a newer answer meanwhile.
     const mergeConflict =
       info.mergeConflict ??
-      (info.headSha !== null && info.headSha === pull.headSha
-        ? pull.mergeConflict
+      (stored && info.headSha !== null && info.headSha === stored.headSha
+        ? stored.mergeConflict
         : null);
     if (info.mergeConflict === null && info.state === 'open') {
       this.mergeabilityUnknown.add(pull.id);
@@ -515,7 +517,7 @@ export class SessionGitService {
     const moved =
       (queue.mergeQueuePosition !== undefined &&
         queue.mergeQueuePosition !== pull.mergeQueuePosition) ||
-      (mergeConflict === true) !== (pull.mergeConflict === true);
+      (mergeConflict === true) !== (stored?.mergeConflict === true);
     // Reading the same state again does not move the session up the list.
     const touch = changed || pull.headSha !== info.headSha;
     this.sessions.updatePullRequest(

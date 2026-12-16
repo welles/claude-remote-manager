@@ -2078,7 +2078,9 @@ off by default, with what started the last run,
   conflicts is never "ready": automerge waits ("merge conflicts with main", shown also while
   the session is busy and whatever the CI's state) instead of trying a merge GitHub would
   refuse. The session view marks such a pull request with a "Conflicts" badge (git panel)
-  and "· conflicts" in the session strip, updated as soon as GitHub reports the change.
+  and "· conflicts" in the session strip, updated whenever the app reads the pull request
+  (with autofix it looks again 10 seconds after GitHub was still computing; while it
+  computes, the last answer for the same head commit stays).
 - **Autoclose**: when the pull request is merged or closed and the session has no open pull
   request left, the session ends, its dev servers stop (`DevServers.stopSession`: its
   previews and the processes behind them) and its clones are removed, except clones with
