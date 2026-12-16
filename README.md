@@ -316,7 +316,7 @@ browser ──REST /api/sessions──▶ SessionsController ─┐
   (or during the turn that ended with it), passed or not, wakes Claude with an app message
   naming each such pull request's head commit
   and how many checks passed, once no CI of the session runs any more and an app message may
-  start a turn (no background task or review to report first), unless a run, ready message
+  start a turn (no review to report first; Claude's background tasks do not hold it back), unless a run, ready message
   or merge started a turn, or the pull request is in a merge queue (its merge wakes Claude);
   `waitingReason` is then `CI of #12`, a message or an app
   message can still be sent, the process may still be closed for idleness, and such sessions
@@ -2075,8 +2075,10 @@ off by default, with what started the last run,
   the conflicts and push with `git push --force-with-lease` (see
   [git during autofix](#git-during-autofix)); once per head commit,
   with failed checks and feedback of the commit along as context. A commit with merge
-  conflicts is never "ready": automerge waits ("merge conflicts with main") instead of
-  trying a merge GitHub would refuse.
+  conflicts is never "ready": automerge waits ("merge conflicts with main", shown also while
+  the session is busy and whatever the CI's state) instead of trying a merge GitHub would
+  refuse. The session view marks such a pull request with a "Conflicts" badge (git panel)
+  and "· conflicts" in the session strip, updated as soon as GitHub reports the change.
 - **Autoclose**: when the pull request is merged or closed and the session has no open pull
   request left, the session ends, its dev servers stop (`DevServers.stopSession`: its
   previews and the processes behind them) and its clones are removed, except clones with
@@ -2172,12 +2174,15 @@ at a time; one asked for meanwhile runs afterwards; reasons to check one pull re
   finishes (a status stuck at `pending`, a job waiting for an environment approval) delays
   feedback by the full 30 minutes and keeps the pull request from being ready. Drafts,
   conflicts or branch protection are not looked at: GitHub may still refuse the merge.
-- **Busy sessions**: a run starts only while the session waits for a message (not while a
-  turn runs, an approval, question or plan waits, the first message is held back, or the
-  session is finished or failed). Events meanwhile are not queued: when the session waits for
-  a message again, the pull request is checked again and one run covers what is still
-  current then (stale CI results are dropped on the way). The owner's own messages are never
-  held back by the automation.
+- **Busy sessions**: a run starts only once the session's turn is over: it waits for a
+  message, or only for background work (Claude said `work`, its background tasks still run,
+  CI of its pull requests), as Claude may be waiting for exactly the run or merge (the
+  owner's decision, 2026-12-16). Not while a turn runs, an approval, question or plan waits,
+  the usage limit holds it, the first message is held back, an independent review runs, or
+  the session is finished or failed. Events meanwhile are not queued: once the turn is
+  over, the pull request is checked again and one run covers what is still current then
+  (stale CI results are dropped on the way). The owner's own messages are never held back
+  by the automation.
 - **The run**: a message composed by the app (`origin: 'app'`, shown in the history as "Sent
   by the app · PR automation"): fixed text with the repository, the pull request
   number, the head commit and the session branch, nothing written by others. The failed
@@ -2209,7 +2214,8 @@ Automerge works through autofix; turning it on turns autofix on, turning autofix
   refuse this head commit before, and **no review thread is unresolved** (GraphQL
   `reviewThreads`, as REST has no resolution state; every unresolved thread counts, also
   hints and threads of people without write access; when they cannot be read, nothing is
-  merged and the view says so). The session must wait for a message when the merge starts
+  merged and the view says so). The session's turn must be over when the merge starts (as
+  for runs, see busy sessions)
   (the merge is pinned to the checked commit, so a later push cannot slip in). The app merges
   with `PUT …/pulls/{number}/merge` and `sha` set to the checked head commit (GitHub refuses
   if it moved), trying `rebase`, then `squash`, then `merge` (the next one only when GitHub
