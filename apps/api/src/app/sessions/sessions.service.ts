@@ -4161,6 +4161,17 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     this.clearIdleTimer(live);
     live.closing = 'idle';
     this.closeRun(live, run);
+    this.publishTasksGone(live);
+  }
+
+  /**
+   * A process is being closed without a status change: its tasks end with
+   * it, so clients stop offering them right away (see `runningTasks`).
+   */
+  private publishTasksGone(live: LiveSession): void {
+    if (live.runningTasks.length > 0) {
+      this.updates.next(this.toDto(this.requireRecord(live.id)));
+    }
   }
 
   /** Closes a process; the next one of the session waits for its end. */
@@ -6335,6 +6346,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         this.logger.log(`Closing idle session ${live.id}`);
         live.closing = 'idle';
         this.closeRun(live, live.run);
+        this.publishTasksGone(live);
       }
     }, this.config.sessionIdleTimeoutMs);
     live.idleTimer.unref?.();

@@ -68,4 +68,15 @@ describe('SessionStrip background tasks', () => {
     state()?.click();
     expect(opened).toEqual(['background']);
   });
+
+  it('still hints at watchers next to the named tasks', async () => {
+    const { chip } = await render(
+      sessionDto({
+        waitingFor: 'background',
+        backgroundTasks: 1,
+        runningTasks: [task('a'), task('w', true)],
+      }),
+    );
+    expect(chip()?.textContent).toContain('1 watcher');
+  });
 });

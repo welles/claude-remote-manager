@@ -2840,8 +2840,16 @@ describe('SessionsService', () => {
       );
       await flush();
       expect(service.get(session.id).runningTasks).toHaveLength(1);
+      const before = updates.length;
       await new Promise((resolve) => setTimeout(resolve, 60));
       expect(runner.last.closed).toBe(true);
+      // Published once when the process is being closed (its tasks end
+      // with it), once more when it has ended.
+      expect(
+        updates
+          .slice(before)
+          .filter((update) => update.runningTasks?.length === 0),
+      ).toHaveLength(2);
       expect(service.get(session.id).runningTasks).toEqual([]);
       expect(updates.at(-1)?.runningTasks).toEqual([]);
       await expect(
