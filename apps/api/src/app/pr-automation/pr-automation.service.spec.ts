@@ -4214,7 +4214,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       expect(wakeMessages()).toEqual([]);
     });
 
-    it('keeps the clone of a merged branch while the process must stay and autoclose waits', async () => {
+    it('handles a merge while autoclose waits but keeps the clone the process must stay in', async () => {
       const { session, pull } = await sessionWithPullRequest();
       automation.update(session.id, pull.id, { autoclose: true });
       const second = await secondPullRequest(session.id);
@@ -4241,18 +4241,15 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       try {
         merge(second.pull.number);
         await automation.check(second.pull.id);
-        expect(
-          harness.sessions.pullRequest(second.pull.id)?.closeHandledAt,
-        ).toBeNull();
+        await waitFor(() => notifications.closed.length === 1);
+        // Handled (its CI watched), but the clone stays for the process.
+        expect(harness.sessions.pullRequest(second.pull.id)?.mergeCiState).toBe(
+          'waiting',
+        );
         expect(existsSync(second.path)).toBe(true);
       } finally {
         stay.mockRestore();
       }
-      await automation.check(second.pull.id);
-      await waitFor(() => notifications.closed.length === 1);
-      expect(harness.sessions.pullRequest(second.pull.id)?.mergeCiState).toBe(
-        'waiting',
-      );
     });
 
     it('stops watching the merge CI when autoclose is turned off', async () => {
@@ -4389,6 +4386,74 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       expect(wakeMessages()).toEqual([]);
       expect(harness.service.get(session.id).status).not.toBe('finished');
     }, 20_000);
+
+    it('lets a fix release a failure the app saw only after the fix was merged', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { autoclose: true });
+      // Merged 20 minutes ago; its failure read only now.
+      mergedPull(
+        session.id,
+        pull.number + 100,
+        new Date(Date.now() - 20 * 60_000),
+        {
+          mergeCiState: 'reported',
+          mergeCiFailedAt: new Date(),
+        },
+      );
+      harness.github.checkRuns.set(mergeSha, [run('completed', 'success')]);
+      merge(pull.number);
+
+      await automation.check(pull.id);
+      await waitFor(() => notifications.closed.length === 1);
+      await automation.poll();
+      await automation.poll();
+      await waitFor(
+        () => harness.service.get(session.id).status === 'finished',
+      );
+    });
+
+    it('does not let a merge whose CI passed before the failure release it', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { autoclose: true });
+      const hourAgo = new Date(Date.now() - 60 * 60_000);
+      mergedPull(session.id, pull.number + 100, hourAgo, {
+        mergeCiState: 'reported',
+        mergeCiFailedAt: new Date(),
+      });
+      mergedPull(
+        session.id,
+        pull.number + 101,
+        new Date(Date.now() - 30 * 60_000),
+        {
+          mergeCiState: 'passed',
+          mergeCiSettledAt: new Date(Date.now() - 20 * 60_000),
+        },
+      );
+      fakePull(pull.number).state = 'closed';
+
+      await automation.check(pull.id);
+      await waitFor(() => notifications.closed.length === 1);
+      expect(notifications.closed[0].note).toContain('keeps the session open');
+      expect(harness.service.get(session.id).status).not.toBe('finished');
+    });
+
+    it('keeps waiting on a 404 for the merge commit right after the merge', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { autoclose: true });
+      merge(pull.number, new Date());
+      await automation.check(pull.id);
+      await waitFor(() => notifications.closed.length === 1);
+      const read = jest
+        .spyOn(PullRequestFeedback.prototype, 'checks')
+        .mockRejectedValue(new GitHubApiError(404, 'Not Found'));
+      try {
+        await automation.poll();
+      } finally {
+        read.mockRestore();
+      }
+      expect(record(pull).mergeCiState).toBe('waiting');
+      expect(harness.service.get(session.id).status).not.toBe('finished');
+    });
 
     it('keeps waiting after a restart', async () => {
       const { session, pull } = await sessionWithPullRequest();

@@ -1649,7 +1649,8 @@ its branches and tags, and points the existing session clones' `origin` there (s
   `checks`: the CI checks of the head commit as last read, for the view (JSON);
   after a merge with autoclose: the merge commit (`merge_commit_sha`) and where autoclose
   stands with its CI (`merge_ci_state`: `waiting`, `failed` (Claude still to be told),
-  `reported`, `passed`, `none`) and when a failure was seen (`merge_ci_failed_at`).
+  `reported`, `passed`, `none`), when a failure was seen (`merge_ci_failed_at`) and when it
+  was seen passing or without CI (`merge_ci_settled_at`).
 - `sessions.autoclosed_at`: when autoclose ended the session; clones still `ready`
   afterwards were kept because they hold work that is not on GitHub.
 - `session_turns`: when each turn of a session started and ended, so the PR automation can
@@ -2092,14 +2093,17 @@ off by default, with what started the last run,
   starting later is not missed), it closes once the turn is over; while checks run it waits without a limit. When a check fails (also while others still run), the session stays open,
   the owner is notified (`notifyMergeCiFailed`) and Claude is told once the session accepts an
   app message (an ended session is not resumed for it), to fix it in a new pull request; such
-  a failure (`merge_ci_failed_at`) holds autoclose until a merge of the session into the same
-  repository and base branch after it passed its CI. A close without merge, or a merge that cannot
+  a failure holds autoclose until a merge of the session into the same repository and base
+  branch, merged after the failed one, passed its CI after the failure was seen
+  (`merge_ci_failed_at`, `merge_ci_settled_at`). A close without merge, or a merge that cannot
   release it (another repository or base branch, merged before the failure, or without a merge commit), while a
   failure holds autoclose (not while it only waits) wakes Claude as without autoclose; the
-  clone of a further branch goes after its merge also while autoclose waits, once the process
-  is free there as without autoclose. Turning autoclose off on every pull request of the
+  clone of a further branch goes after its merge also while autoclose waits, unless Claude
+  Code's process must stay in it (background tasks, previews): then it stays until autoclose,
+  while the merge is handled at once. Turning autoclose off on every pull request of the
   session drops the wait (and any failure not yet reported); a merge commit whose CI cannot be
-  read (404/422, or `MAX_MERGE_CI_READ_FAILURES` failed reads in a row) counts as without CI,
+  read (404/422 after `MERGE_CI_START_MS`, or `MAX_MERGE_CI_READ_FAILURES` failed reads in a
+  row) counts as without CI,
   with a notice. A close without merge, or a merge without a merge
   commit named, closes right away as before.
 - **Automerge** (turns autofix on with it; autofix off turns it off): the app merges the pull
