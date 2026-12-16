@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "bf851000-4c54-46e1-8329-319286996113",
+  "id": "cdc90b88-1733-4d8e-b097-a40bfcac0682",
   "prevId": "1cd2c6ec-b986-4b30-99a0-7561761192c1",
   "tables": {
     "accounts": {
@@ -1007,6 +1007,13 @@
         "merge_ci_state": {
           "name": "merge_ci_state",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "merge_ci_failed_at": {
+          "name": "merge_ci_failed_at",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

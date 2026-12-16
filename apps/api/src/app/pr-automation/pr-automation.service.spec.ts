@@ -3910,7 +3910,12 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       expect(record(pull).mergeCiState).toBe('reported');
     });
 
-    it('closes once a later merge (the fix) passed', async () => {
+    /**
+     * The session's pull request was merged an hour ago and its CI failed
+     * (Claude was told); then `fix` is merged into `baseBranch` with
+     * passing CI.
+     */
+    const failedThenFix = async (baseBranch: string) => {
       const { session, pull } = await sessionWithPullRequest();
       automation.update(session.id, pull.id, { autoclose: true });
       const earlier = new Date(Date.now() - 60 * 60_000);
@@ -3921,9 +3926,8 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
         closeHandledAt: earlier,
         mergeCommitSha: sha('8'),
         mergeCiState: 'reported',
+        mergeCiFailedAt: new Date(earlier.getTime() + 60_000),
       });
-
-      // The fix, merged later, with passing CI.
       const now = new Date();
       const fix = harness.sessions.savePullRequest({
         sessionId: session.id,
@@ -3934,7 +3938,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
         state: 'merged',
         draft: false,
         headBranch: 'fix',
-        baseBranch: 'main',
+        baseBranch,
         createdBy: 'claude',
         openedAt: now,
         closedAt: now,
@@ -3951,9 +3955,92 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
         'waiting',
       );
       await automation.poll();
+      return { session, fix };
+    };
+
+    it('closes once a later merge into the same base branch (the fix) passed', async () => {
+      const { session } = await failedThenFix('main');
       await waitFor(
         () => harness.service.get(session.id).status === 'finished',
       );
+    });
+
+    it('stays open when the later merge went into another base branch', async () => {
+      const { session, fix } = await failedThenFix('release');
+      expect(harness.sessions.pullRequest(fix.id)?.mergeCiState).toBe('passed');
+      expect(harness.service.get(session.id).status).not.toBe('finished');
+      expect(harness.service.get(session.id).autoclosedAt).toBeNull();
+    });
+
+    it('closes after a restart when the CI passed during a turn the restart cut off', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { autoclose: true });
+      const now = new Date();
+      harness.sessions.updatePullRequest(pull.id, {
+        state: 'merged',
+        mergedAt: now,
+        closedAt: now,
+        closeHandledAt: now,
+        mergeCommitSha: mergeSha,
+        mergeCiState: 'passed',
+      });
+      automation.onModuleDestroy();
+      createAutomation();
+      await automation.poll();
+      await waitFor(
+        () => harness.service.get(session.id).status === 'finished',
+      );
+    });
+
+    it('wakes Claude on a close without merge while a failure holds autoclose', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { autoclose: true });
+      const earlier = new Date(Date.now() - 60 * 60_000);
+      const failed = harness.sessions.savePullRequest({
+        sessionId: session.id,
+        repositoryId,
+        number: pull.number + 100,
+        url: `${pull.url}0`,
+        title: 'Earlier',
+        state: 'merged',
+        draft: false,
+        headBranch: 'earlier',
+        baseBranch: 'main',
+        createdBy: 'claude',
+        openedAt: earlier,
+        closedAt: earlier,
+        mergedAt: earlier,
+        syncedAt: earlier,
+      });
+      harness.sessions.updatePullRequest(failed.id, {
+        closeHandledAt: earlier,
+        mergeCommitSha: sha('8'),
+        mergeCiState: 'reported',
+        mergeCiFailedAt: earlier,
+      });
+      await claudeGoesOn(session.id);
+      fakePull(pull.number).state = 'closed';
+
+      await automation.check(pull.id);
+      await waitFor(() => wakeMessages().length === 1);
+      expect(wakeMessages()[0]).toContain('was closed without merging');
+      expect(harness.service.get(session.id).autoclosedAt).toBeNull();
+    });
+
+    it('does not say Claude is told when the session has ended', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { autoclose: true });
+      harness.github.checkRuns.set(mergeSha, [run('in_progress')]);
+      merge(pull.number);
+      await automation.check(pull.id);
+      await waitFor(() => notifications.closed.length === 1);
+      await harness.service.end(session.id);
+
+      harness.github.checkRuns.set(mergeSha, [run('completed', 'failure')]);
+      await automation.poll();
+      expect(record(pull).mergeCiState).toBe('reported');
+      expect(notifications.mergeCi[0].detail).toContain('Claude is not told');
+      expect(toldMessages()).toEqual([]);
     });
 
     it('does not close on a later close without merge while a failure was reported', async () => {
