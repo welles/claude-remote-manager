@@ -1265,6 +1265,33 @@ describe('ReviewsService', () => {
       expect(loopOf(app)).toEqual({ state: 'done', round: 2, paused: null });
     });
 
+    it('reviews a satisfied clone again when the turn on findings elsewhere changed it', async () => {
+      const { session, libPath } = await twoRepositories();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      await commitFile(libPath, 'lib.txt', 'library change');
+      const id = loopPull(session.id);
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      harness.runner.reviews[0].finish({
+        output: {
+          summary: null,
+          findings: [{ ...finding, repository: 'alice/lib', file: 'lib.txt' }],
+        },
+      });
+      await waitFor(() => findingMessages().length === 1);
+      expect(loopOf(id)).toEqual({ state: 'done', round: 1, paused: null });
+      // Fixing alice/lib also changes the caller in alice/app.
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      await commitFile(libPath, 'lib.txt', 'library fixed');
+      await commitFile(session.cwd, 'work.txt', 'adapted');
+      harness.runner.last.emit(resultMessage(10, 0.01));
+      await waitFor(() => harness.runner.reviews.length === 2);
+      expect(harness.service.get(session.id).review?.running?.trigger).toBe(
+        'loop',
+      );
+      expect(harness.runner.reviews[1].options.prompt).toContain('+adapted');
+    });
+
     it('pauses when the clone with findings has nothing left to review', async () => {
       const session = await idleSession();
       await commitFile(session.cwd, 'work.txt', 'one');
@@ -1284,6 +1311,7 @@ describe('ReviewsService', () => {
       expect(loopOf(id).paused).toBe(
         'after the findings of the last round, the clone of alice/app#7 has no changes left to review',
       );
+      expect(notices(session.id).join('\n')).not.toContain('Review now');
       expect(harness.runner.reviews).toHaveLength(1);
     });
 
