@@ -1128,7 +1128,12 @@ export class ReviewsService
         // waits: the satisfied clones that changed need the round.
         this.reopenChanged(this.requireRecord(sessionId), diff);
       }
-      if (!this.findingsPending.has(sessionId)) {
+      if (
+        !this.findingsPending.has(sessionId) &&
+        // Not while a turn runs (e.g. the owner turned a loop on): the
+        // loop decides after the turn on the findings.
+        this.isTurnOver(this.sessions.get(sessionId))
+      ) {
         // The turn on the findings is over: looked at once (a round that
         // starts now keeps automerge waiting as a running review).
         this.recheck.delete(sessionId);

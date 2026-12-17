@@ -1285,6 +1285,19 @@ describe('ReviewsService', () => {
       expect(harness.hooks.reviewLoopHeld?.(session.id)).toBe(true);
       // Fixing alice/lib also changes the caller in alice/app.
       await waitFor(() => harness.service.get(session.id).status === 'running');
+      // The turn took the findings up (it reports progress).
+      harness.runner.last.emit({
+        type: 'assistant',
+        parent_tool_use_id: null,
+        message: { id: 'm1', content: [{ type: 'text', text: 'On it' }] },
+      });
+      await flush();
+      // A look of the loop during that turn (e.g. the owner turns it on for
+      // another pull request) keeps the hold.
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await flush();
+      await waitFor(() => !harness.hooks.reviewBusy?.(session.id));
+      expect(harness.hooks.reviewLoopHeld?.(session.id)).toBe(true);
       await commitFile(libPath, 'lib.txt', 'library fixed');
       await commitFile(session.cwd, 'work.txt', 'adapted');
       harness.runner.last.emit(resultMessage(10, 0.01));
