@@ -1292,6 +1292,36 @@ describe('ReviewsService', () => {
       expect(harness.runner.reviews[1].options.prompt).toContain('+adapted');
     });
 
+    it('retries a failed recheck round and holds the satisfied pull request meanwhile', async () => {
+      const { session, libPath } = await twoRepositories();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      await commitFile(libPath, 'lib.txt', 'library change');
+      const id = loopPull(session.id);
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      harness.runner.reviews[0].finish({
+        output: {
+          summary: null,
+          findings: [{ ...finding, repository: 'alice/lib', file: 'lib.txt' }],
+        },
+      });
+      await waitFor(() => findingMessages().length === 1);
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      await commitFile(session.cwd, 'work.txt', 'adapted');
+      harness.runner.last.emit(resultMessage(10, 0.01));
+      await waitFor(() => harness.runner.reviews.length === 2);
+      // Stored: automerge waits for the round.
+      expect(loopOf(id).state).toBe('review');
+      harness.runner.reviews[1].finish({ error: 'Overloaded' });
+      await waitFor(() => harness.runner.reviews.length === 3);
+      expect(loopOf(id).state).toBe('review');
+      harness.runner.reviews[2].finish({
+        output: { summary: null, findings: [] },
+      });
+      await waitFor(() => loopOf(id).state === 'done');
+      expect(loopOf(id)).toEqual({ state: 'done', round: 2, paused: null });
+    });
+
     it('pauses when the clone with findings has nothing left to review', async () => {
       const session = await idleSession();
       await commitFile(session.cwd, 'work.txt', 'one');
