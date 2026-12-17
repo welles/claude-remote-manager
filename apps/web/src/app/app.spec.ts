@@ -1,5 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import {
+  HttpTestingController,
+  provideHttpClientTesting,
+} from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { App } from './app';
@@ -53,5 +56,56 @@ describe('App', () => {
     expect(
       element.querySelector('[data-testid="nav-needs-you"]')?.textContent,
     ).toContain('3');
+  });
+
+  async function navLabels(configured: boolean | null): Promise<string[]> {
+    const fixture = TestBed.createComponent(App);
+    const http = TestBed.inject(HttpTestingController);
+    // The request goes out with the first change detection (an effect).
+    await fixture.whenStable();
+    const request = http.expectOne('/api/desktop');
+    if (configured === null) {
+      request.flush(null, { status: 502, statusText: 'Bad Gateway' });
+    } else {
+      request.flush({
+        configured,
+        available: configured,
+        reason: null,
+        display: configured ? ':10' : null,
+        chrome: null,
+      });
+    }
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    return [
+      ...element.querySelectorAll('nav[aria-label="Main"] a[data-testid]'),
+    ].map((item) => item.textContent?.trim() ?? '');
+  }
+
+  it('shows the Desktop page when the server has a desktop', async () => {
+    expect(await navLabels(true)).toEqual([
+      'Sessions',
+      'Repos',
+      'Usage',
+      'Desktop',
+      'Settings',
+    ]);
+  });
+
+  it('leaves the Desktop page out without a desktop', async () => {
+    expect(await navLabels(false)).not.toContain('Desktop');
+  });
+
+  it('asks again after a failed request when the app comes online', async () => {
+    expect(await navLabels(null)).not.toContain('Desktop');
+    const http = TestBed.inject(HttpTestingController);
+    dispatchEvent(new Event('online'));
+    http.expectOne('/api/desktop').flush({
+      configured: true,
+      available: true,
+      reason: null,
+      display: ':10',
+      chrome: null,
+    });
   });
 });
