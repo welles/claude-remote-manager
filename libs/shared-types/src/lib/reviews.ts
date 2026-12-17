@@ -128,6 +128,11 @@ export interface ReviewFinding {
   severity: ReviewSeverity;
   /** `owner/name` of the repository, when the reviewer named one. */
   repository: string | null;
+  /**
+   * The clone's branch, when the reviewer named one (absent in older
+   * reviews).
+   */
+  branch?: string | null;
   /** Path relative to the repository. */
   file: string | null;
   line: number | null;

@@ -525,10 +525,16 @@ export interface ReviewStartedEvent extends SessionEventBase {
   /** `null`: the engine's default model. */
   model: string | null;
   effort: ReviewEffort;
-  /** Changed files the reviewer was given, over all repositories. */
+  /** Changed files the reviewer was given to review, over all repositories. */
   fileCount: number;
-  /** `owner/name` of the repositories with changes. */
+  /** `owner/name` of the repositories with changes to review. */
   repositories: string[];
+  /**
+   * `owner/name` of the other changed repositories of the session, given
+   * only as context (a review of the review loop reviews only the clones
+   * of its pull requests); absent or empty: none.
+   */
+  contextRepositories?: string[];
 }
 
 /**
