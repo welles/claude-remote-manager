@@ -83,6 +83,4 @@ export function serverDown(response: Response): boolean {
 }
 
 /** Built files with a content hash in their name never change. */
-export function isHashedAsset(pathname: string): boolean {
-  return /-[A-Za-z0-9_-]{8}\.(js|css|woff2?|ttf)$/.test(pathname);
-}
+export { isHashedAsset } from '@claude-remote-manager/shared-types';

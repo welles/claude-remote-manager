@@ -27,12 +27,14 @@ import { UsageModule } from './usage/usage.module';
 import { SecurityModule } from './security/security.module';
 import { SessionsModule } from './sessions/sessions.module';
 import { SettingsModule } from './settings/settings.module';
+import { WebFiles } from './web/web-files';
 
 /**
  * Directory with the built web app. In the image it sits next to the API
  * bundle; during development the Angular dev server serves the app instead.
  */
 const webRoot = resolve(process.env.WEB_ROOT || join(__dirname, 'public'));
+const webFiles = new WebFiles(existsSync(webRoot) ? webRoot : null);
 
 @Module({
   imports: [
@@ -57,11 +59,17 @@ const webRoot = resolve(process.env.WEB_ROOT || join(__dirname, 'public'));
           ServeStaticModule.forRoot({
             rootPath: webRoot,
             exclude: ['/api/{*path}'],
+            // Content ETags and revalidation, see WebFiles.
+            serveStaticOptions: {
+              lastModified: false,
+              setHeaders: webFiles.setHeaders,
+            },
           }),
         ]
       : []),
   ],
   controllers: [HealthController],
+  providers: [{ provide: WebFiles, useValue: webFiles }],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {

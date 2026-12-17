@@ -21,6 +21,7 @@ const health = (overrides: Partial<HealthResponse> = {}): HealthResponse => ({
   version: '0.0.0',
   commit: '0123456789abcdef',
   commitTime: '2026-11-20T23:30:00Z',
+  webBuild: null,
   ...overrides,
 });
 

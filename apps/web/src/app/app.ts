@@ -21,6 +21,7 @@ import { HttpClient } from '@angular/common/http';
 import { MatButtonModule } from '@angular/material/button';
 import type { DesktopStatusDto } from '@claude-remote-manager/shared-types';
 import { AccessSession } from './pwa/access-session';
+import { AppVersion } from './pwa/app-version';
 import { NeedsYouCount } from './pwa/needs-you';
 import { SessionSocket } from './sessions/session-socket';
 import { AppBanner } from './ui/banner';
@@ -91,7 +92,8 @@ function isTopLevel(url: string): boolean {
 
 /**
  * The app shell: navigation (a rail from 840 px, a bottom bar on top-level
- * pages below), the global sign-in and offline banners, and the page. Plain
+ * pages below), the global sign-in, offline and new-version banners, and
+ * the page. Plain
  * HTML and CSS without Material modules, so the start bundle stays small;
  * each page renders its own app bar (`app-page-bar`).
  */
@@ -110,6 +112,7 @@ function isTopLevel(url: string): boolean {
 })
 export class App {
   protected readonly access = inject(AccessSession);
+  protected readonly version = inject(AppVersion);
   protected readonly needsYou = inject(NeedsYouCount).count;
   /** Whether the server has a desktop (the Desktop page is shown then). */
   private readonly desktop = signal(false);
