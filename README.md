@@ -1443,7 +1443,7 @@ be seen and used from the browser, not only web apps, and without host names of 
   30 s after the last one left), listening on a Unix socket in a directory of its own (`0700`)
   and on no TCP port, so no other user of the machine can connect and no VNC password is used
   (x11vnc of nixpkgs listens on IPv6 despite `-rfbport 0`, hence `-rfbportv6 -1 -no6
-  -localhost`; after the start the API checks the process's sockets against the kernel's TCP
+-localhost`; after the start the API checks the process's sockets against the kernel's TCP
   tables and stops a server that listens anyway).
   The page connects with noVNC to the WebSocket `/api/desktop/vnc` on the app's own domain;
   host, origin and sign-in are checked as for `/api/ws`, and the binary RFB frames go both ways
