@@ -58,6 +58,22 @@ describe('parseWindowList', () => {
     ]);
   });
 
+  it('cannot tell a foreign host from a class with spaces when the title names this host', () => {
+    // wmctrl's columns are ambiguous here: class `xterm.XTerm`, client host
+    // `other`, title `ssh box now` reads like a class with spaces up to this
+    // host's name. Only the labels suffer; the id stays right. Accepted:
+    // windows of other client hosts on the desktop are rare.
+    expect(
+      parseWindowList('0x1 0 0 0 800 600 xterm.XTerm other ssh box now', 'box'),
+    ).toEqual([
+      expect.objectContaining({
+        id: '0x1',
+        windowClass: 'xterm.XTerm other ssh',
+        title: 'now',
+      }),
+    ]);
+  });
+
   it('accepts only window ids', () => {
     expect(WINDOW_ID.test('0x04000004')).toBe(true);
     expect(WINDOW_ID.test('0x04000004; rm')).toBe(false);

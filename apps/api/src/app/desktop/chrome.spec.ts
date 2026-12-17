@@ -44,6 +44,12 @@ describe('chromeRunning', () => {
     // A stale lock: the process is gone or another program has the pid.
     expect(chromeRunning(CHROME, host({ command: () => null }))).toBe(false);
     expect(chromeRunning(CHROME, host({ command: () => 'bash' }))).toBe(false);
+    expect(
+      chromeRunning(CHROME, host({ command: () => 'chrome_crashpad' })),
+    ).toBe(false);
+    expect(chromeRunning(CHROME, host({ command: () => 'chromedriver' }))).toBe(
+      false,
+    );
   });
 
   it('reads host names with dashes', () => {
