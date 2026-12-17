@@ -489,12 +489,12 @@ export class SdkAgentRunner implements AgentRunner {
     };
     push(firstMessage);
     const stderr: string[] = [];
-    // Claude in Chrome needs Chrome running on the desktop; the session
-    // starts without it when it cannot (see DesktopService.ensureChrome).
-    const chrome = this.desktop?.chromeEnabled ?? false;
-    if (chrome) {
-      await this.desktop?.ensureChrome();
-    }
+    // Claude in Chrome needs Chrome running on the desktop; when it cannot
+    // be started the session starts without it (see
+    // DesktopService.ensureChrome).
+    const chrome =
+      this.desktop?.chromeEnabled === true &&
+      (await this.desktop.ensureChrome()) === null;
     const queryOptions = buildQueryOptions(
       options,
       this.config,

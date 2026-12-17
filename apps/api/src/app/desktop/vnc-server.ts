@@ -1,8 +1,15 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
+import { socketEntries, TCP_LISTEN } from '../previews/socket-table';
 import type { DesktopConfig } from './desktop-config';
 import { xToolEnvironment } from './desktop-session';
 
@@ -21,6 +28,37 @@ export type Spawner = (
 const defaultSpawner: Spawner = (command, args, env) =>
   spawn(command, args, { env, stdio: ['ignore', 'ignore', 'pipe'] });
 
+/** Whether a process listens on a TCP port; replaced in tests. */
+export type TcpListenerCheck = (pid: number) => boolean;
+
+/**
+ * Whether the process holds a listening TCP socket (IPv4 or IPv6): its
+ * open sockets (`/proc/<pid>/fd`) against the kernel's TCP tables. A
+ * process that cannot be read counts as listening.
+ */
+export const listensOnTcp: TcpListenerCheck = (pid) => {
+  const inodes = new Set<number>();
+  try {
+    for (const fd of readdirSync(`/proc/${pid}/fd`)) {
+      try {
+        const match = /^socket:\[(\d+)\]$/.exec(
+          readlinkSync(`/proc/${pid}/fd/${fd}`),
+        );
+        if (match) {
+          inodes.add(Number(match[1]));
+        }
+      } catch {
+        // Closed meanwhile.
+      }
+    }
+  } catch {
+    return true;
+  }
+  return socketEntries().some(
+    (entry) => entry.state === TCP_LISTEN && inodes.has(entry.inode),
+  );
+};
+
 /** The arguments of `x11vnc` for the display, listening on `socket` only. */
 export function x11vncArguments(
   config: DesktopConfig,
@@ -33,10 +71,19 @@ export function x11vncArguments(
     config.xauthority,
     // A Unix socket in a directory only the user can enter, and no TCP
     // port: no other user of the machine can connect, so no password.
+    // `-rfbport 0` alone leaves an IPv6 listener on all addresses
+    // (x11vnc 0.9.17 of nixpkgs listens on IPv6 by default; checked
+    // with `ss`): `-rfbportv6 -1` turns it off; `-no6` and `-localhost`
+    // as well, should a version ignore it. The server also checks the
+    // process after the start (see listensOnTcp).
     '-unixsock',
     socket,
     '-rfbport',
     '0',
+    '-rfbportv6',
+    '-1',
+    '-no6',
+    '-localhost',
     '-nopw',
     '-shared',
     '-forever',
@@ -65,6 +112,7 @@ export class VncServer {
     private readonly spawner: Spawner = defaultSpawner,
     private readonly idleStopMs = VNC_IDLE_STOP_MS,
     private readonly startTimeoutMs = VNC_START_TIMEOUT_MS,
+    private readonly listens: TcpListenerCheck = listensOnTcp,
   ) {}
 
   /**
@@ -165,7 +213,15 @@ export class VncServer {
         }
       };
       const poll = setInterval(() => {
-        if (existsSync(socket)) {
+        if (!existsSync(socket)) {
+          return;
+        }
+        // The socket is opened after the TCP ports would be: a server that
+        // listens on TCP after all (no password) is stopped.
+        if (child.pid === undefined || this.listens(child.pid)) {
+          this.logger.error('x11vnc listens on a TCP port; stopped');
+          finish(new Error('x11vnc listened on a TCP port and was stopped'));
+        } else {
           finish(null);
         }
       }, 100);

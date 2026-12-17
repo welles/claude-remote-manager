@@ -16,6 +16,7 @@ const CONFIG: DesktopConfig = {
 };
 
 class FakeChild extends EventEmitter {
+  pid = 4242;
   stderr = new EventEmitter();
   killed: string[] = [];
   kill(signal: string): boolean {
@@ -54,6 +55,8 @@ describe('x11vncArguments', () => {
     );
     expect(args[args.indexOf('-unixsock') + 1]).toBe('/tmp/d/vnc.sock');
     expect(args[args.indexOf('-rfbport') + 1]).toBe('0');
+    expect(args[args.indexOf('-rfbportv6') + 1]).toBe('-1');
+    expect(args).toEqual(expect.arrayContaining(['-no6', '-localhost']));
   });
 });
 
@@ -64,7 +67,7 @@ describe('VncServer', () => {
     });
     try {
       const { spawner, children, calls } = fakeSpawner();
-      const server = new VncServer(CONFIG, spawner, 1_000, 5_000);
+      const server = new VncServer(CONFIG, spawner, 1_000, 5_000, () => false);
       const [first, second] = await Promise.all([
         server.acquire(),
         server.acquire(),
@@ -89,7 +92,7 @@ describe('VncServer', () => {
 
   it('keeps running when a viewer comes back in time', async () => {
     const { spawner, calls } = fakeSpawner();
-    const server = new VncServer(CONFIG, spawner, 50, 5_000);
+    const server = new VncServer(CONFIG, spawner, 50, 5_000, () => false);
     await server.acquire();
     server.release();
     await server.acquire();
@@ -101,7 +104,7 @@ describe('VncServer', () => {
 
   it('fails when x11vnc ends at the start, and starts again later', async () => {
     const { spawner, children, calls } = fakeSpawner(false);
-    const server = new VncServer(CONFIG, spawner, 50, 5_000);
+    const server = new VncServer(CONFIG, spawner, 50, 5_000, () => false);
     const attempt = server.acquire();
     children[0].stderr.emit('data', Buffer.from('cannot open display\n'));
     children[0].emit('exit', 1, null);
@@ -115,8 +118,31 @@ describe('VncServer', () => {
 
   it('gives up when the socket does not appear in time', async () => {
     const { spawner, children } = fakeSpawner(false);
-    const server = new VncServer(CONFIG, spawner, 50, 100);
+    const server = new VncServer(CONFIG, spawner, 50, 100, () => false);
     await expect(server.acquire()).rejects.toThrow(/did not start in time/);
+    expect(children[0].killed).toEqual(['SIGTERM']);
+  });
+
+  it('stops a server that listens on TCP after all', async () => {
+    const { spawner, children } = fakeSpawner();
+    const server = new VncServer(
+      CONFIG,
+      spawner,
+      50,
+      5_000,
+      (pid) => pid === 4242,
+    );
+    await expect(server.acquire()).rejects.toThrow(/TCP port/);
+    expect(children[0].killed).toEqual(['SIGTERM']);
+    expect(server.running).toBe(false);
+  });
+
+  it('stops a start that is stopped meanwhile', async () => {
+    const { spawner, children } = fakeSpawner(false);
+    const server = new VncServer(CONFIG, spawner, 50, 5_000, () => false);
+    const attempt = server.acquire();
+    server.stop();
+    await expect(attempt).rejects.toThrow();
     expect(children[0].killed).toEqual(['SIGTERM']);
   });
 });

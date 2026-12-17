@@ -263,8 +263,22 @@ export class DesktopPage {
   private destroyed = false;
 
   constructor() {
+    // Phones drop the connection while the app is in the background:
+    // back in front (or online again), a lost connection comes back.
+    const resume = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        this.connection().state === 'disconnected'
+      ) {
+        void this.reconnect();
+      }
+    };
+    document.addEventListener('visibilitychange', resume);
+    addEventListener('online', resume);
     inject(DestroyRef).onDestroy(() => {
       this.destroyed = true;
+      document.removeEventListener('visibilitychange', resume);
+      removeEventListener('online', resume);
       this.disconnect();
     });
     void this.load();

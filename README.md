@@ -1441,15 +1441,20 @@ be seen and used from the browser, not only web apps, and without host names of 
 
 - **Stream**: the API starts `x11vnc` on the display when the first viewer connects (it ends
   30 s after the last one left), listening on a Unix socket in a directory of its own (`0700`)
-  and on no TCP port, so no other user of the machine can connect and no VNC password is used.
+  and on no TCP port, so no other user of the machine can connect and no VNC password is used
+  (x11vnc of nixpkgs listens on IPv6 despite `-rfbport 0`, hence `-rfbportv6 -1 -no6
+  -localhost`; after the start the API checks the process's sockets against the kernel's TCP
+  tables and stops a server that listens anyway).
   The page connects with noVNC to the WebSocket `/api/desktop/vnc` on the app's own domain;
   host, origin and sign-in are checked as for `/api/ws`, and the binary RFB frames go both ways
   unchanged. Close code `4409` with the reason means the desktop cannot be shown (not running,
   x11vnc failed).
-- **The desktop session**: the API finds the oldest process of the user whose environment names
-  the display and uses its environment for programs it starts there (display, the session's
-  D-Bus, `XDG_*`). Without such a process (after a reboot, before the first RDP sign-in) the page
-  says so.
+- **The desktop session**: the desktop counts as running when its X socket exists and a process
+  of the user runs on it (after a reboot, before the first RDP sign-in, the page says so). For
+  programs the API starts there it takes the environment of the oldest process on the display
+  that has the session's D-Bus and names the desktop (`XDG_CURRENT_DESKTOP` or
+  `DESKTOP_SESSION`: on Cinnamon its daemons, not `Xorg` or xrdp's helpers), and of it only the
+  session's variables (`DBUS_SESSION_BUS_ADDRESS`, `XDG_*`, `LC_*`, `PATH`, …).
 - **Page**: fitted to the page or at full size (dragging pans), mouse, keyboard and touch (noVNC's
   gestures); a window list (`wmctrl -lGx`, without the desktop's own window and sticky panels)
   where a tap brings a window to the front, maximized (`POST /api/desktop/windows/:id/activate`);
@@ -1460,8 +1465,10 @@ be seen and used from the browser, not only web apps, and without host names of 
   profile (its `SingletonLock` points to a live Chrome process of this host) and otherwise starts
   it with `systemd-run --user` as a unit of the user's service manager, with the desktop
   session's environment (Chrome reaches the keyring for its saved sign-ins through the session's
-  D-Bus), so it outlives the app's service; it waits up to 15 s for Chrome. If that fails the
-  session starts anyway. The extension and its native host must be set up in the profile, as
+  D-Bus; the values go through `systemd-run`'s environment, the command line names only the
+  variables), so it outlives the app's service; it waits up to 15 s for Chrome. Without the
+  session's environment Chrome is not started. If the start fails the session starts without
+  `--chrome`, and session starts do not try again for 5 minutes (the page's button always does). The extension and its native host must be set up in the profile, as
   for `claude --chrome` in a terminal. `POST /api/desktop/chrome/start` starts it from the page.
 
 ## Notifications

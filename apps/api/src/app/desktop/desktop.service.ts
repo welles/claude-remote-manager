@@ -18,6 +18,7 @@ import { chromeRunning, startChrome } from './chrome';
 import type { DesktopConfig } from './desktop-config';
 import {
   findDesktopSession,
+  NO_SESSION_ENVIRONMENT,
   xToolEnvironment,
   type DesktopSession,
 } from './desktop-session';
@@ -25,6 +26,9 @@ import { parseWindowList, WINDOW_ID } from './desktop-windows';
 import { VncServer } from './vnc-server';
 
 const run = promisify(execFile);
+
+/** How long session starts do not try to start Chrome after a failure. */
+export const CHROME_RETRY_MS = 5 * 60_000;
 
 /** Message when the server has no desktop configured. */
 export const NO_DESKTOP = 'This server has no desktop (DESKTOP_DISPLAY)';
@@ -38,7 +42,8 @@ export class DesktopService implements OnModuleDestroy {
   private readonly logger = new Logger(DesktopService.name);
   private readonly config: DesktopConfig | null;
   private readonly vnc: VncServer | null;
-  private chromeStart: Promise<boolean> | null = null;
+  private chromeStart: Promise<string | null> | null = null;
+  private chromeFailure: { at: number; reason: string } | null = null;
 
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
     this.config = config.desktop;
@@ -118,30 +123,49 @@ export class DesktopService implements OnModuleDestroy {
 
   /**
    * Makes sure Chrome runs on the desktop when Claude in Chrome is on:
-   * starts it unless it runs. Never throws; resolves whether it runs.
+   * starts it unless it runs. Never throws; resolves why it does not run,
+   * `null` when it does. After a failed start, session starts do not try
+   * again for {@link CHROME_RETRY_MS} (each would wait for Chrome); the
+   * Desktop page's button always tries.
    */
-  ensureChrome(): Promise<boolean> {
+  async ensureChrome(retry = false): Promise<string | null> {
     const config = this.config;
     if (!config?.chrome) {
-      return Promise.resolve(false);
+      return 'Claude in Chrome is off on this server';
+    }
+    const chrome = config.chrome;
+    if (chromeRunning(chrome)) {
+      this.chromeFailure = null;
+      return null;
+    }
+    if (
+      !retry &&
+      this.chromeFailure &&
+      Date.now() - this.chromeFailure.at < CHROME_RETRY_MS
+    ) {
+      return this.chromeFailure.reason;
     }
     if (!this.chromeStart) {
-      const chrome = config.chrome;
-      this.chromeStart = (async () => {
-        if (chromeRunning(chrome)) {
-          return true;
-        }
+      this.chromeStart = (async (): Promise<string | null> => {
         const session: DesktopSession = findDesktopSession(config);
         if (!session.found) {
-          this.logger.warn(`Chrome not started: ${session.reason}`);
-          return false;
+          return session.reason;
+        }
+        if (!session.env) {
+          return NO_SESSION_ENVIRONMENT;
         }
         this.logger.log('Starting Chrome on the desktop');
-        return startChrome(config, chrome, session.env);
+        return (await startChrome(config, chrome, session.env))
+          ? null
+          : 'Chrome did not start';
       })()
-        .catch((error: unknown) => {
-          this.logger.warn(`Chrome could not start: ${String(error)}`);
-          return false;
+        .catch((error: unknown) => `Chrome could not start: ${String(error)}`)
+        .then((reason) => {
+          if (reason) {
+            this.logger.warn(`Chrome not started: ${reason}`);
+          }
+          this.chromeFailure = reason ? { at: Date.now(), reason } : null;
+          return reason;
         })
         .finally(() => {
           this.chromeStart = null;
@@ -150,18 +174,12 @@ export class DesktopService implements OnModuleDestroy {
     return this.chromeStart;
   }
 
-  /** Starts Chrome for the Desktop page; 409 when it cannot. */
+  /** Starts Chrome for the Desktop page; 409 with the reason when it cannot. */
   async startChrome(): Promise<void> {
-    const config = this.requireDesktop();
-    if (!config.chrome) {
-      throw new ConflictException('Claude in Chrome is off on this server');
-    }
-    if (!(await this.ensureChrome())) {
-      throw new ConflictException(
-        findDesktopSession(config).found
-          ? 'Chrome did not start'
-          : 'The desktop is not running',
-      );
+    this.requireDesktop();
+    const reason = await this.ensureChrome(true);
+    if (reason) {
+      throw new ConflictException(reason);
     }
   }
 
