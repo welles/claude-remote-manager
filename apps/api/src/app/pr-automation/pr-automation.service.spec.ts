@@ -1767,6 +1767,32 @@ describe('PrAutomationService', () => {
         ]);
       });
 
+      it('holds a satisfied pull request while the loop decides after a turn on findings', async () => {
+        const { session, pull } = await sessionWithPullRequest();
+        automation.update(session.id, pull.id, { reviewLoop: true });
+        harness.sessions.updatePullRequest(pull.id, {
+          reviewLoopState: 'done',
+          reviewLoopRound: 1,
+        });
+        const head = greenAndApproved(pull);
+        let held = true;
+        harness.hooks.reviewLoopHeld = () => held;
+        await automation.check(pull.id);
+        expect(harness.github.merges).toHaveLength(0);
+        expect(record(pull).automergeWaiting).toBe(
+          'the review loop looks at the changes of the turn on its findings',
+        );
+        await expect(
+          automation.mayMergeUnasked(session.id, repositoryId, pull.number),
+        ).resolves.toBeNull();
+        held = false;
+        await automation.check(pull.id);
+        expect(harness.github.merges).toEqual([
+          { number: pull.number, method: 'rebase', sha: head },
+        ]);
+        harness.hooks.reviewLoopHeld = null;
+      });
+
       it("goes on after the owner's message: paused or satisfied, it reviews again", async () => {
         const { session, pull } = await sessionWithPullRequest();
         automation.update(session.id, pull.id, { reviewLoop: true });
