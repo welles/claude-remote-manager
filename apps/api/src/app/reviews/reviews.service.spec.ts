@@ -1350,6 +1350,62 @@ describe('ReviewsService', () => {
       expect(harness.runner.reviews).toHaveLength(1);
     });
 
+    it('keeps a satisfied pull request whose clone changed from merging when the next round is stopped', async () => {
+      const { session, lib, libPath } = await twoRepositories();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      await commitFile(libPath, 'lib.txt', 'library change');
+      const app = loopPull(session.id);
+      const library = loopPull(
+        session.id,
+        { id: lib.id, name: 'alice/lib' },
+        3,
+      );
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      harness.runner.reviews[0].finish({
+        output: {
+          summary: null,
+          findings: [{ ...finding, repository: 'alice/lib', file: 'lib.txt' }],
+        },
+      });
+      await waitFor(() => findingMessages().length === 1);
+      expect(loopOf(app).state).toBe('done');
+      // The fixing turn also changes the satisfied clone.
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      await commitFile(libPath, 'lib.txt', 'library fixed');
+      await commitFile(session.cwd, 'work.txt', 'changed too');
+      harness.runner.last.emit(resultMessage(10, 0.01));
+      await waitFor(() => harness.runner.reviews.length === 2);
+      expect(loopOf(app).state).toBe('review');
+      reviews.cancel(session.id);
+      await waitFor(() => loopOf(app).paused !== null);
+      expect(loopOf(app).state).toBe('review');
+      expect(loopOf(library).state).toBe('review');
+    });
+
+    it('releases the hold on automerge when the session ends before the loop decided', async () => {
+      const { session, libPath } = await twoRepositories();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      await commitFile(libPath, 'lib.txt', 'library change');
+      const id = loopPull(session.id);
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      harness.runner.reviews[0].finish({
+        output: {
+          summary: null,
+          findings: [{ ...finding, repository: 'alice/lib', file: 'lib.txt' }],
+        },
+      });
+      await waitFor(() => findingMessages().length === 1);
+      expect(harness.hooks.reviewLoopHeld?.(session.id)).toBe(true);
+      // The turn on the findings runs and the owner ends the session.
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      await harness.service.end(session.id);
+      await waitFor(() => !harness.hooks.reviewLoopHeld?.(session.id));
+      // Its clone did not change: still satisfied.
+      expect(loopOf(id).state).toBe('done');
+    });
+
     it('leaves a pull request of the loop without changes out of its rounds', async () => {
       const { session, lib } = await twoRepositories();
       await commitFile(session.cwd, 'work.txt', 'one');

@@ -2327,11 +2327,6 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
    * the run or the merge brings: holding them back until Claude's wait
    * ends would make both wait (the owner's decision).
    */
-  /** See `SessionAutomationHooks.reviewLoopHeld`. */
-  private loopHeld(pull: PullRequestRecord): boolean {
-    return this.hooks.reviewLoopHeld?.(pull.sessionId) ?? false;
-  }
-
   private idle(session: SessionRecord): boolean {
     if (session.status !== 'waiting' || session.pendingMessage) {
       return false;
@@ -2347,6 +2342,11 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
           !isActiveDirectory(directory) || directory.state === 'ready',
       )
     );
+  }
+
+  /** See `SessionAutomationHooks.reviewLoopHeld`. */
+  private loopHeld(pull: PullRequestRecord): boolean {
+    return this.hooks.reviewLoopHeld?.(pull.sessionId) ?? false;
   }
 
   // --- git during autofix -------------------------------------------------
