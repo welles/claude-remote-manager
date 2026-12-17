@@ -225,7 +225,7 @@ export function cloneFingerprint(
 }
 
 /** `owner/name`, with the branch when the session has several clones of it. */
-function sectionName(
+export function cloneName(
   repository: RepositoryDiff,
   all: RepositoryDiff[],
 ): string {
@@ -270,7 +270,7 @@ export function reviewPrompt(
     }
     const beyond = repository.fileCount - repository.files.length;
     return [
-      `## ${context ? 'Context: ' : ''}${sectionName(repository, all)}`,
+      `## ${context ? 'Context: ' : ''}${cloneName(repository, all)}`,
       `Clone: ${repository.path} (branch ${repository.branch ?? 'unknown'}), compared against ${comparison}; uncommitted and new files included. ${repository.fileCount} changed files, +${repository.additions} -${repository.deletions}.`,
       ...(patches.length > 0 ? ['```diff', ...patches, '```'] : []),
       ...(unshown.length > 0 || beyond > 0

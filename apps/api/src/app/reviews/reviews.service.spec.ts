@@ -912,13 +912,17 @@ describe('ReviewsService', () => {
     const nit = { ...finding, severity: 'nit', title: 'A rare case' };
 
     /** An open pull request of the session with the review loop on. */
-    const loopPull = (sessionId: string) => {
+    const loopPull = (
+      sessionId: string,
+      repository = { id: repositoryId, name: 'alice/app' },
+      number = 7,
+    ) => {
       const now = new Date();
       const pull = harness.sessions.savePullRequest({
         sessionId,
-        repositoryId,
-        number: 7,
-        url: 'https://github.com/alice/app/pull/7',
+        repositoryId: repository.id,
+        number,
+        url: `https://github.com/${repository.name}/pull/${number}`,
         title: 'Work',
         state: 'open',
         draft: false,
@@ -1046,7 +1050,7 @@ describe('ReviewsService', () => {
       });
       await waitFor(() => loopOf(id).paused !== null);
       expect(loopOf(id).paused).toBe(
-        'the findings of round 1 could not be sent to Claude',
+        'the findings of alice/app#7 (round 1) could not be sent to Claude',
       );
     });
 
@@ -1184,7 +1188,8 @@ describe('ReviewsService', () => {
       expect(loopOf(id).paused).toBeNull();
     });
 
-    it("reviews only the loop's clones, gives the rest as context and lets findings elsewhere not hold it", async () => {
+    /** An idle session with clones of alice/app and alice/lib. */
+    const twoRepositories = async () => {
       const lib = await harness.addRepository('alice', 'lib');
       const created = await harness.service.create({
         prompt: 'Work',
@@ -1198,10 +1203,99 @@ describe('ReviewsService', () => {
       const session = harness.service.get(created.id);
       const libPath = session.directories.find(
         (directory) => directory.repository?.id === lib.id,
-      )?.path;
+      )?.path as string;
       expect(libPath).toBeDefined();
+      return { session, lib, libPath };
+    };
+
+    it('keeps the state of each pull request of a loop on its own clone', async () => {
+      const { session, lib, libPath } = await twoRepositories();
       await commitFile(session.cwd, 'work.txt', 'one');
-      await commitFile(libPath as string, 'lib.txt', 'library change');
+      await commitFile(libPath, 'lib.txt', 'library change');
+      const app = loopPull(session.id);
+      const library = loopPull(
+        session.id,
+        { id: lib.id, name: 'alice/lib' },
+        3,
+      );
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      // Both under review, nothing as context.
+      expect(harness.runner.reviews[0].options.prompt).not.toContain(
+        '# Context only',
+      );
+      harness.runner.reviews[0].finish({
+        output: {
+          summary: null,
+          findings: [
+            { ...finding, repository: 'alice/lib', file: 'lib.txt' },
+            nit,
+          ],
+        },
+      });
+      await waitFor(() => findingMessages().length === 1);
+      expect(loopOf(app)).toEqual({ state: 'done', round: 1, paused: null });
+      expect(loopOf(library)).toEqual({ state: 'fix', round: 1, paused: null });
+      const text = findingMessages()[0].text;
+      expect(text).toContain(
+        'the review loop the user turned on for alice/lib#3 (round 1)',
+      );
+      expect(text).toContain(
+        'satisfies the review loop of alice/app#7 (round 1)',
+      );
+
+      // The fix changes only alice/lib; the satisfied pull request's loop
+      // is still on, so its clone is reviewed (and counted) as well.
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      await commitFile(libPath, 'lib.txt', 'library fixed');
+      harness.runner.last.emit(resultMessage(10, 0.01));
+      await waitFor(() => harness.runner.reviews.length === 2);
+      const prompt = harness.runner.reviews[1].options.prompt;
+      expect(prompt).toContain('+library fixed');
+      expect(prompt).not.toContain('# Context only');
+      harness.runner.reviews[1].finish({
+        output: { summary: null, findings: [] },
+      });
+      await waitFor(() => loopOf(library).state === 'done');
+      expect(loopOf(library)).toEqual({
+        state: 'done',
+        round: 2,
+        paused: null,
+      });
+      expect(loopOf(app)).toEqual({ state: 'done', round: 2, paused: null });
+    });
+
+    it('leaves a pull request of the loop without changes out of its rounds', async () => {
+      const { session, lib } = await twoRepositories();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      const app = loopPull(session.id);
+      const library = loopPull(
+        session.id,
+        { id: lib.id, name: 'alice/lib' },
+        3,
+      );
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      harness.runner.reviews[0].finish({
+        output: { summary: null, findings: [nit] },
+      });
+      await waitFor(() => loopOf(app).state === 'done');
+      expect(loopOf(library).state).toBe('review');
+      // The nit fix: no further round for the clone without changes.
+      await waitFor(() => findingMessages().length === 1);
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      await commitFile(session.cwd, 'work.txt', 'nit fixed');
+      harness.runner.last.emit(resultMessage(10, 0.01));
+      await waitFor(() => harness.service.get(session.id).status === 'waiting');
+      await flush();
+      await waitFor(() => !harness.hooks.reviewBusy?.(session.id));
+      expect(harness.runner.reviews).toHaveLength(1);
+    });
+
+    it("reviews only the loop's clones, gives the rest as context and lets findings elsewhere not hold it", async () => {
+      const { session, libPath } = await twoRepositories();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      await commitFile(libPath, 'lib.txt', 'library change');
       const id = loopPull(session.id);
       harness.hooks.reviewLoopChanged?.(session.id);
       await waitFor(() => harness.runner.reviews.length === 1);
@@ -1240,8 +1334,8 @@ describe('ReviewsService', () => {
       expect(notices(session.id).join('\n')).toContain(
         'alice/app#7 is satisfied after round 1: only 1 nit',
       );
-      // A review of everything ("Review now") does not mark the context as
-      // reviewed by the loop's: Claude may still ask for one.
+      // A loop review with context does not mark the whole session as
+      // reviewed: Claude may still ask for a review of everything.
       expect(harness.sessions.get(session.id)?.reviewedDiff ?? null).toBeNull();
     });
 

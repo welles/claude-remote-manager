@@ -67,6 +67,7 @@ import {
   changedRepositories,
   cloneFingerprint,
   cloneKey,
+  cloneName,
   diffFingerprint,
   findingsContext,
   findingsMessage,
@@ -83,6 +84,7 @@ import {
   loopDecision,
   loopNames,
   loopNote,
+  loopPhase,
   loopPullRequests,
   loopRoundNames,
   pullCloneKey,
@@ -570,11 +572,13 @@ export class ReviewsService
       model,
       effort,
       fileCount: dto.fileCount,
-      repositories: scope.reviewed.map((repository) => repository.repository),
+      repositories: scope.reviewed.map((repository) =>
+        cloneName(repository, [...scope.reviewed, ...scope.context]),
+      ),
       ...(scope.context.length > 0
         ? {
-            contextRepositories: scope.context.map(
-              (repository) => repository.repository,
+            contextRepositories: scope.context.map((repository) =>
+              cloneName(repository, [...scope.reviewed, ...scope.context]),
             ),
           }
         : {}),
@@ -812,7 +816,7 @@ export class ReviewsService
           // Claude did not get them: nothing to wait for.
           this.pauseLoop(
             this.records.get(sessionId) ?? current,
-            `the findings of round ${loop.result.fix.map((pull) => pull.reviewLoopRound).join('/')} could not be sent to Claude`,
+            `the findings of ${loopRoundNames(loop.result.fix)} could not be sent to Claude`,
           );
         }
       }
@@ -969,16 +973,28 @@ export class ReviewsService
         ) {
           return null;
         }
-        const loop = loopDecision(
-          loopPullRequests(record),
-          pullFingerprint,
-          this.findingsPending.has(sessionId),
+        // Only pull requests whose clone a round can review take part
+        // (one without changes would want a round forever); a pause holds
+        // them all.
+        const pulls = loopPullRequests(record);
+        const reviewable = new Set(
+          this.loopScope(record, diff).reviewed.map(cloneKey),
         );
+        const loop = pulls.some(
+          (pull) =>
+            pull.reviewLoopPaused !== null || pull.automergeHeldAt !== null,
+        )
+          ? 'wait'
+          : loopDecision(
+              pulls.filter((pull) => {
+                const key = pullCloneKey(pull, diff);
+                return key !== null && reviewable.has(key);
+              }),
+              pullFingerprint,
+              this.findingsPending.has(sessionId),
+            );
         if (loop === 'review') {
-          // Only when a clone of the loop's pull requests has changes.
-          return this.loopScope(record, diff).reviewed.length > 0
-            ? 'loop'
-            : null;
+          return 'loop';
         }
         if (loop === 'stall') {
           return 'stall';
@@ -1155,11 +1171,13 @@ export class ReviewsService
     }
     const failures =
       Math.max(...pulls.map((pull) => pull.reviewLoopFailures)) + 1;
+    // A satisfied pull request stays so: the review did not see anything.
+    const open = (pull: PullRequestRecord) => loopPhase(pull) !== 'done';
     if (outcome === 'failed' && failures < REVIEW_LOOP_MAX_FAILURES) {
       for (const pull of pulls) {
         this.records.updatePullRequest(pull.id, {
           // Once more, also on the diff the last round saw.
-          reviewLoopState: 'review',
+          ...(open(pull) ? { reviewLoopState: 'review' } : {}),
           reviewLoopFailures: failures,
         });
       }
@@ -1173,7 +1191,7 @@ export class ReviewsService
     }
     for (const pull of pulls) {
       this.records.updatePullRequest(pull.id, {
-        reviewLoopState: 'review',
+        ...(open(pull) ? { reviewLoopState: 'review' } : {}),
         reviewLoopFailures: failures,
       });
     }
