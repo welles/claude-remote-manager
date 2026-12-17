@@ -959,7 +959,9 @@ export class ReviewsService
       this.held.has(session.id) &&
       (session.status === 'finished' || session.archivedAt !== null)
     ) {
-      // No turn follows that the loop could decide after.
+      // No turn follows that the loop could decide after (findings still
+      // queued are not taken up by an ended session either).
+      this.findingsPending.delete(session.id);
       void this.diffs.sessionDiff(session.id).then(
         (diff) => this.releaseHold(session.id, diff),
         () => this.releaseHold(session.id, null),
@@ -1135,7 +1137,12 @@ export class ReviewsService
         this.isTurnOver(this.sessions.get(sessionId))
       ) {
         // The turn on the findings is over: looked at once (a round that
-        // starts now keeps automerge waiting as a running review).
+        // starts now keeps automerge waiting as a running review). Without
+        // a round (e.g. the loop pauses), satisfied clones it changed are
+        // stored as `review` before automerge may merge them.
+        if (this.held.has(sessionId) && before !== 'loop') {
+          this.reopenChanged(this.requireRecord(sessionId), diff);
+        }
         this.recheck.delete(sessionId);
         this.held.delete(sessionId);
       }

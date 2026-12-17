@@ -1419,6 +1419,37 @@ describe('ReviewsService', () => {
       expect(loopOf(id).state).toBe('done');
     });
 
+    it('reopens a changed satisfied pull request when the loop pauses instead of a round', async () => {
+      const { session, lib, libPath } = await twoRepositories();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      await commitFile(libPath, 'lib.txt', 'library change');
+      const app = loopPull(session.id);
+      const library = loopPull(
+        session.id,
+        { id: lib.id, name: 'alice/lib' },
+        3,
+      );
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      harness.runner.reviews[0].finish({
+        output: {
+          summary: null,
+          findings: [{ ...finding, repository: 'alice/lib', file: 'lib.txt' }],
+        },
+      });
+      await waitFor(() => findingMessages().length === 1);
+      expect(loopOf(app).state).toBe('done');
+      // The turn changes alice/app and reverts alice/lib entirely.
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      await commitFile(session.cwd, 'work.txt', 'changed too');
+      await git(libPath, 'reset', '--hard', 'HEAD~1');
+      harness.runner.last.emit(resultMessage(10, 0.01));
+      await waitFor(() => loopOf(library).paused !== null);
+      expect(loopOf(app).state).toBe('review');
+      expect(harness.hooks.reviewLoopHeld?.(session.id)).toBe(false);
+      expect(harness.runner.reviews).toHaveLength(1);
+    });
+
     it('leaves a pull request of the loop without changes out of its rounds', async () => {
       const { session, lib } = await twoRepositories();
       await commitFile(session.cwd, 'work.txt', 'one');
