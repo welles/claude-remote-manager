@@ -28,14 +28,34 @@ function probe(
 }
 
 describe('findDesktopSession', () => {
-  it('takes the oldest process on the display, with the X authority', () => {
+  it('takes the oldest process of the session itself, with its variables', () => {
     const session = findDesktopSession(
       CONFIG,
       probe({
-        5: { DISPLAY: ':0' },
+        // The X server and xrdp's helpers come first and lack the session.
+        5: { DISPLAY: ':10' },
+        6: { DISPLAY: ':10', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/bus' },
         7: null,
-        9: { DISPLAY: ':10.0', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/bus' },
-        12: { DISPLAY: ':10', OTHER: 'later' },
+        8: {
+          DISPLAY: ':0',
+          DBUS_SESSION_BUS_ADDRESS: 'x',
+          DESKTOP_SESSION: 'y',
+        },
+        9: {
+          DISPLAY: ':10.0',
+          DBUS_SESSION_BUS_ADDRESS: 'unix:path=/bus',
+          XDG_CURRENT_DESKTOP: 'X-Cinnamon',
+          XDG_DATA_DIRS: '/share',
+          LC_TIME: 'de_DE.UTF-8',
+          INVOCATION_ID: 'abc',
+          NOTIFY_SOCKET: '/run/notify',
+          CRM_SECRET_X: 'secret',
+        },
+        12: {
+          DISPLAY: ':10',
+          DBUS_SESSION_BUS_ADDRESS: 'unix:path=/other',
+          DESKTOP_SESSION: 'later',
+        },
       }),
     );
     expect(session).toEqual({
@@ -43,6 +63,9 @@ describe('findDesktopSession', () => {
       env: {
         DISPLAY: ':10',
         DBUS_SESSION_BUS_ADDRESS: 'unix:path=/bus',
+        XDG_CURRENT_DESKTOP: 'X-Cinnamon',
+        XDG_DATA_DIRS: '/share',
+        LC_TIME: 'de_DE.UTF-8',
         XAUTHORITY: '/home/u/.Xauthority',
       },
     });
@@ -51,9 +74,22 @@ describe('findDesktopSession', () => {
   it('keeps the session own X authority', () => {
     const session = findDesktopSession(
       CONFIG,
-      probe({ 3: { DISPLAY: ':10', XAUTHORITY: '/tmp/auth' } }),
+      probe({
+        3: {
+          DISPLAY: ':10',
+          XAUTHORITY: '/tmp/auth',
+          DBUS_SESSION_BUS_ADDRESS: 'b',
+          DESKTOP_SESSION: 'c',
+        },
+      }),
     );
-    expect(session.found && session.env['XAUTHORITY']).toBe('/tmp/auth');
+    expect(session.found && session.env?.['XAUTHORITY']).toBe('/tmp/auth');
+  });
+
+  it('shows a desktop without the session environment, but gives none', () => {
+    expect(
+      findDesktopSession(CONFIG, probe({ 3: { DISPLAY: ':10' } })),
+    ).toEqual({ found: true, env: null });
   });
 
   it('finds nothing without the X socket or a process on the display', () => {

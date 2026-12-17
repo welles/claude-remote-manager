@@ -57,16 +57,78 @@ export const NO_DISPLAY =
   'The desktop is not running: sign in to it once (over RDP) after the machine started.';
 
 export type DesktopSession =
-  | { found: true; env: Record<string, string> }
+  | {
+      found: true;
+      /**
+       * The environment for programs started on the desktop (see
+       * {@link findDesktopSession}); `null` when no process of the
+       * desktop session itself was found, only others on the display.
+       */
+      env: Record<string, string> | null;
+    }
   | { found: false; reason: string };
 
+/** Why Chrome is not started without the session's environment. */
+export const NO_SESSION_ENVIRONMENT =
+  "The desktop session's environment (its D-Bus) was not found; Chrome is not started without it, so that it keeps reaching its saved sign-ins.";
+
+/** Variables of the desktop session that programs started on it get. */
+const SESSION_VARIABLES = new Set([
+  'DBUS_SESSION_BUS_ADDRESS',
+  'DESKTOP_SESSION',
+  'XAUTHORITY',
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'SHELL',
+  'LANG',
+  'LANGUAGE',
+  'TZ',
+  'SSH_AUTH_SOCK',
+  'NIX_PROFILES',
+  'NIX_PATH',
+  'LOCALE_ARCHIVE',
+  'PULSE_SERVER',
+]);
+const SESSION_VARIABLE_PREFIXES = [
+  'XDG_',
+  'LC_',
+  'GTK_',
+  'GDK_',
+  'GIO_',
+  'QT_',
+  'XCURSOR_',
+  'GNOME_KEYRING_',
+];
+
+/** The desktop session's variables a program started there gets. */
+export function sessionVariables(
+  env: Record<string, string>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (
+      SESSION_VARIABLES.has(name) ||
+      SESSION_VARIABLE_PREFIXES.some((prefix) => name.startsWith(prefix))
+    ) {
+      result[name] = value;
+    }
+  }
+  return result;
+}
+
 /**
- * The desktop session on the configured display: the environment of the
- * oldest process of the user that runs on it (the session's own start, e.g.
- * the window manager's session), as a program started from the desktop
- * gets it: display, D-Bus of the session (Chrome reaches the keyring with
- * it), `XDG_*`. Programs the API starts there use it, with the configured
- * X authority unless the session names its own.
+ * The desktop on the configured display: its X socket and a process of the
+ * user on it. For programs started there (Chrome), the environment of the
+ * desktop session itself, as a program started from the desktop gets it:
+ * that of the oldest process on the display that has the session's D-Bus
+ * and names the desktop (`XDG_CURRENT_DESKTOP` or `DESKTOP_SESSION`; on
+ * Cinnamon the session's daemons, not the X server or xrdp's helpers,
+ * which lack them: Chrome without the session's D-Bus and desktop would
+ * choose another password store and lose its sign-ins). Only the
+ * session's own variables ({@link sessionVariables}), with the display and
+ * the configured X authority unless the session names its own.
  */
 export function findDesktopSession(
   config: DesktopConfig,
@@ -75,24 +137,34 @@ export function findDesktopSession(
   if (!probe.displaySocket(config.displayNumber)) {
     return { found: false, reason: NO_DISPLAY };
   }
+  let onDisplay = false;
   for (const pid of probe.ownProcesses()) {
     if (pid === process.pid) {
       continue;
     }
     const env = probe.environment(pid);
     const display = env?.['DISPLAY'];
-    if (env && display && sameDisplay(display, config.displayNumber)) {
+    if (!env || !display || !sameDisplay(display, config.displayNumber)) {
+      continue;
+    }
+    onDisplay = true;
+    if (
+      env['DBUS_SESSION_BUS_ADDRESS'] &&
+      (env['XDG_CURRENT_DESKTOP'] || env['DESKTOP_SESSION'])
+    ) {
       return {
         found: true,
         env: {
-          ...env,
+          ...sessionVariables(env),
           DISPLAY: config.display,
           XAUTHORITY: env['XAUTHORITY'] || config.xauthority,
         },
       };
     }
   }
-  return { found: false, reason: NO_DISPLAY };
+  return onDisplay
+    ? { found: true, env: null }
+    : { found: false, reason: NO_DISPLAY };
 }
 
 function sameDisplay(display: string, displayNumber: number): boolean {

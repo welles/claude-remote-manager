@@ -6,7 +6,7 @@ import WebSocket from 'ws';
 import { DESKTOP_VNC_PATH } from '@claude-remote-manager/shared-types';
 import { rawRequest, startTestApp, type TestApp } from '../testing/test-app';
 import type { DesktopConfig } from './desktop-config';
-import { DESKTOP_UNAVAILABLE_CLOSE_CODE } from './desktop.gateway';
+import { closeReason, DESKTOP_UNAVAILABLE_CLOSE_CODE } from './desktop.gateway';
 import { DesktopService, NO_DESKTOP } from './desktop.service';
 
 const DESKTOP: DesktopConfig = {
@@ -123,6 +123,23 @@ describe('Desktop', () => {
       release.mockRestore();
     });
 
+    it('releases the server when the client leaves during the start', async () => {
+      let resolve: (path: string) => void = () => undefined;
+      const acquire = jest
+        .spyOn(service, 'acquireVnc')
+        .mockReturnValue(new Promise((done) => (resolve = done)));
+      const release = jest.spyOn(service, 'releaseVnc');
+      const socket = open(app);
+      await new Promise((done) => socket.once('open', done));
+      socket.close();
+      await closed(socket);
+      resolve(socketPath);
+      await new Promise((done) => setTimeout(done, 50));
+      expect(release).toHaveBeenCalledTimes(1);
+      acquire.mockRestore();
+      release.mockRestore();
+    });
+
     it('refuses foreign origins before connecting', async () => {
       const acquire = jest.spyOn(service, 'acquireVnc');
       const socket = open(app, 'https://evil.example');
@@ -143,5 +160,14 @@ describe('Desktop', () => {
       );
       expect(response.status).toBe(400);
     });
+  });
+});
+
+describe('closeReason', () => {
+  it('stays within 123 bytes, also with multi-byte characters', () => {
+    expect(closeReason('short')).toBe('short');
+    const long = closeReason('Ä'.repeat(100));
+    expect(Buffer.byteLength(long)).toBeLessThanOrEqual(123);
+    expect(long.endsWith('…')).toBe(true);
   });
 });

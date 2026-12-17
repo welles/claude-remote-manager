@@ -2,7 +2,7 @@ import {
   chromeLaunchArguments,
   chromeRunning,
   startChrome,
-  systemdRunEnvironment,
+  chromeEnvironment,
   type ChromeHost,
 } from './chrome';
 import type { ChromeConfig, DesktopConfig } from './desktop-config';
@@ -57,17 +57,11 @@ describe('chromeRunning', () => {
 });
 
 describe('chromeLaunchArguments', () => {
-  it('runs Chrome as a user unit with the session environment', () => {
+  it('runs Chrome as a user unit, naming the variables only', () => {
     expect(
       chromeLaunchArguments(
-        CONFIG,
         CHROME,
-        {
-          DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
-          'BAD-NAME': 'x',
-          MULTI: 'a\nb',
-          DISPLAY: ':10.0',
-        },
+        ['DISPLAY', 'DBUS_SESSION_BUS_ADDRESS'],
         'crm-chrome-1',
       ),
     ).toEqual([
@@ -76,8 +70,8 @@ describe('chromeLaunchArguments', () => {
       '--quiet',
       '--unit=crm-chrome-1',
       '--description=Google Chrome (started by Claude Remote Manager)',
-      '--setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus',
-      '--setenv=DISPLAY=:10',
+      '--setenv=DISPLAY',
+      '--setenv=DBUS_SESSION_BUS_ADDRESS',
       '--',
       '/nix/chrome',
       '--user-data-dir=/home/u/.config/google-chrome',
@@ -85,19 +79,25 @@ describe('chromeLaunchArguments', () => {
   });
 });
 
-describe('systemdRunEnvironment', () => {
-  it('reaches the user manager through the session bus', () => {
+describe('chromeEnvironment', () => {
+  it('passes the session variables and reaches the user manager', () => {
     expect(
-      systemdRunEnvironment(
+      chromeEnvironment(
+        CONFIG,
         {
           XDG_RUNTIME_DIR: '/run/user/1000',
           DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
+          DISPLAY: ':10.0',
+          'BAD-NAME': 'x',
+          MULTI: 'a\nb',
+          PATH: '/session/bin',
         },
         { PATH: '/bin', HOME: '/home/u' },
       ),
     ).toEqual({
-      PATH: '/bin',
+      PATH: '/session/bin',
       HOME: '/home/u',
+      DISPLAY: ':10',
       XDG_RUNTIME_DIR: '/run/user/1000',
       DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
     });
@@ -122,8 +122,8 @@ describe('startChrome', () => {
     expect(await startChrome(CONFIG, CHROME, { A: '1' }, fake)).toBe(true);
     expect(fake.systemdRun).toHaveBeenCalledWith(
       '/nix/systemd-run',
-      expect.arrayContaining(['--setenv=A=1', '/nix/chrome']),
-      expect.objectContaining({ XDG_RUNTIME_DIR: expect.any(String) }),
+      expect.arrayContaining(['--setenv=A', '/nix/chrome']),
+      expect.objectContaining({ A: '1', XDG_RUNTIME_DIR: expect.any(String) }),
     );
   });
 

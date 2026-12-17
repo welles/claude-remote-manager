@@ -73,28 +73,22 @@ const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /**
  * Arguments of `systemd-run` that start Chrome as a unit of the user's
  * service manager (it outlives the app's service and its restarts) with
- * the desktop session's environment.
+ * the variables `names` of `systemd-run`'s own environment (see
+ * {@link chromeEnvironment}): `--setenv=NAME` takes the value from there,
+ * so no value shows in the command line, which every user can read.
  */
 export function chromeLaunchArguments(
-  config: DesktopConfig,
   chrome: ChromeConfig,
-  sessionEnv: Record<string, string>,
+  names: readonly string[],
   unit: string,
 ): string[] {
-  const setenv = Object.entries(sessionEnv)
-    .filter(
-      ([name, value]) =>
-        name !== 'DISPLAY' && VARIABLE_NAME.test(name) && !/[\n\0]/.test(value),
-    )
-    .map(([name, value]) => `--setenv=${name}=${value}`);
   return [
     '--user',
     '--collect',
     '--quiet',
     `--unit=${unit}`,
     '--description=Google Chrome (started by Claude Remote Manager)',
-    ...setenv,
-    `--setenv=DISPLAY=${config.display}`,
+    ...names.map((name) => `--setenv=${name}`),
     '--',
     chrome.executable,
     `--user-data-dir=${chrome.userDataDir}`,
@@ -102,24 +96,33 @@ export function chromeLaunchArguments(
 }
 
 /**
- * The environment of `systemd-run` itself: it needs the user's runtime
- * directory and D-Bus to reach the user's service manager.
+ * The environment of `systemd-run`, which passes it on to Chrome: the
+ * desktop session's variables (see `sessionVariables`) and the display;
+ * `systemd-run` itself needs the user's runtime directory and D-Bus to
+ * reach the user's service manager.
  */
-export function systemdRunEnvironment(
+export function chromeEnvironment(
+  config: DesktopConfig,
   sessionEnv: Record<string, string>,
   base: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(sessionEnv)) {
+    if (VARIABLE_NAME.test(name) && !/[\n\0]/.test(value)) {
+      env[name] = value;
+    }
+  }
   const uid = process.getuid?.() ?? 0;
   const runtimeDir =
-    sessionEnv['XDG_RUNTIME_DIR'] ??
-    base['XDG_RUNTIME_DIR'] ??
-    `/run/user/${uid}`;
+    env['XDG_RUNTIME_DIR'] ?? base['XDG_RUNTIME_DIR'] ?? `/run/user/${uid}`;
   return {
     PATH: base['PATH'] ?? '/run/current-system/sw/bin',
     HOME: base['HOME'] ?? '/',
+    ...env,
+    DISPLAY: config.display,
     XDG_RUNTIME_DIR: runtimeDir,
     DBUS_SESSION_BUS_ADDRESS:
-      sessionEnv['DBUS_SESSION_BUS_ADDRESS'] ?? `unix:path=${runtimeDir}/bus`,
+      env['DBUS_SESSION_BUS_ADDRESS'] ?? `unix:path=${runtimeDir}/bus`,
   };
 }
 
@@ -137,15 +140,11 @@ export async function startChrome(
   if (chromeRunning(chrome, host)) {
     return true;
   }
+  const env = chromeEnvironment(config, sessionEnv);
   await host.systemdRun(
     config.systemdRunExecutable,
-    chromeLaunchArguments(
-      config,
-      chrome,
-      sessionEnv,
-      `crm-chrome-${Date.now()}`,
-    ),
-    systemdRunEnvironment(sessionEnv),
+    chromeLaunchArguments(chrome, Object.keys(env), `crm-chrome-${Date.now()}`),
+    env,
   );
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {

@@ -400,7 +400,12 @@ in
           type = types.package;
           default = pkgs.google-chrome;
           defaultText = lib.literalExpression "pkgs.google-chrome";
-          description = "Chrome (with `bin/google-chrome-stable`).";
+          description = ''
+            Chrome (with `bin/google-chrome-stable`): the same Chrome the user
+            runs (e.g. the one in `environment.systemPackages`), so that the
+            profile is never opened by an older version. Unfree: needs
+            `nixpkgs.config.allowUnfree` (or turn `chrome.enable` off).
+          '';
         };
       };
     };

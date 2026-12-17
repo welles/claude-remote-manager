@@ -151,6 +151,14 @@ in
         };
       };
       off = failedAssertions { auth.mode = "none"; };
+      # Without Chrome the unfree default package is never evaluated.
+      noChrome = failedAssertions {
+        auth.mode = "none";
+        desktop = {
+          enable = true;
+          chrome.enable = false;
+        };
+      };
       env = result.environment;
     in
     pkgs.runCommand "claude-remote-manager-eval-desktop" { } (
@@ -160,6 +168,8 @@ in
         && lib.hasSuffix "/bin/google-chrome-stable" (env.CHROME_EXECUTABLE or "")
         && lib.hasSuffix "/bin/x11vnc" (env.X11VNC_EXECUTABLE or "")
         && !(off.environment ? DESKTOP_DISPLAY)
+        && noChrome.environment.DESKTOP_CHROME or null == "off"
+        && !(noChrome.environment ? CHROME_EXECUTABLE)
       then
         "touch $out"
       else

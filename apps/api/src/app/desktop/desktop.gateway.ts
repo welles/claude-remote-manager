@@ -19,10 +19,23 @@ function toBuffer(data: RawData): Buffer {
   return Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
 }
 
-/** WebSocket close reasons are limited to 123 bytes. */
-function closeReason(text: string): string {
-  return Buffer.byteLength(text) <= 123 ? text : `${text.slice(0, 110)}…`;
+/** WebSocket close reasons are limited to 123 bytes (UTF-8). */
+export function closeReason(text: string): string {
+  if (Buffer.byteLength(text) <= 123) {
+    return text;
+  }
+  let result = '';
+  for (const character of text) {
+    if (Buffer.byteLength(`${result}${character}…`) > 123) {
+      break;
+    }
+    result += character;
+  }
+  return `${result}…`;
 }
+
+/** Most a client may send before the VNC connection is up. */
+const MAX_PENDING = 1024 * 1024;
 
 /**
  * The desktop's VNC stream for noVNC in the web app: every WebSocket
@@ -37,7 +50,18 @@ export class DesktopGateway implements OnGatewayConnection {
   constructor(private readonly desktop: DesktopService) {}
 
   async handleConnection(client: WebSocket): Promise<void> {
+    try {
+      await this.connect(client);
+    } catch (error) {
+      // Nest does not wait for this: an error must not escape.
+      this.logger.error(`VNC stream failed: ${String(error)}`);
+      client.terminate();
+    }
+  }
+
+  private async connect(client: WebSocket): Promise<void> {
     const pending: Buffer[] = [];
+    let pendingBytes = 0;
     let vnc: Socket | null = null;
     let connected = false;
     let closed = false;
@@ -52,8 +76,11 @@ export class DesktopGateway implements OnGatewayConnection {
       const buffer = toBuffer(data);
       if (vnc && connected) {
         vnc.write(buffer);
+      } else if (pendingBytes + buffer.length > MAX_PENDING) {
+        client.terminate();
       } else {
         pending.push(buffer);
+        pendingBytes += buffer.length;
       }
     });
     client.once('close', () => {
