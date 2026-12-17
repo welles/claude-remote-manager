@@ -199,7 +199,11 @@ describe('review loop', () => {
       'Findings on other changes of the session do not count for the loop of alice/app#7, alice/lib#3',
     );
     expect(note).toContain(
-      "Automerge merges it once CI is green, whatever the others' findings",
+      'Automerge holds it until your turn is over: if the turn changes its clone',
+    );
+    // Held by a recheck (findings above nit elsewhere) without a fix.
+    expect(loopNote({ fix: [], done: [pull({})] }, true, true)).toContain(
+      'Automerge holds it until your turn is over',
     );
     expect(loopNote({ fix: [pull({})], done: [] }, false)).not.toContain(
       'other changes',

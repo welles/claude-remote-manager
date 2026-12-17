@@ -1448,6 +1448,20 @@ describe('ReviewsService', () => {
       expect(loopOf(app).state).toBe('review');
       expect(harness.hooks.reviewLoopHeld?.(session.id)).toBe(false);
       expect(harness.runner.reviews).toHaveLength(1);
+      const pauses = () =>
+        notices(session.id).filter((text) => text.includes('pauses')).length;
+      expect(pauses()).toBe(1);
+      // "Review now" counts for alice/app; the pause of alice/lib, whose
+      // clone has nothing to review, stays (no second notice).
+      await reviews.start(session.id);
+      harness.runner.reviews[1].finish({
+        output: { summary: null, findings: [] },
+      });
+      await waitFor(() => loopOf(app).state === 'done');
+      await waitFor(() => !harness.hooks.reviewBusy?.(session.id));
+      await flush();
+      expect(loopOf(library).paused).not.toBeNull();
+      expect(pauses()).toBe(1);
     });
 
     it('leaves a pull request of the loop without changes out of its rounds', async () => {

@@ -2200,7 +2200,8 @@ off by default, with what started the last run,
   once), or when its review was stopped; a finished review (e.g. "Review now") or the
   owner's next message lets it go on. It also pauses when a pull request with findings has
   no reviewable clone after the turn on them (no changes left, its diff cannot be read, or
-  no clone matches); only the owner's next message ends that pause. A loop pull request
+  no clone matches); only the owner's next message ends that pause ("Review now" too when
+  only the diff could not be read; a review that counts for other pull requests keeps it). A loop pull request
   whose clone has no changes takes part in no round. When a round satisfied all its pull
   requests but had findings above `nit` on other changes, the loop reviews again after the
   turn on them if a satisfied clone changed (that pull request goes back to `review`).

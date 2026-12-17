@@ -813,7 +813,11 @@ export class ReviewsService
       const note =
         loop?.kind === 'round' &&
         loop.result.fix.length + loop.result.done.length > 0
-          ? loopNote(loop.result, loop.others)
+          ? loopNote(
+              loop.result,
+              loop.others,
+              loop.result.fix.length > 0 || loop.othersAbove,
+            )
           : null;
       const findingsId = randomUUID();
       if (fixing || recheck) {
@@ -1148,12 +1152,13 @@ export class ReviewsService
       }
       if (before === 'stall' || before === 'empty') {
         const record = this.requireRecord(sessionId);
+        const empty = this.emptyReason(record, diff);
         this.pauseLoop(
           record,
           before === 'stall'
             ? 'Claude changed nothing after the findings of the last round'
-            : this.emptyReason(record, diff),
-          before === 'stall',
+            : empty.reason,
+          before === 'stall' || empty.reviewNowHelps,
         );
         return;
       }
@@ -1217,7 +1222,7 @@ export class ReviewsService
   private emptyReason(
     record: SessionRecord,
     diff: SessionDiffResponse,
-  ): string {
+  ): { reason: string; reviewNowHelps: boolean } {
     const reviewed = new Set(
       this.loopScope(record, diff).reviewed.map(cloneKey),
     );
@@ -1244,7 +1249,13 @@ export class ReviewsService
           `after the findings of the last round, the clone of ${name} has no changes left to review`,
         ];
       });
-    return reasons.join('; ');
+    return {
+      reason: reasons.join('; '),
+      // An unreadable diff may be read next time (e.g. a git lock).
+      reviewNowHelps: reasons.some((reason) =>
+        reason.includes('could not be read'),
+      ),
+    };
   }
 
   /**
@@ -1326,10 +1337,17 @@ export class ReviewsService
       }
       for (const pull of pulls) {
         // Also those outside the round: a pause and failures of the loop
-        // are the session's.
-        if (pull.reviewLoopPaused !== null || pull.reviewLoopFailures !== 0) {
+        // are the session's. Not one with findings whose clone the round
+        // could not review (the owner's message ends that pause).
+        const key = pullCloneKey(pull, diff);
+        const keep =
+          loopPhase(pull) === 'fix' && (key === null || !reviewed.has(key));
+        if (
+          (pull.reviewLoopPaused !== null && !keep) ||
+          pull.reviewLoopFailures !== 0
+        ) {
           this.records.updatePullRequest(pull.id, {
-            reviewLoopPaused: null,
+            ...(keep ? {} : { reviewLoopPaused: null }),
             reviewLoopFailures: 0,
           });
         }
