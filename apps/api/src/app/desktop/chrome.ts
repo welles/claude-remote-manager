@@ -146,8 +146,7 @@ export async function startChrome(
     chromeLaunchArguments(chrome, Object.keys(env), `crm-chrome-${Date.now()}`),
     env,
   );
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+  for (let waited = 0; waited < timeoutMs; waited += 250) {
     if (chromeRunning(chrome, host)) {
       return true;
     }

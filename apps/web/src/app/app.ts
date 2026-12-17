@@ -5,8 +5,10 @@ import {
   Injector,
   afterNextRender,
   computed,
+  effect,
   inject,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import {
@@ -134,12 +136,31 @@ export class App {
       }
     });
     addEventListener('online', () => void this.access.check());
-    inject(HttpClient)
-      .get<DesktopStatusDto>('/api/desktop')
-      .subscribe({
-        next: (status) => this.desktop.set(status.configured),
-        error: () => undefined,
+    // Whether to show the Desktop page; asked again after a failure once
+    // the server answers again (signed in again, back online).
+    const http = inject(HttpClient);
+    let desktopKnown = false;
+    let desktopLoading = false;
+    const loadDesktop = () => {
+      if (desktopKnown || desktopLoading) {
+        return;
+      }
+      desktopLoading = true;
+      http.get<DesktopStatusDto>('/api/desktop').subscribe({
+        next: (status) => {
+          desktopKnown = true;
+          desktopLoading = false;
+          this.desktop.set(status.configured);
+        },
+        error: () => (desktopLoading = false),
       });
+    };
+    effect(() => {
+      if (this.access.state() === 'ok') {
+        untracked(loadDesktop);
+      }
+    });
+    addEventListener('online', loadDesktop);
     const subscription = this.router.events.subscribe((event) => {
       if (event instanceof NavigationEnd) {
         this.url.set(event.urlAfterRedirects);

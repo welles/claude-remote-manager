@@ -348,6 +348,19 @@ export function withChrome(options: Sdk.Options): Sdk.Options {
   return { ...options, extraArgs: { ...options.extraArgs, chrome: null } };
 }
 
+/**
+ * Whether a session gets Claude in Chrome: when it is on and Chrome runs
+ * on the desktop (started if needed); without Chrome the session starts
+ * without it (see DesktopService.ensureChrome). Exported for tests.
+ */
+export async function claudeInChrome(
+  desktop?: Pick<DesktopService, 'chromeEnabled' | 'ensureChrome'>,
+): Promise<boolean> {
+  return (
+    desktop?.chromeEnabled === true && (await desktop.ensureChrome()) === null
+  );
+}
+
 /** Builds the SDK options for a session. Exported for tests. */
 export function buildQueryOptions(
   options: AgentStartOptions,
@@ -489,12 +502,7 @@ export class SdkAgentRunner implements AgentRunner {
     };
     push(firstMessage);
     const stderr: string[] = [];
-    // Claude in Chrome needs Chrome running on the desktop; when it cannot
-    // be started the session starts without it (see
-    // DesktopService.ensureChrome).
-    const chrome =
-      this.desktop?.chromeEnabled === true &&
-      (await this.desktop.ensureChrome()) === null;
+    const chrome = await claudeInChrome(this.desktop);
     const queryOptions = buildQueryOptions(
       options,
       this.config,
