@@ -69,7 +69,9 @@ export function chromeRunning(
     return false;
   }
   const command = host.command(Number(match[2]));
-  return command !== null && /chrom/i.test(command);
+  // Chrome's browser process is `chrome` (its binary); a reused pid of a
+  // crashpad handler, chromedriver or Chromium is not.
+  return command === 'chrome';
 }
 
 /** Valid names of environment variables for `systemd-run --setenv`. */
