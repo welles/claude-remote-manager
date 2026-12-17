@@ -12,7 +12,7 @@ import { AgentReviewRefused, type AgentAccount } from '../agent/agent-runner';
 import { accounts, usageRecords as usageTable } from '../db/schema';
 import { SessionEventRepository } from '../sessions/session-event.repository';
 import { SessionDiffService } from '../diffs/session-diff.service';
-import { commitFile } from '../git/testing/git-fixtures';
+import { commitFile, git } from '../git/testing/git-fixtures';
 import {
   FakeAgentRunner,
   FakeTranscriptReader,
@@ -1263,6 +1263,28 @@ describe('ReviewsService', () => {
         paused: null,
       });
       expect(loopOf(app)).toEqual({ state: 'done', round: 2, paused: null });
+    });
+
+    it('pauses when the clone with findings has nothing left to review', async () => {
+      const session = await idleSession();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      const id = loopPull(session.id);
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      harness.runner.reviews[0].finish({
+        output: { summary: null, findings: [finding] },
+      });
+      await waitFor(() => findingMessages().length === 1);
+      expect(loopOf(id).state).toBe('fix');
+      // The fixing turn reverts the change.
+      await waitFor(() => harness.service.get(session.id).status === 'running');
+      await git(session.cwd, 'reset', '--hard', 'HEAD~1');
+      harness.runner.last.emit(resultMessage(10, 0.01));
+      await waitFor(() => loopOf(id).paused !== null);
+      expect(loopOf(id).paused).toBe(
+        'after the findings of the last round, the clone of alice/app#7 has no changes left to review',
+      );
+      expect(harness.runner.reviews).toHaveLength(1);
     });
 
     it('leaves a pull request of the loop without changes out of its rounds', async () => {

@@ -962,12 +962,11 @@ export class ReviewsService
       // reviewer (which may take a while, see `start`).
       const wanted = (
         record: SessionRecord | undefined,
-      ): ReviewTrigger | 'stall' | null => {
+      ): ReviewTrigger | 'stall' | 'empty' | null => {
         if (
           this.stopped ||
           !record ||
           !this.reviewable(record) ||
-          changedRepositories(diff).length === 0 ||
           // A turn started meanwhile: the review follows its end.
           !this.isTurnOver(this.sessions.get(sessionId))
         ) {
@@ -980,16 +979,27 @@ export class ReviewsService
         const reviewable = new Set(
           this.loopScope(record, diff).reviewed.map(cloneKey),
         );
-        const loop = pulls.some(
+        const inScope = (pull: PullRequestRecord) => {
+          const key = pullCloneKey(pull, diff);
+          return key !== null && reviewable.has(key);
+        };
+        const paused = pulls.some(
           (pull) =>
             pull.reviewLoopPaused !== null || pull.automergeHeldAt !== null,
-        )
+        );
+        if (
+          !paused &&
+          !this.findingsPending.has(sessionId) &&
+          pulls.some((pull) => loopPhase(pull) === 'fix' && !inScope(pull))
+        ) {
+          // Its findings were taken up, but its clone has nothing left to
+          // review (reverted, or its diff failed): the owner decides.
+          return 'empty';
+        }
+        const loop = paused
           ? 'wait'
           : loopDecision(
-              pulls.filter((pull) => {
-                const key = pullCloneKey(pull, diff);
-                return key !== null && reviewable.has(key);
-              }),
+              pulls.filter(inScope),
               pullFingerprint,
               this.findingsPending.has(sessionId),
             );
@@ -1005,15 +1015,27 @@ export class ReviewsService
           return null;
         }
         return record.reviewMode === 'turn' &&
+          changedRepositories(diff).length > 0 &&
           record.reviewedDiff !== fingerprint
           ? 'auto'
           : null;
       };
       const before = wanted(this.records.get(sessionId));
-      if (before === 'stall') {
+      if (before === 'stall' || before === 'empty') {
+        const record = this.requireRecord(sessionId);
         this.pauseLoop(
-          this.requireRecord(sessionId),
-          'Claude changed nothing after the findings of the last round',
+          record,
+          before === 'stall'
+            ? 'Claude changed nothing after the findings of the last round'
+            : `after the findings of the last round, the clone of ${loopNames(
+                loopPullRequests(record).filter(
+                  (pull) =>
+                    loopPhase(pull) === 'fix' &&
+                    !this.loopScope(record, diff).reviewed.some(
+                      (clone) => cloneKey(clone) === pullCloneKey(pull, diff),
+                    ),
+                ),
+              )} has no changes left to review`,
         );
         return;
       }
@@ -1023,7 +1045,7 @@ export class ReviewsService
       const choice = await this.choose(this.requireRecord(sessionId));
       const current = this.records.get(sessionId);
       const trigger = wanted(current);
-      if (!current || !trigger || trigger === 'stall') {
+      if (!current || !trigger || trigger === 'stall' || trigger === 'empty') {
         return;
       }
       this.launch(
