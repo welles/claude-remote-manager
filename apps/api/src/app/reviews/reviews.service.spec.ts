@@ -179,7 +179,7 @@ describe('ReviewsService', () => {
       durationMs: 4000,
       usage: expect.objectContaining({ inputTokens: 1000, costUsd: 0.5 }),
     });
-    expect(finished.findings).toEqual([finding]);
+    expect(finished.findings).toEqual([{ ...finding, branch: null }]);
     // The findings went to Claude as the app's message, with context.
     await waitFor(() => findingMessages().length === 1);
     const message = findingMessages()[0];
@@ -973,7 +973,7 @@ describe('ReviewsService', () => {
       });
       await waitFor(() => findingMessages().length === 1);
       expect(findingMessages()[0].text).toContain(
-        'round 1 of the review loop the user turned on for alice/app#7',
+        'round of the review loop the user turned on for alice/app#7 (round 1)',
       );
       expect(loopOf(id)).toEqual({ state: 'fix', round: 1, paused: null });
       expect(satisfied).toBeGreaterThan(0);
@@ -1176,12 +1176,73 @@ describe('ReviewsService', () => {
       await waitFor(() =>
         harness.runner.runs.some((run) =>
           run.sent.some((message) =>
-            message.text.includes('round 1 of the review loop'),
+            message.text.includes('alice/app#7 (round 1)'),
           ),
         ),
       );
       await flush();
       expect(loopOf(id).paused).toBeNull();
+    });
+
+    it("reviews only the loop's clones, gives the rest as context and lets findings elsewhere not hold it", async () => {
+      const lib = await harness.addRepository('alice', 'lib');
+      const created = await harness.service.create({
+        prompt: 'Work',
+        repositories: [{ repositoryId }, { repositoryId: lib.id }],
+      });
+      await harness.prepared(created.id);
+      harness.runner.last.emit(resultMessage(10, 0.01));
+      await waitFor(
+        () => harness.service.get(created.id).waitingFor === 'message',
+      );
+      const session = harness.service.get(created.id);
+      const libPath = session.directories.find(
+        (directory) => directory.repository?.id === lib.id,
+      )?.path;
+      expect(libPath).toBeDefined();
+      await commitFile(session.cwd, 'work.txt', 'one');
+      await commitFile(libPath as string, 'lib.txt', 'library change');
+      const id = loopPull(session.id);
+      harness.hooks.reviewLoopChanged?.(session.id);
+      await waitFor(() => harness.runner.reviews.length === 1);
+      const prompt = harness.runner.reviews[0].options.prompt;
+      expect(prompt.indexOf('## alice/app\n')).toBeGreaterThan(-1);
+      expect(prompt.indexOf('## Context: alice/lib\n')).toBeGreaterThan(
+        prompt.indexOf('# Context only'),
+      );
+      expect(prompt.indexOf('+library change')).toBeGreaterThan(
+        prompt.indexOf('# Context only'),
+      );
+      const started = reviewEvents(session.id, 'review.started')[0];
+      expect(started.repositories).toEqual(['alice/app']);
+      expect(started.contextRepositories).toEqual(['alice/lib']);
+      expect(started.fileCount).toBe(1);
+      // A finding on the context counts for no pull request.
+      harness.runner.reviews[0].finish({
+        output: {
+          summary: null,
+          findings: [
+            { ...finding, repository: 'alice/lib', file: 'lib.txt' },
+            nit,
+          ],
+        },
+      });
+      await waitFor(() => loopOf(id).state === 'done');
+      expect(loopOf(id)).toEqual({ state: 'done', round: 1, paused: null });
+      await waitFor(() => findingMessages().length === 1);
+      const text = findingMessages()[0].text;
+      expect(text).toContain(
+        'satisfies the review loop of alice/app#7 (round 1)',
+      );
+      expect(text).toContain(
+        'Findings on other changes of the session do not count for the loop of alice/app#7',
+      );
+      expect(notices(session.id).join('\n')).toContain(
+        'alice/app#7 is satisfied after round 1: only 1 nit',
+      );
+      // A review of everything ("Review now") does not mark the context as
+      // reviewed by the loop's: Claude may still ask for one.
+      expect(harness.sessions.get(session.id)?.reviewedDiff ?? null).toBeNull();
     });
 
     it('leaves a round stopped by a shutdown alone and resumes the loops after a restart', async () => {

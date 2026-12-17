@@ -104,8 +104,15 @@ export type ReviewItem = Extract<ConversationItem, { kind: 'review' }>;
       {{ review.model ?? 'default model' }} · effort {{ effortLabel() }} ·
       {{ review.fileCount }}
       {{ review.fileCount === 1 ? 'file' : 'files' }}
-      @if (review.repositories.length > 1) {
+      @if (
+        review.repositories.length > 1 || review.contextRepositories.length > 0
+      ) {
         in {{ review.repositories.join(', ') }}
+      }
+      @if (review.contextRepositories.length > 0) {
+        <span data-testid="review-context">
+          (context: {{ review.contextRepositories.join(', ') }})</span
+        >
       }
       @if (review.durationMs !== null) {
         · {{ review.durationMs / 1000 | number: '1.0-0' }} s

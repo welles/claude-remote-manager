@@ -1,17 +1,23 @@
 import type {
+  RepositoryDiff,
   ReviewFinding,
   ReviewLoopPhase,
+  SessionDiffResponse,
 } from '@claude-remote-manager/shared-types';
 import type {
   PullRequestRecord,
   SessionRecord,
 } from '../sessions/session.repository';
+import { changedRepositories, cloneKey } from './review-prompt';
 
 /**
  * The review loop of a session's pull requests (switch "Review loop", see
  * `PrAutomationService.update`): independent reviews repeat until one finds
- * nothing above `nit`. A loop on for several pull requests of a session is
- * one loop: the reviews are of the session's whole diff.
+ * nothing above `nit`. A round of the loop reviews the clones of the pull
+ * requests whose loop is on (one review for all of them), with the
+ * session's other changes as context only; each pull request counts the
+ * findings on its own clone (its round, its state). Pauses (the owner's
+ * question, a stall, failed reviews) hold the session's loop as a whole.
  */
 
 /** Failed reviews of the loop in a row before it pauses. */
@@ -40,7 +46,7 @@ export type LoopDecision = 'review' | 'stall' | 'wait' | null;
 
 export function loopDecision(
   pulls: PullRequestRecord[],
-  fingerprint: string,
+  fingerprint: (pull: PullRequestRecord) => string,
   findingsPending: boolean,
 ): LoopDecision {
   if (pulls.length === 0) {
@@ -63,7 +69,7 @@ export function loopDecision(
   if (findingsPending) {
     return 'wait';
   }
-  return fixing.some((pull) => pull.reviewLoopDiff !== fingerprint)
+  return fixing.some((pull) => pull.reviewLoopDiff !== fingerprint(pull))
     ? 'review'
     : 'stall';
 }
@@ -81,17 +87,106 @@ export function loopNames(pulls: PullRequestRecord[]): string {
 }
 
 /**
- * What Claude is told with the findings of a round that does not satisfy
- * the loop (after the usual findings message).
+ * The clone of a pull request in a session diff (its repository and head
+ * branch; the only clone of its repository if none has that branch), its
+ * key or `null` when the diff has none.
  */
-export function loopFixNote(names: string, round: number): string {
-  return `This review is round ${round} of the review loop the user turned on for ${names}. Fix the findings that hold (low ones too), verify, commit and push the session branch. Do not call request_review: the loop reviews again by itself once your turn is over, until a review finds nothing above "nit"; then automerge merges once CI is green. If a finding needs the user's decision, call request_owner_decision with your question and end your turn: the loop waits for their answer.`;
+export function pullCloneKey(
+  pull: Pick<PullRequestRecord, 'repositoryId' | 'headBranch'>,
+  diff: SessionDiffResponse,
+): string | null {
+  const clones = diff.repositories.filter(
+    (repository) => repository.repositoryId === pull.repositoryId,
+  );
+  const clone =
+    clones.find((repository) => repository.branch === pull.headBranch) ??
+    (clones.length === 1 ? clones[0] : undefined);
+  return clone ? cloneKey(clone) : null;
 }
 
 /**
- * What Claude is told with the findings of a round that satisfies the
- * loop: only nits are left.
+ * The changed clone a finding is about (by the repository and branch the
+ * reviewer named), its key or `null` when it names none or it is not
+ * clear which.
  */
-export function loopDoneNote(names: string, round: number): string {
-  return `This review satisfies the review loop of ${names} (round ${round}): only nits are left. Fix those that fit, verify, commit and push the session branch; leave the rest and say briefly why. No further review follows, and automerge merges once CI is green: do not call request_review or merge_pull_request for it.`;
+export function findingCloneKey(
+  finding: ReviewFinding,
+  repositories: RepositoryDiff[],
+): string | null {
+  if (!finding.repository) {
+    return null;
+  }
+  const named = finding.repository.toLowerCase();
+  const clones = repositories.filter(
+    (repository) => repository.repository.toLowerCase() === named,
+  );
+  const clone =
+    clones.length === 1
+      ? clones[0]
+      : clones.find(
+          (repository) =>
+            finding.branch != null && repository.branch === finding.branch,
+        );
+  return clone ? cloneKey(clone) : null;
+}
+
+/**
+ * The findings of a review that count for the loop of the clone `key` (one
+ * it reviewed): those on that clone, and those it cannot place on a clone
+ * (to be safe). Findings on other clones, also on the context, do not.
+ */
+export function findingsFor(
+  key: string,
+  findings: ReviewFinding[],
+  diff: SessionDiffResponse,
+): ReviewFinding[] {
+  const repositories = changedRepositories(diff);
+  return findings.filter((finding) => {
+    const clone = findingCloneKey(finding, repositories);
+    return clone === null || clone === key;
+  });
+}
+
+/** What a round did to the loop of each of its pull requests. */
+export interface LoopRoundResult {
+  /** Findings above `nit` on their clone: Claude fixes them. */
+  fix: PullRequestRecord[];
+  /** At most nits on their clone: satisfied. */
+  done: PullRequestRecord[];
+}
+
+/** `owner/name#12 (round 3)`, the round as stored. */
+export function loopRoundNames(pulls: PullRequestRecord[]): string {
+  return pulls
+    .map(
+      (pull) =>
+        `${pull.repositoryName}#${pull.number} (round ${pull.reviewLoopRound})`,
+    )
+    .join(', ');
+}
+
+/**
+ * What Claude is told with the findings of a round of the loop (after the
+ * usual findings message): the pull requests whose findings it fixes, and
+ * those the round satisfied (only nits left on them).
+ */
+export function loopNote(result: LoopRoundResult, others: boolean): string {
+  const notes: string[] = [];
+  const all = [...result.fix, ...result.done];
+  if (result.fix.length > 0) {
+    notes.push(
+      `This review is a round of the review loop the user turned on for ${loopRoundNames(result.fix)}. Fix the findings on ${result.fix.length === 1 ? 'its changes' : 'their changes'} that hold (low ones too), verify, commit and push. Do not call request_review: the loop reviews again by itself once your turn is over, until a review finds nothing above "nit"; then automerge merges once CI is green. If a finding needs the user's decision, call request_owner_decision with your question and end your turn: the loop waits for their answer.`,
+    );
+  }
+  if (result.done.length > 0) {
+    notes.push(
+      `This review satisfies the review loop of ${loopRoundNames(result.done)}: nothing above "nit" is left on ${result.done.length === 1 ? 'its changes' : 'their changes'}. Fix the nits that fit, verify, commit and push; leave the rest and say briefly why. No further review follows for ${result.done.length === 1 ? 'it' : 'them'}, and automerge merges once CI is green: do not call request_review or merge_pull_request for it.`,
+    );
+  }
+  if (all.length > 0 && others) {
+    notes.push(
+      `Findings on other changes of the session do not count for the loop of ${loopNames(all)}; handle them as usual.`,
+    );
+  }
+  return notes.join('\n\n');
 }

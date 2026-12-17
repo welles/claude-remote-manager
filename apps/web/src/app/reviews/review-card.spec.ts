@@ -21,6 +21,7 @@ const item = (overrides: Partial<ReviewItem> = {}): ReviewItem => ({
   effort: 'high',
   fileCount: 3,
   repositories: ['alice/app'],
+  contextRepositories: [],
   outcome: null,
   summary: null,
   findings: [],
@@ -69,6 +70,16 @@ describe('ReviewCard', () => {
     const request = http.expectOne('/api/sessions/s1/review');
     expect(request.request.method).toBe('DELETE');
     request.flush(null);
+  });
+
+  it('names the repositories given only as context', () => {
+    expect(render(item()).text('review-context')).toEqual([]);
+    const { text } = render(
+      item({ trigger: 'loop', contextRepositories: ['alice/lib'] }),
+    );
+    expect(text('review-meta')[0]).toContain(
+      '3 files in alice/app (context: alice/lib)',
+    );
   });
 
   it('shows the findings and that they went to Claude', () => {

@@ -2178,7 +2178,13 @@ off by default, with what started the last run,
   are worked off by autofix first (see [Automerge](#automerge)).
 - **Review loop** (turns automerge and autofix on with it; either off turns it off): for a
   pull request the owner is content with. Independent reviews (see
-  [Independent review](#independent-review)) of the session's diff repeat, trigger `loop`:
+  [Independent review](#independent-review)) repeat, trigger `loop`. A round reviews only
+  the clones of the pull requests whose loop is on (one review for all of them); the
+  session's other changes go along as patches marked as context only, with no findings
+  expected on them. The reviewer names repository and branch per finding, and each pull
+  request counts only the findings on its own clone (plus those it cannot place), with its
+  own round, state and clone fingerprint: a finding in another repository does not hold it
+  up. Rounds run:
   the first round once the turn is over after switching on, the next one after each turn
   that took up a round's findings and changed the diff. A round with findings above `nit`
   (the reviewer's fourth, lowest severity: rare edge cases and cosmetics) goes to Claude as

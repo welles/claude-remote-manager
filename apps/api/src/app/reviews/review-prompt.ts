@@ -38,7 +38,15 @@ export const REVIEW_SCHEMA: Record<string, unknown> = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['severity', 'repository', 'file', 'line', 'title', 'detail'],
+        required: [
+          'severity',
+          'repository',
+          'branch',
+          'file',
+          'line',
+          'title',
+          'detail',
+        ],
         properties: {
           severity: {
             type: 'string',
@@ -49,6 +57,10 @@ export const REVIEW_SCHEMA: Record<string, unknown> = {
           repository: {
             type: ['string', 'null'],
             description: 'owner/name of the repository, as listed.',
+          },
+          branch: {
+            type: ['string', 'null'],
+            description: "The clone's branch, as listed.",
           },
           file: {
             type: ['string', 'null'],
@@ -122,15 +134,47 @@ export function changedRepositories(
 }
 
 /**
- * Fingerprint of what a session diff contains: auto-review starts again
- * only when it changed. Covers only the content of every file's change
- * (the lines of its hunks where the diff has them, else its line counts),
- * not commits or line numbers: committing or rebasing reviewed changes
- * does not count as a change.
+ * Key of a clone in a session diff: a session may have several clones of
+ * one repository (on different branches).
  */
-export function diffFingerprint(diff: SessionDiffResponse): string {
+export function cloneKey(clone: {
+  repositoryId: string;
+  branch: string | null;
+}): string {
+  return JSON.stringify([clone.repositoryId, clone.branch]);
+}
+
+/**
+ * What a review covers: the clones whose changes it reviews, and the
+ * other changed clones of the session, given only as context (a review of
+ * the review loop reviews the clones of its pull requests).
+ */
+export interface ReviewScope {
+  reviewed: RepositoryDiff[];
+  context: RepositoryDiff[];
+}
+
+/**
+ * The scope of a review of `diff`: the changed clones with a key in
+ * `keys` are reviewed, the others are context; `null` reviews them all.
+ */
+export function reviewScope(
+  diff: SessionDiffResponse,
+  keys: ReadonlySet<string> | null = null,
+): ReviewScope {
+  const changed = changedRepositories(diff);
+  if (keys === null) {
+    return { reviewed: changed, context: [] };
+  }
+  return {
+    reviewed: changed.filter((repository) => keys.has(cloneKey(repository))),
+    context: changed.filter((repository) => !keys.has(cloneKey(repository))),
+  };
+}
+
+function fingerprintOf(repositories: RepositoryDiff[]): string {
   const hash = createHash('sha256');
-  for (const repository of diff.repositories) {
+  for (const repository of repositories) {
     hash.update(
       JSON.stringify([
         repository.repositoryId,
@@ -156,16 +200,58 @@ export function diffFingerprint(diff: SessionDiffResponse): string {
 }
 
 /**
+ * Fingerprint of what a session diff contains: auto-review starts again
+ * only when it changed. Covers only the content of every file's change
+ * (the lines of its hunks where the diff has them, else its line counts),
+ * not commits or line numbers: committing or rebasing reviewed changes
+ * does not count as a change.
+ */
+export function diffFingerprint(diff: SessionDiffResponse): string {
+  return fingerprintOf(diff.repositories);
+}
+
+/**
+ * Fingerprint of one clone's changes in a session diff (as
+ * {@link diffFingerprint}); a clone the diff does not have has that of no
+ * changes.
+ */
+export function cloneFingerprint(
+  diff: SessionDiffResponse,
+  key: string,
+): string {
+  return fingerprintOf(
+    diff.repositories.filter((repository) => cloneKey(repository) === key),
+  );
+}
+
+/** `owner/name`, with the branch when the session has several clones of it. */
+function sectionName(
+  repository: RepositoryDiff,
+  all: RepositoryDiff[],
+): string {
+  const twins = all.filter(
+    (other) => other.repositoryId === repository.repositoryId,
+  ).length;
+  return twins > 1
+    ? `${repository.repository} (branch ${repository.branch ?? 'unknown'})`
+    : repository.repository;
+}
+
+/**
  * The reviewer's task: the repositories with their changes, as patches
  * within {@link REVIEW_PATCH_BUDGET}; files beyond it (or left out of the
- * session diff) are named so the reviewer reads them in the clone.
+ * session diff) are named so the reviewer reads them in the clone. The
+ * changes of the scope's context follow those to review, with what is
+ * left of the budget, marked as context only.
  */
 export function reviewPrompt(
   diff: SessionDiffResponse,
   budget = REVIEW_PATCH_BUDGET,
+  scope: ReviewScope = reviewScope(diff),
 ): string {
   let left = budget;
-  const sections = changedRepositories(diff).map((repository) => {
+  const all = [...scope.reviewed, ...scope.context];
+  const section = (repository: RepositoryDiff, context: boolean) => {
     const comparison = repository.comparison
       ? `${repository.comparison.basis === 'merge_base' ? `merge base with ${repository.comparison.ref ?? repository.baseBranch ?? 'the base branch'}` : 'the commit the branch started at'} (${repository.comparison.commit.slice(0, 12)})`
       : 'its base';
@@ -184,30 +270,45 @@ export function reviewPrompt(
     }
     const beyond = repository.fileCount - repository.files.length;
     return [
-      `## ${repository.repository}`,
+      `## ${context ? 'Context: ' : ''}${sectionName(repository, all)}`,
       `Clone: ${repository.path} (branch ${repository.branch ?? 'unknown'}), compared against ${comparison}; uncommitted and new files included. ${repository.fileCount} changed files, +${repository.additions} -${repository.deletions}.`,
       ...(patches.length > 0 ? ['```diff', ...patches, '```'] : []),
       ...(unshown.length > 0 || beyond > 0
         ? [
-            'Changed files whose patch is not included (too large); read their current content in the clone:',
+            `Changed files whose patch is not included (too large); read their current content in the clone${context ? ' if you need them' : ''}:`,
             ...unshown,
             ...(beyond > 0 ? [`- and ${beyond} more files`] : []),
           ]
         : []),
     ].join('\n');
-  });
+  };
+  const reviewed = scope.reviewed.map((repository) =>
+    section(repository, false),
+  );
+  const context = scope.context.map((repository) => section(repository, true));
   return [
-    'Review the changes of this session below. The patches show the working tree against the base of each repository. Read files in the clones for context as needed.',
+    scope.context.length === 0
+      ? 'Review the changes of this session below. The patches show the working tree against the base of each repository. Read files in the clones for context as needed.'
+      : `Review the changes of ${scope.reviewed.length === 1 ? 'the repository' : 'the repositories'} below (the pull ${scope.reviewed.length === 1 ? 'request' : 'requests'} under review). The patches show the working tree against the base of each repository. Read files in the clones for context as needed.`,
     '',
-    ...sections,
+    ...reviewed,
+    ...(context.length > 0
+      ? [
+          '',
+          '# Context only: other changes of this session',
+          'The session also changed the repositories below, for other pull requests. They are given only so you understand the changes under review (for example an API they use). Do not review them and report no findings on them; if one of them breaks the changes under review, report that on the changes under review.',
+          '',
+          ...context,
+        ]
+      : []),
     '',
     'Answer with your findings in the requested JSON format.',
   ].join('\n');
 }
 
-/** Number of changed files over all repositories. */
-export function changedFileCount(diff: SessionDiffResponse): number {
-  return changedRepositories(diff).reduce(
+/** Number of changed files over the repositories to review. */
+export function changedFileCount(scope: ReviewScope): number {
+  return scope.reviewed.reduce(
     (sum, repository) => sum + repository.fileCount,
     0,
   );
@@ -252,6 +353,7 @@ export function parseReviewOutput(
       return {
         severity,
         repository: text(entry['repository'], 200) || null,
+        branch: text(entry['branch'], 300) || null,
         file: text(entry['file'], 1000) || null,
         line:
           typeof line === 'number' && Number.isInteger(line) && line > 0
@@ -302,6 +404,7 @@ export function findingsContext(
           number: String(index + 1),
           severity: finding.severity,
           ...(finding.repository ? { repository: finding.repository } : {}),
+          ...(finding.branch ? { branch: finding.branch } : {}),
           ...(finding.file ? { file: finding.file } : {}),
           ...(finding.line !== null ? { line: String(finding.line) } : {}),
         },

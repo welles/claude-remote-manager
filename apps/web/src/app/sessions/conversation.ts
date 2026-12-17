@@ -138,6 +138,8 @@ export type ConversationItem =
       effort: ReviewEffort;
       fileCount: number;
       repositories: string[];
+      /** Other changed repositories, given only as context. */
+      contextRepositories: string[];
       outcome: ReviewOutcome | null;
       summary: string | null;
       findings: ReviewFinding[];
@@ -622,6 +624,7 @@ export function applyEvent(
           effort: event.effort,
           fileCount: event.fileCount,
           repositories: event.repositories,
+          contextRepositories: event.contextRepositories ?? [],
           outcome: null,
           summary: null,
           findings: [],

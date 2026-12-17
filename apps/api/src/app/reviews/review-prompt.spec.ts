@@ -5,6 +5,8 @@ import type {
 } from '@claude-remote-manager/shared-types';
 import { formatUntrustedContext } from '../agent/untrusted-context';
 import {
+  cloneFingerprint,
+  cloneKey,
   diffFingerprint,
   findingsContext,
   findingsMessage,
@@ -12,6 +14,7 @@ import {
   parseReviewOutput,
   reviewerInstructions,
   reviewPrompt,
+  reviewScope,
 } from './review-prompt';
 
 const file = (
@@ -33,7 +36,10 @@ const file = (
   content,
 });
 
-const repository = (files: SessionDiffFile[]): RepositoryDiff => ({
+const repository = (
+  files: SessionDiffFile[],
+  clone: Partial<RepositoryDiff> = {},
+): RepositoryDiff => ({
   repositoryId: 'r1',
   repository: 'alice/app',
   path: '/sessions/s/alice/app',
@@ -53,6 +59,7 @@ const repository = (files: SessionDiffFile[]): RepositoryDiff => ({
   fileCount: files.length,
   additions: files.reduce((sum, entry) => sum + entry.additions, 0),
   deletions: 0,
+  ...clone,
 });
 
 const diff = (files: SessionDiffFile[]): SessionDiffResponse => ({
@@ -88,6 +95,94 @@ describe('reviewPrompt', () => {
     expect(prompt).not.toContain('+++ big.ts');
     expect(prompt).toContain('- big.ts (modified, +1 -0)');
     expect(prompt).toContain('- huge.ts (modified, +0 -0)');
+  });
+});
+
+describe('review scope', () => {
+  const session: SessionDiffResponse = {
+    ...diff([]),
+    repositories: [
+      repository([file('src/a.ts', ['+const a = 1;'])]),
+      repository([file('lib/b.ts', ['+export const b = 2;'])], {
+        repositoryId: 'r2',
+        repository: 'alice/lib',
+        path: '/sessions/s/alice/lib',
+      }),
+      repository([file('src/c.ts', ['+const c = 3;'])], {
+        path: '/sessions/s/alice/app-2',
+        branch: 'claude/s-2',
+      }),
+      repository([], { repositoryId: 'r3', repository: 'alice/empty' }),
+    ],
+  };
+  const [app, lib, app2] = session.repositories;
+
+  it('reviews all changed clones without keys, else those keys and the rest as context', () => {
+    expect(reviewScope(session)).toEqual({
+      reviewed: [app, lib, app2],
+      context: [],
+    });
+    expect(reviewScope(session, new Set([cloneKey(app)]))).toEqual({
+      reviewed: [app],
+      context: [lib, app2],
+    });
+  });
+
+  it('gives the context after the changes under review and asks for no findings on it', () => {
+    const prompt = reviewPrompt(
+      session,
+      undefined,
+      reviewScope(session, new Set([cloneKey(app)])),
+    );
+    expect(prompt).toContain(
+      'Review the changes of the repository below (the pull request under review).',
+    );
+    // Two clones of alice/app: named with their branch.
+    const reviewed = prompt.indexOf('## alice/app (branch claude/s)\n');
+    const context = prompt.indexOf('# Context only');
+    expect(reviewed).toBeGreaterThan(-1);
+    expect(context).toBeGreaterThan(reviewed);
+    expect(prompt.indexOf('+const a = 1;')).toBeLessThan(context);
+    expect(prompt).toContain('report no findings on them');
+    expect(prompt).toContain('## Context: alice/lib\n');
+    expect(prompt).toContain('## Context: alice/app (branch claude/s-2)');
+    expect(prompt.indexOf('+export const b = 2;')).toBeGreaterThan(context);
+    expect(prompt).not.toContain('alice/empty');
+  });
+
+  it('fills the budget with the changes under review first', () => {
+    const prompt = reviewPrompt(
+      session,
+      100,
+      reviewScope(session, new Set([cloneKey(lib)])),
+    );
+    expect(prompt).toContain('+export const b = 2;');
+    expect(prompt).not.toContain('+const a = 1;');
+    expect(prompt).toContain('- src/a.ts (modified, +1 -0)');
+  });
+
+  it('fingerprints each clone on its own', () => {
+    const changed: SessionDiffResponse = {
+      ...session,
+      repositories: [
+        session.repositories[0],
+        repository([file('lib/b.ts', ['+export const b = 3;'])], {
+          repositoryId: 'r2',
+          repository: 'alice/lib',
+          path: '/sessions/s/alice/lib',
+        }),
+        ...session.repositories.slice(2),
+      ],
+    };
+    expect(cloneFingerprint(changed, cloneKey(app))).toBe(
+      cloneFingerprint(session, cloneKey(app)),
+    );
+    expect(cloneFingerprint(changed, cloneKey(lib))).not.toBe(
+      cloneFingerprint(session, cloneKey(lib)),
+    );
+    expect(cloneFingerprint(session, cloneKey(app))).not.toBe(
+      cloneFingerprint(session, cloneKey(app2)),
+    );
   });
 });
 
@@ -127,6 +222,7 @@ describe('parseReviewOutput', () => {
           title: 'Bad',
           detail: 'd',
           repository: 'alice/app',
+          branch: 'claude/s',
         },
         { severity: 'high', title: '  ', detail: 'no title' },
         'not an object',
@@ -138,6 +234,7 @@ describe('parseReviewOutput', () => {
         {
           severity: 'high',
           repository: 'alice/app',
+          branch: 'claude/s',
           file: null,
           line: null,
           title: 'Bad',
@@ -146,6 +243,7 @@ describe('parseReviewOutput', () => {
         {
           severity: 'medium',
           repository: null,
+          branch: null,
           file: null,
           line: null,
           title: 'Unknown severity',
@@ -154,6 +252,7 @@ describe('parseReviewOutput', () => {
         {
           severity: 'low',
           repository: null,
+          branch: null,
           file: 'a.ts',
           line: 3,
           title: 'Minor',
