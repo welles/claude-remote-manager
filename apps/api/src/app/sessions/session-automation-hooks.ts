@@ -105,6 +105,13 @@ export class SessionAutomationHooks {
   reviewBusy: ((sessionId: string) => boolean) | null = null;
 
   /**
+   * Whether the session's review loop sent findings and has not decided
+   * since the turn on them: satisfied pull requests wait too (that turn
+   * may have changed their clones, see `ReviewsService`).
+   */
+  reviewLoopHeld: ((sessionId: string) => boolean) | null = null;
+
+  /**
    * The tool `request_review`: Claude asks for an independent review of
    * the session's changes. Returns what Claude is told; throws when it is
    * refused (mode off, a review runs, nothing new to review).

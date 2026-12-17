@@ -286,11 +286,21 @@ const DECIDING_REVIEW_STATES = new Set([
 
 /**
  * What a pull request's review loop keeps automerge waiting for, `null`
- * when it does not (off, or satisfied).
+ * when it does not (off, or satisfied). `held`: the loop sent findings and
+ * has not decided since the turn on them (a satisfied pull request waits
+ * for that too).
  */
-export function reviewLoopWaiting(pull: PullRequestRecord): string | null {
-  if (!pull.reviewLoop || !pull.automerge || pull.reviewLoopState === 'done') {
+export function reviewLoopWaiting(
+  pull: PullRequestRecord,
+  held = false,
+): string | null {
+  if (!pull.reviewLoop || !pull.automerge) {
     return null;
+  }
+  if (pull.reviewLoopState === 'done') {
+    return held
+      ? 'the review loop looks at the changes of the turn on its findings'
+      : null;
   }
   if (pull.reviewLoopPaused) {
     return `the review loop pauses: ${pull.reviewLoopPaused}`;
@@ -1231,7 +1241,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         if (
           pull.mergeConflict === true &&
           !pull.automergeHeldAt &&
-          !reviewLoopWaiting(pull) &&
+          !reviewLoopWaiting(pull, this.loopHeld(pull)) &&
           pull.mergeQueuedSha !== pull.headSha
         ) {
           // Shown meanwhile: GitHub would refuse the merge.
@@ -1258,7 +1268,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       // In the merge queue: GitHub merges it, nothing to tell or merge.
       triggers.ready = false;
     }
-    const loopWaiting = reviewLoopWaiting(pull);
+    const loopWaiting = reviewLoopWaiting(pull, this.loopHeld(pull));
     if (loopWaiting) {
       // Not ready before the review loop is satisfied: told then.
       triggers.ready = false;
@@ -1552,7 +1562,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         (entry) =>
           entry.repositoryId === repositoryId && entry.number === number,
       );
-    if (!known?.automerge || reviewLoopWaiting(known)) {
+    if (!known?.automerge || reviewLoopWaiting(known, this.loopHeld(known))) {
       // Not before the review loop is satisfied.
       return null;
     }
@@ -1616,7 +1626,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     const current = this.records.pullRequest(pull.id);
     return current?.state === 'open' &&
       current.automerge &&
-      !reviewLoopWaiting(current) &&
+      !reviewLoopWaiting(current, this.loopHeld(current)) &&
       !current.automergeHeldAt &&
       current.headSha === headSha
       ? headSha
@@ -2317,6 +2327,11 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
    * the run or the merge brings: holding them back until Claude's wait
    * ends would make both wait (the owner's decision).
    */
+  /** See `SessionAutomationHooks.reviewLoopHeld`. */
+  private loopHeld(pull: PullRequestRecord): boolean {
+    return this.hooks.reviewLoopHeld?.(pull.sessionId) ?? false;
+  }
+
   private idle(session: SessionRecord): boolean {
     if (session.status !== 'waiting' || session.pendingMessage) {
       return false;

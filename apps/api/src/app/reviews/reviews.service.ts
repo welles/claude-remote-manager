@@ -161,6 +161,12 @@ export class ReviewsService
    * satisfied clone that changed gets a round (see `loopDecision`).
    */
   private readonly recheck = new Set<string>();
+  /**
+   * Sessions sent findings of a round that the loop goes on after (fixes,
+   * or a recheck): until it decided after the turn on them, automerge
+   * holds satisfied pull requests too (`SessionAutomationHooks.reviewLoopHeld`).
+   */
+  private readonly held = new Set<string>();
   private bootstrapTimer: ReturnType<typeof setTimeout> | null = null;
   /** Delay of the startup pass over review loops (tests shorten it). */
   loopStartupDelayMs = 15_000;
@@ -195,6 +201,7 @@ export class ReviewsService
     this.hooks.requestReview = (sessionId) => this.requestByClaude(sessionId);
     this.hooks.reviewLoopChanged = (sessionId) =>
       void this.autoReview(sessionId);
+    this.hooks.reviewLoopHeld = (sessionId) => this.held.has(sessionId);
     this.subscriptions.push(
       this.sessions.updates$.subscribe((session) =>
         this.sessionChanged(session),
@@ -204,6 +211,7 @@ export class ReviewsService
         this.turnOver.delete(sessionId);
         this.findingsPending.delete(sessionId);
         this.recheck.delete(sessionId);
+        this.held.delete(sessionId);
       }),
     );
   }
@@ -262,6 +270,7 @@ export class ReviewsService
     this.hooks.reviewBusy = null;
     this.hooks.requestReview = null;
     this.hooks.reviewLoopChanged = null;
+    this.hooks.reviewLoopHeld = null;
   }
 
   // --- Settings ------------------------------------------------------------
@@ -810,6 +819,7 @@ export class ReviewsService
       if (fixing || recheck) {
         // Before sending: the turn the message starts takes it up.
         this.findingsPending.set(sessionId, findingsId);
+        this.held.add(sessionId);
       }
       if (recheck) {
         this.recheck.add(sessionId);
@@ -829,6 +839,7 @@ export class ReviewsService
       if (!messageId) {
         this.findingsPending.delete(sessionId);
         this.recheck.delete(sessionId);
+        this.held.delete(sessionId);
         if (loop?.kind === 'round' && fixing) {
           // Claude did not get them: nothing to wait for.
           this.pauseLoop(
@@ -1063,8 +1074,10 @@ export class ReviewsService
         this.sessions.publishUpdate(sessionId);
       }
       if (!this.findingsPending.has(sessionId)) {
-        // The turn on the findings is over: looked at once.
+        // The turn on the findings is over: looked at once (a round that
+        // starts now keeps automerge waiting as a running review).
         this.recheck.delete(sessionId);
+        this.held.delete(sessionId);
       }
       if (before === 'stall' || before === 'empty') {
         const record = this.requireRecord(sessionId);
@@ -1245,8 +1258,13 @@ export class ReviewsService
         return null;
       }
       for (const pull of pulls) {
-        if (pull.reviewLoopPaused !== null) {
-          this.records.updatePullRequest(pull.id, { reviewLoopPaused: null });
+        // Also those outside the round: a pause and failures of the loop
+        // are the session's.
+        if (pull.reviewLoopPaused !== null || pull.reviewLoopFailures !== 0) {
+          this.records.updatePullRequest(pull.id, {
+            reviewLoopPaused: null,
+            reviewLoopFailures: 0,
+          });
         }
       }
       if (outdated.length > 0) {
