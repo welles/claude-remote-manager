@@ -948,9 +948,75 @@ export class ReviewsService
     const over = this.isTurnOver(session);
     const before = this.turnOver.get(session.id) ?? false;
     this.turnOver.set(session.id, over);
-    if (over && !before) {
-      // Auto-review or the review loop (both look whether they want one).
+    const holding =
+      this.held.has(session.id) && !this.findingsPending.has(session.id);
+    if (over && (!before || holding)) {
+      // Auto-review or the review loop (both look whether they want one);
+      // while the loop holds automerge, again on each update until it
+      // decided (e.g. once the clones are ready).
       void this.autoReview(session.id);
+    } else if (
+      this.held.has(session.id) &&
+      (session.status === 'finished' || session.archivedAt !== null)
+    ) {
+      // No turn follows that the loop could decide after.
+      void this.diffs.sessionDiff(session.id).then(
+        (diff) => this.releaseHold(session.id, diff),
+        () => this.releaseHold(session.id, null),
+      );
+    }
+  }
+
+  /**
+   * Stores `review` for the satisfied pull requests of the loop whose
+   * clone changed since their last round (`diff`; `null` when it cannot
+   * be read: all satisfied ones), so automerge waits for a round.
+   */
+  private reopenChanged(
+    record: SessionRecord,
+    diff: SessionDiffResponse | null,
+  ): void {
+    const reviewable = diff
+      ? new Set(this.loopScope(record, diff).reviewed.map(cloneKey))
+      : null;
+    let changed = false;
+    for (const pull of loopPullRequests(record)) {
+      if (loopPhase(pull) !== 'done') {
+        continue;
+      }
+      const key = diff ? pullCloneKey(pull, diff) : null;
+      if (
+        diff === null ||
+        (key !== null &&
+          reviewable?.has(key) &&
+          pull.reviewLoopDiff !== cloneFingerprint(diff, key))
+      ) {
+        this.records.updatePullRequest(pull.id, { reviewLoopState: 'review' });
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.sessions.publishUpdate(record.id);
+    }
+  }
+
+  /**
+   * Ends the loop's hold on automerge without a decision after the turn
+   * (the diff could not be read, or the session ended): satisfied pull
+   * requests whose clone changed go back to `review` first.
+   */
+  private releaseHold(
+    sessionId: string,
+    diff: SessionDiffResponse | null,
+  ): void {
+    if (!this.held.has(sessionId) || this.findingsPending.has(sessionId)) {
+      return;
+    }
+    const record = this.records.get(sessionId);
+    this.held.delete(sessionId);
+    this.recheck.delete(sessionId);
+    if (record) {
+      this.reopenChanged(record, diff);
     }
   }
 
@@ -979,7 +1045,13 @@ export class ReviewsService
     }
     this.starting.add(sessionId);
     try {
-      const diff = await this.diffs.sessionDiff(sessionId);
+      let diff: SessionDiffResponse;
+      try {
+        diff = await this.diffs.sessionDiff(sessionId);
+      } catch (failure) {
+        this.releaseHold(sessionId, null);
+        throw failure;
+      }
       const fingerprint = diffFingerprint(diff);
       const recheck = this.recheck.has(sessionId);
       // The loop compares each pull request's own clone.
@@ -1051,27 +1123,10 @@ export class ReviewsService
           : null;
       };
       const before = wanted(this.records.get(sessionId));
-      if (before === 'loop' && recheck) {
-        // Stored, so a failed or delayed round is retried and automerge
-        // waits: the satisfied clones that changed need a round.
-        const record = this.requireRecord(sessionId);
-        const reviewable = new Set(
-          this.loopScope(record, diff).reviewed.map(cloneKey),
-        );
-        for (const pull of loopPullRequests(record)) {
-          const key = pullCloneKey(pull, diff);
-          if (
-            loopPhase(pull) === 'done' &&
-            key !== null &&
-            reviewable.has(key) &&
-            pull.reviewLoopDiff !== pullFingerprint(pull)
-          ) {
-            this.records.updatePullRequest(pull.id, {
-              reviewLoopState: 'review',
-            });
-          }
-        }
-        this.sessions.publishUpdate(sessionId);
+      if (before === 'loop') {
+        // Stored, so a stopped or failed round is retried and automerge
+        // waits: the satisfied clones that changed need the round.
+        this.reopenChanged(this.requireRecord(sessionId), diff);
       }
       if (!this.findingsPending.has(sessionId)) {
         // The turn on the findings is over: looked at once (a round that

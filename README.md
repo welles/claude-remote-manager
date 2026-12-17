@@ -2189,7 +2189,10 @@ off by default, with what started the last run,
   requests but had findings above `nit` on other changes, the loop reviews again after the
   turn on them if a satisfied clone changed (that pull request goes back to `review`).
   Until the loop has decided after a turn on a round's findings, automerge holds satisfied
-  pull requests too (in memory; not across a restart). A satisfied pull request is
+  pull requests too (in memory; not across a restart). When a round is due then, satisfied
+  pull requests whose clone changed since their round are stored back as `review`, so a
+  stopped or failed round does not let them merge unreviewed (all of them when the diff
+  cannot be read; the changed ones when the session ends first). A satisfied pull request is
   announced again in later rounds only with nits of its own. The owner's message also restarts a satisfied loop (it reviews
   again after that turn). With the loop satisfied automerge also waits until the session's
   clone of the branch has no uncommitted changes and matches the head commit on GitHub (the
