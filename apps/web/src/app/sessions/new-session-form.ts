@@ -1,4 +1,5 @@
 import {
+  DestroyRef,
   Component,
   computed,
   effect,
@@ -60,6 +61,7 @@ import {
   MarkdownToolbar,
 } from '../markdown/markdown-toolbar';
 import { SessionsApi } from './sessions-api';
+import { UnsavedWork } from '../pwa/unsaved-work';
 import { EnvironmentsApi } from '../environments/environments-api';
 
 /** The choices of permission modes, in the engine's order. */
@@ -305,6 +307,11 @@ export class NewSessionForm implements OnInit {
   );
 
   constructor() {
+    // Not lost to a reload by the app (a new version).
+    inject(UnsavedWork).register(
+      () => this.promptText().trim() !== '' || this.images.images().length > 0,
+      inject(DestroyRef),
+    );
     // An environment chosen before the engines were known: its engine once
     // they are, unless the user changed the form meanwhile.
     effect(() => {

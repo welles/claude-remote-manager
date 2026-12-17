@@ -1566,8 +1566,13 @@ web build runs it first):
   when it becomes visible or goes online, when its WebSocket reconnects, and every 10 minutes.
   On a mismatch within 15 seconds of loading it reloads itself (at most once a minute per tab,
   so a cache that still serves the old build cannot loop); later the next navigation to
-  another page loads that page in full, and until then a banner offers "Reload". It never
-  reloads a page by itself while the user may be typing in it.
+  another page loads that page in full (also after a navigation that failed because a file of
+  the old build is gone), and until then a banner offers "Reload". It never loads a page by
+  itself while something would be lost (`UnsavedWork`: unsent text or attachments, also of
+  other sessions, a filled or shared new-session form), offline, or without `sessionStorage`
+  for its guard. Deep links are never answered with a 304 by date (`If-Modified-Since` is
+  ignored for unhashed files, as Cloudflare may drop the ETag on the way), and the service
+  worker never keeps an HTML answer as a file.
 - **Expired Cloudflare Access session**: API calls then end at the Access login (a redirect
   that fetch reports as a network error, or a `401`/`403` from Access or the API's own token
   check). The app then asks the health endpoint without following redirects; a redirect or a

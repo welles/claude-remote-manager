@@ -138,7 +138,7 @@ async function asset(request: Request): Promise<Response> {
   }
   try {
     const response = await fetch(request);
-    if (storable(response)) {
+    if (storable(response) && !isHtml(response)) {
       void cache
         .put(request, response.clone())
         .then(() => pruneAssets(cache))
@@ -151,6 +151,15 @@ async function asset(request: Request): Promise<Response> {
     }
     throw error;
   }
+}
+
+/**
+ * A page instead of a file: a file of an old build the server no longer has
+ * (it answers with the app's page). Never kept, or it would be served for
+ * that file for good.
+ */
+function isHtml(response: Response): boolean {
+  return (response.headers.get('Content-Type') ?? '').includes('text/html');
 }
 
 /** Files of old builds go first once the cache holds more than enough. */

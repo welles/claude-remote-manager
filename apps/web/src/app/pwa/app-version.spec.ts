@@ -6,7 +6,10 @@ import {
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
 import { Router, provideRouter } from '@angular/router';
-import type { HealthResponse } from '@claude-remote-manager/shared-types';
+import {
+  type HealthResponse,
+  webBuildIdOfHtml,
+} from '@claude-remote-manager/shared-types';
 import { SessionSocket, WEBSOCKET_FACTORY } from '../sessions/session-socket';
 import {
   FakeWebSocket,
@@ -21,6 +24,7 @@ import {
   STARTUP_WINDOW_MS,
   ownBuild,
 } from './app-version';
+import { UnsavedWork } from './unsaved-work';
 
 @Component({ template: '' })
 class Empty {}
@@ -85,6 +89,51 @@ describe('AppVersion', () => {
       '<script src="main-AAAAAAAA.js" type="module"></script><script src="chunk-CCCCCCCC.js"></script>';
     expect(ownBuild(page)).toBe(OLD);
     expect(ownBuild(document.implementation.createHTMLDocument(''))).toBeNull();
+  });
+
+  it('reads the same build as the server from a production index.html', () => {
+    // As Angular builds it, also with inlined critical CSS.
+    for (const head of [
+      '<link rel="stylesheet" href="styles-DPI627JH.css">',
+      '<link rel="stylesheet" href="styles-DPI627JH.css" media="print" onload="this.media=\'all\'"><noscript><link rel="stylesheet" href="styles-DPI627JH.css"></noscript>',
+    ]) {
+      const html =
+        `<!doctype html><html><head><link rel="icon" href="favicon.ico">${head}` +
+        '<link rel="modulepreload" href="chunk-AB12CD34.js"><link rel="manifest" href="manifest.webmanifest"></head>' +
+        '<body><app-root></app-root><script src="main-W4PDXLUR.js" type="module"></script></body></html>';
+      const page = new DOMParser().parseFromString(html, 'text/html');
+      expect(ownBuild(page)).toBe('main-W4PDXLUR.js styles-DPI627JH.css');
+      expect(webBuildIdOfHtml(html)).toBe(ownBuild(page));
+    }
+  });
+
+  it('never reloads by itself while there is unsaved work', async () => {
+    setUp();
+    let unsaved = true;
+    TestBed.inject(UnsavedWork).register(() => unsaved);
+    version.start();
+    http.expectOne('/api/health').flush(health(NEW));
+    await settle();
+    expect(version.outdated()).toBe(true);
+    expect(loads).toEqual([]);
+    void TestBed.inject(Router).navigateByUrl('/settings');
+    expect(loads).toEqual([]);
+
+    // Sent or discarded: the next page loads in full.
+    unsaved = false;
+    void TestBed.inject(Router).navigateByUrl('/usage');
+    expect(loads).toEqual(['/usage']);
+  });
+
+  it('never reloads by itself without storage for its guard', async () => {
+    setUp();
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    await answer(NEW);
+    expect(version.outdated()).toBe(true);
+    expect(loads).toEqual([]);
+    vi.restoreAllMocks();
   });
 
   it('stays quiet while the server serves the same build', async () => {

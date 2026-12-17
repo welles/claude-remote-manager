@@ -1,4 +1,5 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
+import { UnsavedWork } from '../pwa/unsaved-work';
 
 /**
  * Unsent text of the session inputs, by session, for the app's lifetime:
@@ -8,6 +9,12 @@ import { Injectable } from '@angular/core';
 @Injectable({ providedIn: 'root' })
 export class SessionDrafts {
   private readonly drafts = new Map<string, string>();
+
+  constructor() {
+    inject(UnsavedWork).register(() =>
+      [...this.drafts.values()].some((text) => text.trim() !== ''),
+    );
+  }
 
   get(sessionId: string): string {
     return this.drafts.get(sessionId) ?? '';
