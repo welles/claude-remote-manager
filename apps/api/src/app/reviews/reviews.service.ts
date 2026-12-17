@@ -1040,6 +1040,28 @@ export class ReviewsService
           : null;
       };
       const before = wanted(this.records.get(sessionId));
+      if (before === 'loop' && recheck) {
+        // Stored, so a failed or delayed round is retried and automerge
+        // waits: the satisfied clones that changed need a round.
+        const record = this.requireRecord(sessionId);
+        const reviewable = new Set(
+          this.loopScope(record, diff).reviewed.map(cloneKey),
+        );
+        for (const pull of loopPullRequests(record)) {
+          const key = pullCloneKey(pull, diff);
+          if (
+            loopPhase(pull) === 'done' &&
+            key !== null &&
+            reviewable.has(key) &&
+            pull.reviewLoopDiff !== pullFingerprint(pull)
+          ) {
+            this.records.updatePullRequest(pull.id, {
+              reviewLoopState: 'review',
+            });
+          }
+        }
+        this.sessions.publishUpdate(sessionId);
+      }
       if (!this.findingsPending.has(sessionId)) {
         // The turn on the findings is over: looked at once.
         this.recheck.delete(sessionId);
@@ -1050,15 +1072,7 @@ export class ReviewsService
           record,
           before === 'stall'
             ? 'Claude changed nothing after the findings of the last round'
-            : `after the findings of the last round, the clone of ${loopNames(
-                loopPullRequests(record).filter(
-                  (pull) =>
-                    loopPhase(pull) === 'fix' &&
-                    !this.loopScope(record, diff).reviewed.some(
-                      (clone) => cloneKey(clone) === pullCloneKey(pull, diff),
-                    ),
-                ),
-              )} has no changes left to review`,
+            : this.emptyReason(record, diff),
           before === 'stall',
         );
         return;
@@ -1114,6 +1128,43 @@ export class ReviewsService
       }
     }
     return reviewScope(diff, keys);
+  }
+
+  /**
+   * Why a pull request of the loop with findings has no clone a round can
+   * review (see `wanted` in {@link autoReview}).
+   */
+  private emptyReason(
+    record: SessionRecord,
+    diff: SessionDiffResponse,
+  ): string {
+    const reviewed = new Set(
+      this.loopScope(record, diff).reviewed.map(cloneKey),
+    );
+    const reasons = loopPullRequests(record)
+      .filter((pull) => loopPhase(pull) === 'fix')
+      .flatMap((pull) => {
+        const key = pullCloneKey(pull, diff);
+        if (key !== null && reviewed.has(key)) {
+          return [];
+        }
+        const name = `${pull.repositoryName}#${pull.number}`;
+        const clone = diff.repositories.find(
+          (repository) => cloneKey(repository) === key,
+        );
+        if (!clone) {
+          return [`no clone of the session matches ${name}`];
+        }
+        if (clone.state !== 'ok') {
+          return [
+            `the diff of the clone of ${name} could not be read${clone.message ? ` (${clone.message})` : ''}`,
+          ];
+        }
+        return [
+          `after the findings of the last round, the clone of ${name} has no changes left to review`,
+        ];
+      });
+    return reasons.join('; ');
   }
 
   /**
