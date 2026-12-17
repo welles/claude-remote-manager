@@ -59,15 +59,17 @@ export function loopDecision(
   ) {
     return 'wait';
   }
+  const fixing = pulls.filter((pull) => loopPhase(pull) === 'fix');
+  if (fixing.length > 0 && findingsPending) {
+    // Also when another pull request wants a round: it would review the
+    // clones whose findings Claude did not take up yet.
+    return 'wait';
+  }
   if (pulls.some((pull) => loopPhase(pull) === 'review')) {
     return 'review';
   }
-  const fixing = pulls.filter((pull) => loopPhase(pull) === 'fix');
   if (fixing.length === 0) {
     return null;
-  }
-  if (findingsPending) {
-    return 'wait';
   }
   // A stall only when none of the loop's clones changed: a turn on the
   // findings may have changed a satisfied pull request's clone instead,
@@ -120,7 +122,13 @@ export function findingCloneKey(
   if (!finding.repository) {
     return null;
   }
-  const named = finding.repository.toLowerCase();
+  // Also as the prompt's headings name it: `Context: owner/name`,
+  // `owner/name (branch b)`.
+  const heading = /^(?:context:\s*)?(.*?)(?:\s*\(branch ([^)]*)\))?$/i.exec(
+    finding.repository.trim(),
+  );
+  const named = (heading?.[1] ?? finding.repository).trim().toLowerCase();
+  const branch = finding.branch ?? heading?.[2]?.trim() ?? null;
   const clones = repositories.filter(
     (repository) => repository.repository.toLowerCase() === named,
   );
@@ -128,8 +136,7 @@ export function findingCloneKey(
     clones.length === 1
       ? clones[0]
       : clones.find(
-          (repository) =>
-            finding.branch != null && repository.branch === finding.branch,
+          (repository) => branch !== null && repository.branch === branch,
         );
   return clone ? cloneKey(clone) : null;
 }
@@ -184,7 +191,7 @@ export function loopNote(result: LoopRoundResult, others: boolean): string {
   }
   if (result.done.length > 0) {
     notes.push(
-      `This review satisfies the review loop of ${loopRoundNames(result.done)}: nothing above "nit" is left on ${result.done.length === 1 ? 'its changes' : 'their changes'}. Fix the nits that fit, verify, commit and push; leave the rest and say briefly why. No further review follows for ${result.done.length === 1 ? 'it' : 'them'}, and automerge merges once CI is green: do not call request_review or merge_pull_request for it.`,
+      `This review satisfies the review loop of ${loopRoundNames(result.done)}: nothing above "nit" is left on ${result.done.length === 1 ? 'its changes' : 'their changes'}. Fix the nits that fit, verify, commit and push; leave the rest and say briefly why. ${result.fix.length > 0 ? `While the loop goes on for the others, its next rounds see ${result.done.length === 1 ? 'this one' : 'these'} again too (a finding above "nit" there reopens it); once all are satisfied, automerge merges once CI is green` : `No further review follows for ${result.done.length === 1 ? 'it' : 'them'}, and automerge merges once CI is green`}: do not call request_review or merge_pull_request for it.`,
     );
   }
   if (all.length > 0 && others) {
