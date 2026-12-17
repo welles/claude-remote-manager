@@ -1,4 +1,4 @@
-import { loadDesktop, parseDisplay } from './desktop-config';
+import { loadChromeBridge, loadDesktop, parseDisplay } from './desktop-config';
 
 const from =
   (env: Record<string, string>) =>
@@ -59,6 +59,17 @@ describe('loadDesktop', () => {
     ).toThrow(/on or off/);
     expect(() => loadDesktop(from({ DESKTOP_CHROME: 'on' }))).toThrow(
       /needs DESKTOP_DISPLAY/,
+    );
+  });
+});
+
+describe('loadChromeBridge', () => {
+  it('is off by default, on with on, and refuses anything else', () => {
+    expect(loadChromeBridge(from({}))).toBe(false);
+    expect(loadChromeBridge(from({ CHROME_BRIDGE: 'off' }))).toBe(false);
+    expect(loadChromeBridge(from({ CHROME_BRIDGE: 'on' }))).toBe(true);
+    expect(() => loadChromeBridge(from({ CHROME_BRIDGE: 'yes' }))).toThrow(
+      /on or off/,
     );
   });
 });
