@@ -1461,6 +1461,8 @@ describe('ReviewsService', () => {
       await waitFor(() => !harness.hooks.reviewBusy?.(session.id));
       await flush();
       expect(loopOf(library).paused).not.toBeNull();
+      // Still the session's pause: shown for alice/app too.
+      expect(loopOf(app).paused).toBe(loopOf(library).paused);
       expect(pauses()).toBe(1);
     });
 

@@ -1335,22 +1335,23 @@ export class ReviewsService
       ) {
         return null;
       }
-      for (const pull of pulls) {
-        // Also those outside the round: a pause and failures of the loop
-        // are the session's. Not one with findings whose clone the round
-        // could not review (the owner's message ends that pause).
+      // A pause of one with findings whose clone the round could not
+      // review stays (the owner's message ends it), and as the pause of the
+      // session's loop it holds them all; else a round ends any pause.
+      // Failures are the session's: reset for all.
+      const kept = pulls.find((pull) => {
         const key = pullCloneKey(pull, diff);
-        const keep =
-          loopPhase(pull) === 'fix' && (key === null || !reviewed.has(key));
-        if (
-          (pull.reviewLoopPaused !== null && !keep) ||
-          pull.reviewLoopFailures !== 0
-        ) {
-          this.records.updatePullRequest(pull.id, {
-            ...(keep ? {} : { reviewLoopPaused: null }),
-            reviewLoopFailures: 0,
-          });
-        }
+        return (
+          pull.reviewLoopPaused !== null &&
+          loopPhase(pull) === 'fix' &&
+          (key === null || !reviewed.has(key))
+        );
+      })?.reviewLoopPaused;
+      for (const pull of pulls) {
+        this.records.updatePullRequest(pull.id, {
+          reviewLoopPaused: kept ?? null,
+          reviewLoopFailures: 0,
+        });
       }
       if (outdated.length > 0) {
         // Counted, but the loop reviews again once the turn is over.
