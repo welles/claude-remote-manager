@@ -152,6 +152,14 @@ session's `CLAUDE_*`/`ANTHROPIC_*` variables and passes them on to the sessions 
 | `PR_POLL_INTERVAL_SECONDS`     | `120`                                                                                            | How often open pull requests with automation are read from GitHub; `0` off, else >= 30                   |
 | `PREVIEW_URL`                  | none (previews off; `npm start`: `http://preview.localhost:3000`)                                | Base of preview host names, e.g. `https://preview.example.com`, see [Previews](#previews-of-dev-servers) |
 | `PREVIEW_ACCESS_AUD`           | none, required with `cloudflare-access` and `PREVIEW_URL`                                        | Audience tag(s) of the previews' own Access application; never one of `CF_ACCESS_AUD`                    |
+| `DESKTOP_DISPLAY`              | none (desktop off)                                                                               | Local X display shown on the Desktop page, e.g. `:10`, see [Desktop](#desktop-in-the-browser)            |
+| `DESKTOP_XAUTHORITY`           | `~/.Xauthority`                                                                                  | X authority file of the display                                                                          |
+| `X11VNC_EXECUTABLE`            | `x11vnc`                                                                                         | VNC server of the desktop                                                                                |
+| `WMCTRL_EXECUTABLE`            | `wmctrl`                                                                                         | Window list and activation                                                                               |
+| `SYSTEMD_RUN_EXECUTABLE`       | `systemd-run`                                                                                    | Starts Chrome as a unit of the user's service manager                                                    |
+| `DESKTOP_CHROME`               | `off`                                                                                            | `on`: Claude Code sessions run with `--chrome`, Chrome is started on the desktop when needed             |
+| `CHROME_EXECUTABLE`            | `google-chrome-stable`                                                                           | Chrome with `DESKTOP_CHROME=on`                                                                          |
+| `CHROME_USER_DATA_DIR`         | `~/.config/google-chrome`                                                                        | Chrome's profile directory (its `SingletonLock` tells whether Chrome runs)                               |
 
 Secrets of the app are never passed to the processes it starts (Claude Code, setup scripts,
 its own git commands): every variable named `CRM_SECRET_*` is removed, plus a registry of fixed
@@ -1424,6 +1432,37 @@ refused (SecurityError), framing the app blocked (`frame-ancestors`), and, embed
    tag goes into `PREVIEW_ACCESS_AUD`. Do not add the preview hosts to the app's application.
 4. **Variables**: `PREVIEW_URL=https://preview.example.com`, `PREVIEW_ACCESS_AUD=<tag>`; keep
    `ALLOWED_HOSTS` the app's host only (the preview domain must not be in it).
+
+## Desktop in the browser
+
+With `DESKTOP_DISPLAY` (NixOS: `services.claude-remote-manager.desktop.enable`) the Desktop page
+shows the machine's X desktop, e.g. the xrdp session of the user (`:10`), so that any window can
+be seen and used from the browser, not only web apps, and without host names of its own.
+
+- **Stream**: the API starts `x11vnc` on the display when the first viewer connects (it ends
+  30 s after the last one left), listening on a Unix socket in a directory of its own (`0700`)
+  and on no TCP port, so no other user of the machine can connect and no VNC password is used.
+  The page connects with noVNC to the WebSocket `/api/desktop/vnc` on the app's own domain;
+  host, origin and sign-in are checked as for `/api/ws`, and the binary RFB frames go both ways
+  unchanged. Close code `4409` with the reason means the desktop cannot be shown (not running,
+  x11vnc failed).
+- **The desktop session**: the API finds the oldest process of the user whose environment names
+  the display and uses its environment for programs it starts there (display, the session's
+  D-Bus, `XDG_*`). Without such a process (after a reboot, before the first RDP sign-in) the page
+  says so.
+- **Page**: fitted to the page or at full size (dragging pans), mouse, keyboard and touch (noVNC's
+  gestures); a window list (`wmctrl -lGx`, without the desktop's own window and sticky panels)
+  where a tap brings a window to the front, maximized (`POST /api/desktop/windows/:id/activate`);
+  for phones a field whose text is typed on the desktop (keysyms) and buttons for Enter, Tab,
+  Esc, Backspace and the arrows. `GET /api/desktop` (state), `GET /api/desktop/windows`.
+- **Claude in Chrome**: with `DESKTOP_CHROME=on` every Claude Code session (not Codex, not
+  reviews) runs with `--chrome`. Before it starts, the API checks whether Chrome runs with the
+  profile (its `SingletonLock` points to a live Chrome process of this host) and otherwise starts
+  it with `systemd-run --user` as a unit of the user's service manager, with the desktop
+  session's environment (Chrome reaches the keyring for its saved sign-ins through the session's
+  D-Bus), so it outlives the app's service; it waits up to 15 s for Chrome. If that fails the
+  session starts anyway. The extension and its native host must be set up in the profile, as
+  for `claude --chrome` in a terminal. `POST /api/desktop/chrome/start` starts it from the page.
 
 ## Notifications
 

@@ -66,6 +66,8 @@ Instructions for Claude sessions working on this repository. What the app is and
   comments carry a marker, the owner's comments during a turn do not count); no
   Claude/Codex attribution in commits and PRs; looser session rules in `claude-md/`.
 - Since 2026-12-15: notifications only over Web Push (the second channel is removed).
+- Since 2026-12-17: the Desktop page (the devbox's xrdp desktop over VNC, window list) and
+  Claude in Chrome for every Claude Code session (`desktop.*` options of the module).
 - Deferred by the owner: **Rewind** (undo a turn with its file changes).
 - Open: previews of dev servers are built but off on the devbox (no preview domain yet; a
   wildcard two labels below the app's domain needs Cloudflare's Advanced Certificate, or a
