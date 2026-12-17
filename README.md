@@ -1557,6 +1557,17 @@ web build runs it first):
   (previews of dev servers among them) are never handled. Only the app's own
   page is cached as shell: redirected answers, non-HTML answers and pages that are not the app
   (e.g. the Access login page) are never stored.
+- **New versions**: the server sends `index.html`, `sw.js` and its other files without a hash
+  in their name with `Cache-Control: no-cache` and an ETag from their content
+  (`apps/api/src/app/web/web-files.ts`); Express's own ETag (size and modification time) stays
+  the same across Nix builds, so browsers kept the old app. Hashed files are cached as
+  immutable. `GET /api/health` reports the build the server serves (`webBuild`: the names of
+  the hashed entry files in its `index.html`); the page compares it with its own at the start,
+  when it becomes visible or goes online, when its WebSocket reconnects, and every 10 minutes.
+  On a mismatch within 15 seconds of loading it reloads itself (at most once a minute per tab,
+  so a cache that still serves the old build cannot loop); later the next navigation to
+  another page loads that page in full, and until then a banner offers "Reload". It never
+  reloads a page by itself while the user may be typing in it.
 - **Expired Cloudflare Access session**: API calls then end at the Access login (a redirect
   that fetch reports as a network error, or a `401`/`403` from Access or the API's own token
   check). The app then asks the health endpoint without following redirects; a redirect or a

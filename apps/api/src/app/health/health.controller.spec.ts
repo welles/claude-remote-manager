@@ -26,6 +26,7 @@ describe('HealthController', () => {
       version: '0.0.0',
       commit: null,
       commitTime: null,
+      webBuild: null,
     });
   });
 
@@ -39,6 +40,7 @@ describe('HealthController', () => {
       version: '1.2.3',
       commit: 'abc123',
       commitTime: '2026-01-01T00:00:00Z',
+      webBuild: null,
     });
   });
 });

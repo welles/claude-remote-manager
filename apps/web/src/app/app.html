@@ -70,6 +70,20 @@
       <button matButton type="button" (click)="access.check()">Retry</button>
     </div>
   </app-banner>
+  } @if (version.outdated()) {
+  <app-banner strip role="status" data-testid="app-outdated">
+    A new version of the app is available.
+    <div banner-actions>
+      <button
+        matButton
+        type="button"
+        (click)="version.reload()"
+        data-testid="app-reload"
+      >
+        Reload
+      </button>
+    </div>
+  </app-banner>
   }
 </div>
 <main
