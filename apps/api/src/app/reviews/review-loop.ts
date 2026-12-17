@@ -69,7 +69,11 @@ export function loopDecision(
   if (findingsPending) {
     return 'wait';
   }
-  return fixing.some((pull) => pull.reviewLoopDiff !== fingerprint(pull))
+  // A stall only when none of the loop's clones changed: a turn on the
+  // findings may have changed a satisfied pull request's clone instead,
+  // which a round has to see. (A fingerprint stored before they were per
+  // clone never matches: one extra round after the update.)
+  return pulls.some((pull) => pull.reviewLoopDiff !== fingerprint(pull))
     ? 'review'
     : 'stall';
 }

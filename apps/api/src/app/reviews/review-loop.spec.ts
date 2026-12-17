@@ -127,7 +127,11 @@ describe('review loop', () => {
       pull({ id: 1, reviewLoopState: 'fix', reviewLoopDiff: 'a' }),
       pull({ id: 2, reviewLoopState: 'done', reviewLoopDiff: 'x' }),
     ];
-    // The fixing one's clone did not change: a stall, whatever the other.
+    // The satisfied one's clone changed (in the turn on the findings): a
+    // round sees it.
+    expect(loopDecision(fixing, fingerprint, false)).toBe('review');
+    // No clone changed: a stall.
+    fingerprints[2] = 'x';
     expect(loopDecision(fixing, fingerprint, false)).toBe('stall');
     fingerprints[1] = 'a2';
     expect(loopDecision(fixing, fingerprint, false)).toBe('review');
