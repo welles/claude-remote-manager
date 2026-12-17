@@ -1,4 +1,3 @@
-import { describe, expect, it } from 'vitest';
 import { KEYSYMS, keysymOf } from './keysyms';
 
 describe('keysymOf', () => {
