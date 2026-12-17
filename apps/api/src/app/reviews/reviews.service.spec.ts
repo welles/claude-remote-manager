@@ -1280,6 +1280,9 @@ describe('ReviewsService', () => {
       });
       await waitFor(() => findingMessages().length === 1);
       expect(loopOf(id)).toEqual({ state: 'done', round: 1, paused: null });
+      // Automerge holds the satisfied pull request until the loop decided
+      // after the turn on the findings.
+      expect(harness.hooks.reviewLoopHeld?.(session.id)).toBe(true);
       // Fixing alice/lib also changes the caller in alice/app.
       await waitFor(() => harness.service.get(session.id).status === 'running');
       await commitFile(libPath, 'lib.txt', 'library fixed');
@@ -1290,6 +1293,8 @@ describe('ReviewsService', () => {
         'loop',
       );
       expect(harness.runner.reviews[1].options.prompt).toContain('+adapted');
+      expect(harness.hooks.reviewLoopHeld?.(session.id)).toBe(false);
+      expect(harness.hooks.reviewBusy?.(session.id)).toBe(true);
     });
 
     it('retries a failed recheck round and holds the satisfied pull request meanwhile', async () => {

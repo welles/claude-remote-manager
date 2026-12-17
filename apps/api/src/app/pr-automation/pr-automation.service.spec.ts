@@ -712,7 +712,9 @@ describe('PrAutomationService', () => {
           await claudeGoesOn(session.id);
           await runCi(pull, 'success');
           await waitFor(() => ciWakes().length === 2);
-          expect(ciWakes()[1]).toContain('merge conflicts with its base branch');
+          expect(ciWakes()[1]).toContain(
+            'merge conflicts with its base branch',
+          );
           expect(ciWakes()[1]).not.toContain('@');
         });
 
@@ -940,9 +942,7 @@ describe('PrAutomationService', () => {
       const { session, pull } = await sessionWithPullRequest();
       enableAutofix(session.id, pull);
       await harness.service.sendMessage(session.id, { text: 'Go on' });
-      await waitFor(
-        () => harness.service.get(session.id).status === 'running',
-      );
+      await waitFor(() => harness.service.get(session.id).status === 'running');
       failingCheck(fakePull(pull.number).headSha);
       await automation.check(pull.id);
       expect(appMessages()).toHaveLength(0);
@@ -2657,9 +2657,7 @@ describe('PrAutomationService', () => {
       enableAutomerge(session.id, pull);
       green(pull);
       await harness.service.sendMessage(session.id, { text: 'Go on' });
-      await waitFor(
-        () => harness.service.get(session.id).status === 'running',
-      );
+      await waitFor(() => harness.service.get(session.id).status === 'running');
       fakePull(pull.number).mergeable = false;
       fakePull(pull.number).mergeableState = 'dirty';
 
@@ -3053,9 +3051,9 @@ describe('PrAutomationService', () => {
         conflicting(pull);
         await harness.sessionGit.refreshPullRequest(pull.id);
         expect(changed).toEqual([session.id]);
-        expect(harness.service.get(session.id).pullRequests[0]).toMatchObject(
-          { mergeConflict: true },
-        );
+        expect(harness.service.get(session.id).pullRequests[0]).toMatchObject({
+          mergeConflict: true,
+        });
         // Unchanged: nothing new to show.
         await harness.sessionGit.refreshPullRequest(pull.id);
         expect(changed).toHaveLength(1);
@@ -3076,9 +3074,7 @@ describe('PrAutomationService', () => {
       const { session, pull } = await sessionWithPullRequest();
       automation.update(session.id, pull.id, { automerge: true });
       await harness.service.sendMessage(session.id, { text: 'Go on' });
-      await waitFor(
-        () => harness.service.get(session.id).status === 'running',
-      );
+      await waitFor(() => harness.service.get(session.id).status === 'running');
       conflicting(pull);
       await automation.check(pull.id);
       expect(record(pull).automergeWaiting).toBe('merge conflicts with main');
@@ -3108,9 +3104,7 @@ describe('PrAutomationService', () => {
       const { session, pull } = await sessionWithPullRequest();
       enableAutofix(session.id, pull);
       await harness.service.sendMessage(session.id, { text: 'Go on' });
-      await waitFor(
-        () => harness.service.get(session.id).status === 'running',
-      );
+      await waitFor(() => harness.service.get(session.id).status === 'running');
       conflicting(pull);
       await automation.check(pull.id);
       expect(record(pull).mergeConflict).toBe(true);
@@ -3121,9 +3115,7 @@ describe('PrAutomationService', () => {
       fake.mergeableState = 'unknown';
       await automation.check(pull.id);
       harness.runner.last.emit(resultMessage(30, 0.03));
-      await waitFor(
-        () => harness.service.get(session.id).status === 'waiting',
-      );
+      await waitFor(() => harness.service.get(session.id).status === 'waiting');
       await automation.check(pull.id);
       expect(appMessages()).toHaveLength(0);
 
@@ -3139,9 +3131,7 @@ describe('PrAutomationService', () => {
       const { session, pull } = await sessionWithPullRequest();
       automation.update(session.id, pull.id, { automerge: true });
       await harness.service.sendMessage(session.id, { text: 'Go on' });
-      await waitFor(
-        () => harness.service.get(session.id).status === 'running',
-      );
+      await waitFor(() => harness.service.get(session.id).status === 'running');
       conflicting(pull);
       await automation.check(pull.id);
       expect(record(pull).automergeWaiting).toBe('merge conflicts with main');
@@ -3160,9 +3150,7 @@ describe('PrAutomationService', () => {
       const { session, pull } = await sessionWithPullRequest();
       enableAutofix(session.id, pull);
       await harness.service.sendMessage(session.id, { text: 'Go on' });
-      await waitFor(
-        () => harness.service.get(session.id).status === 'running',
-      );
+      await waitFor(() => harness.service.get(session.id).status === 'running');
       const fake = fakePull(pull.number);
       // The base branch moves more often than the rechecks per answer.
       for (let round = 0; round < 5; round++) {
@@ -3192,9 +3180,7 @@ describe('PrAutomationService', () => {
       const { session, pull } = await sessionWithPullRequest();
       automation.update(session.id, pull.id, { automerge: true });
       await harness.service.sendMessage(session.id, { text: 'Go on' });
-      await waitFor(
-        () => harness.service.get(session.id).status === 'running',
-      );
+      await waitFor(() => harness.service.get(session.id).status === 'running');
       conflicting(pull);
       await automation.check(pull.id);
       expect(record(pull).automergeWaiting).toBe('merge conflicts with main');

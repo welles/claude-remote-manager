@@ -2179,10 +2179,18 @@ off by default, with what started the last run,
   ("review loop round N"), no ready message goes out and `merge_pull_request` asks. Every
   finished review counts as a round, whoever started it. While Claude waits for the owner's
   decision (`request_owner_decision`) the loop starts nothing. It pauses (notification
-  "Automerge needs you", kind `loop`) when a turn after a round's findings left the diff
-  unchanged, when its review failed twice in a row (the first failure is retried at once),
-  or when its review was stopped; a finished review (e.g. "Review now") or the owner's next
-  message lets it go on. The owner's message also restarts a satisfied loop (it reviews
+  "Automerge needs you", kind `loop`) when a turn after a round's findings changed none of
+  the loop's clones, when its review failed twice in a row (the first failure is retried at
+  once), or when its review was stopped; a finished review (e.g. "Review now") or the
+  owner's next message lets it go on. It also pauses when a pull request with findings has
+  no reviewable clone after the turn on them (no changes left, its diff cannot be read, or
+  no clone matches); only the owner's next message ends that pause. A loop pull request
+  whose clone has no changes takes part in no round. When a round satisfied all its pull
+  requests but had findings above `nit` on other changes, the loop reviews again after the
+  turn on them if a satisfied clone changed (that pull request goes back to `review`).
+  Until the loop has decided after a turn on a round's findings, automerge holds satisfied
+  pull requests too (in memory; not across a restart). A satisfied pull request is
+  announced again in later rounds only with nits of its own. The owner's message also restarts a satisfied loop (it reviews
   again after that turn). With the loop satisfied automerge also waits until the session's
   clone of the branch has no uncommitted changes and matches the head commit on GitHub (the
   reviews saw the working tree; the owner is told once per head commit). No auto-review
