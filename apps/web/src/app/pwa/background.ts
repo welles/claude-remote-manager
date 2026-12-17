@@ -4,9 +4,10 @@ import { AppVersion } from './app-version';
 import { PresenceReporter } from './presence-reporter';
 
 /**
- * What runs in the background of every page, loaded after the start (not
- * part of the initial bundle): the presence for notifications, the app
- * icon's badge and the check for a new version of the app.
+ * What runs in the background of every page, started after the start: the
+ * presence for notifications, the app icon's badge and the check for a new
+ * version of the app. Not part of the initial bundle, except AppVersion,
+ * whose banner the shell shows (small; its dependencies are there anyway).
  */
 export function startBackground(injector: Injector): void {
   injector.get(PresenceReporter).start();
