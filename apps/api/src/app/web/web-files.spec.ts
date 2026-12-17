@@ -1,7 +1,6 @@
 import {
   mkdtempSync,
   rmSync,
-  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -9,8 +8,9 @@ import type { AddressInfo } from 'node:net';
 import { get as httpGet, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import express from 'express';
-import serveStatic from 'serve-static';
+import { Module, type INestApplication } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { ServeStaticModule } from '@nestjs/serve-static';
 import {
   IMMUTABLE_CACHE_CONTROL,
   REVALIDATE_CACHE_CONTROL,
@@ -30,6 +30,9 @@ function writeBuild(root: string, hash: string): void {
     utimesSync(join(root, name), 1, 1);
   }
 }
+
+@Module({})
+class WebTestModule {}
 
 interface Answer {
   status: number;
@@ -63,27 +66,27 @@ describe('WebFiles', () => {
   let server: Server;
   let base: string;
 
-  /** Serves `root` like AppModule does (static files and the app's routes). */
-  function serve(files: WebFiles): Promise<void> {
-    const app = express();
-    app.use(
-      serveStatic(root, {
-        lastModified: false,
-        setHeaders: files.setHeaders,
-      }),
+  let app: INestApplication | null = null;
+
+  /** Serves `root` with the real ServeStaticModule, as AppModule does. */
+  async function serve(files: WebFiles): Promise<void> {
+    // Not Test.createTestingModule: ServeStaticModule picks its loader by
+    // the HTTP adapter, which a testing module does not have yet.
+    app = await NestFactory.create(
+      {
+        module: WebTestModule,
+        imports: [ServeStaticModule.forRoot(files.serveOptions())],
+      },
+      { logger: false },
     );
-    // As @nestjs/serve-static renders the app's routes.
-    app.get('/sessions/{*path}', (_request, response) => {
-      const index = join(root, 'index.html');
-      files.setHeaders(response, index, statSync(index));
-      response.sendFile(index);
-    });
-    return new Promise((resolve) => {
-      server = app.listen(0, '127.0.0.1', () => {
-        base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-        resolve();
-      });
-    });
+    await app.listen(0, '127.0.0.1');
+    server = app.getHttpServer() as Server;
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+
+  async function stop(): Promise<void> {
+    await app?.close();
+    app = null;
   }
 
   beforeEach(() => {
@@ -91,7 +94,7 @@ describe('WebFiles', () => {
   });
 
   afterEach(async () => {
-    await new Promise((resolve) => server?.close(resolve));
+    await stop();
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -111,7 +114,7 @@ describe('WebFiles', () => {
       const again = await get(base + path, { 'If-None-Match': etag });
       expect(again.status).toBe(304);
 
-      await new Promise((resolve) => server.close(resolve));
+      await stop();
       writeBuild(root, 'BBBBBBBB');
       await serve(new WebFiles(root));
       const next = await get(base + path, {
@@ -121,6 +124,23 @@ describe('WebFiles', () => {
       expect(next.status).toBe(200);
       expect(next.body).toContain('main-BBBBBBBB.js');
       expect(next.header('etag')).not.toBe(etag);
+    },
+  );
+
+  it.each(['/', '/sessions/abc'])(
+    'never answers %s with a 304 by date alone (ETag dropped on the way)',
+    async (path) => {
+      writeBuild(root, 'AAAAAAAA');
+      await serve(new WebFiles(root));
+      const first = await get(base + path);
+      const date =
+        first.header('last-modified') ?? new Date(1000).toUTCString();
+      await stop();
+      writeBuild(root, 'BBBBBBBB');
+      await serve(new WebFiles(root));
+      const next = await get(base + path, { 'If-Modified-Since': date });
+      expect(next.status).toBe(200);
+      expect(next.body).toContain('main-BBBBBBBB.js');
     },
   );
 

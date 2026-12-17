@@ -1,4 +1,5 @@
 import {
+  DestroyRef,
   Component,
   afterRenderEffect,
   computed,
@@ -41,6 +42,7 @@ import {
 } from '../markdown/markdown-toolbar';
 import type { TextField } from '../markdown/text-field';
 import { SessionsApi } from './sessions-api';
+import { UnsavedWork } from '../pwa/unsaved-work';
 
 /** The `@` reference being typed before the caret: `@` then no spaces. */
 const MENTION = /(?:^|\s)@([^\s"@]*)$/;
@@ -217,6 +219,8 @@ export class MessageComposer {
   >(new Map());
 
   constructor() {
+    // Not lost to a reload by the app (a new version).
+    inject(UnsavedWork).register(() => this.hasContent(), inject(DestroyRef));
     this.queries
       .pipe(
         debounceTime(120),

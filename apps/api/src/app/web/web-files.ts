@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
-import type { ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ServeStaticModuleOptions } from '@nestjs/serve-static';
 import {
   isHashedAsset,
   webBuildIdOfHtml,
@@ -23,6 +24,12 @@ export const REVALIDATE_CACHE_CONTROL = 'no-cache';
  * the old build until its cache was cleared. Files without a hash in their
  * name therefore get an ETag from their content and must be revalidated on
  * every use; hashed files are cached for good.
+ *
+ * The app's routes (deep links) still send `Last-Modified: 1970` (the
+ * fallback of `@nestjs/serve-static` ignores `lastModified: false`), and
+ * Cloudflare drops ETags when it changes HTML on the way (e.g. Email
+ * Obfuscation). A browser that then revalidates by date only would get a
+ * 304 again: for these files the date is not asked at all.
  */
 export class WebFiles {
   private readonly etags = new Map<string, { key: string; etag: string }>();
@@ -30,6 +37,18 @@ export class WebFiles {
 
   /** `root`: the directory with the built app, `null` when none is served. */
   constructor(readonly root: string | null) {}
+
+  /** Options of `ServeStaticModule` for the app (see AppModule). */
+  serveOptions(): ServeStaticModuleOptions {
+    return {
+      rootPath: this.root ?? undefined,
+      exclude: ['/api/{*path}'],
+      serveStaticOptions: {
+        lastModified: false,
+        setHeaders: this.setHeaders,
+      },
+    };
+  }
 
   /** `setHeaders` of the static file serving (also for the app's routes). */
   readonly setHeaders = (
@@ -42,6 +61,9 @@ export class WebFiles {
       return;
     }
     response.setHeader('Cache-Control', REVALIDATE_CACHE_CONTROL);
+    // Runs before `send` decides on a 304; the date says nothing here.
+    const request = (response as { req?: IncomingMessage }).req;
+    delete request?.headers['if-modified-since'];
     const etag = this.contentEtag(path, stat);
     if (etag) {
       // `send` keeps an ETag that is already set instead of its own.

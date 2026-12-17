@@ -56,15 +56,8 @@ const webFiles = new WebFiles(existsSync(webRoot) ? webRoot : null);
     DesktopModule,
     ...(existsSync(webRoot)
       ? [
-          ServeStaticModule.forRoot({
-            rootPath: webRoot,
-            exclude: ['/api/{*path}'],
-            // Content ETags and revalidation, see WebFiles.
-            serveStaticOptions: {
-              lastModified: false,
-              setHeaders: webFiles.setHeaders,
-            },
-          }),
+          // Content ETags and revalidation, see WebFiles.
+          ServeStaticModule.forRoot(webFiles.serveOptions()),
         ]
       : []),
   ],

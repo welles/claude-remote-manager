@@ -7,13 +7,14 @@ import {
   inject,
   signal,
 } from '@angular/core';
-import { NavigationStart, Router } from '@angular/router';
+import { NavigationError, NavigationStart, Router } from '@angular/router';
 import { filter, firstValueFrom } from 'rxjs';
 import {
   type HealthResponse,
   webBuildId,
 } from '@claude-remote-manager/shared-types';
 import { SessionSocket } from '../sessions/session-socket';
+import { UnsavedWork } from './unsaved-work';
 
 /** A mismatch this soon after the page loaded reloads it right away. */
 export const STARTUP_WINDOW_MS = 15_000;
@@ -60,12 +61,14 @@ function pathOf(url: string): string {
  * Notices when the server serves a newer build of the app than this page
  * runs (a deploy while the page was open, or a stale cache) and gets the new
  * one:
- * - right after the start, the page is simply loaded again (nothing typed
- *   yet); at most once a minute, so a cache that still serves the old build
- *   cannot loop;
- * - later, the next navigation to another page loads that page in full (the
- *   page being left loses nothing it would not lose anyway);
+ * - right after the start, the page is simply loaded again; at most once a
+ *   minute, so a cache that still serves the old build cannot loop;
+ * - later, the next navigation to another page loads that page in full, as
+ *   does a navigation that failed (a file of the old build is gone);
  * - until then a banner offers "Reload".
+ * The app never loads a page by itself while it holds unsaved work (see
+ * {@link UnsavedWork}: unsent text or attachments, a shared prefill) or is
+ * offline; the banner stays then.
  *
  * Asked at the start, when the page becomes visible or the browser goes
  * online, when the connection to the server opens again (a deploy restarts
@@ -79,6 +82,7 @@ export class AppVersion {
   private readonly socket = inject(SessionSocket);
   private readonly destroyRef = inject(DestroyRef);
   private readonly loadPage = inject(PAGE_LOADER);
+  private readonly unsaved = inject(UnsavedWork);
   private readonly own = inject(OWN_BUILD);
   private started = false;
   private checking: Promise<void> | null = null;
@@ -86,7 +90,7 @@ export class AppVersion {
   /** Clock, replaceable in tests. */
   now: () => number = () => Date.now();
   /** When the page loaded, on the clock of {@link now}. */
-  loadedAt = this.now();
+  loadedAt = Math.round(performance.timeOrigin);
 
   /** The server serves a newer build than this page runs. */
   readonly outdated = signal(false);
@@ -111,17 +115,23 @@ export class AppVersion {
     const connection = this.socket.connectedChanges$
       .pipe(filter(Boolean))
       .subscribe(() => void this.check());
-    const navigation = this.router.events
-      .pipe(filter((event) => event instanceof NavigationStart))
-      .subscribe((event) => {
-        if (
-          this.outdated() &&
-          pathOf(event.url) !== pathOf(this.router.url) &&
-          this.mayReloadByItself()
-        ) {
-          this.reload(event.url);
-        }
-      });
+    const navigation = this.router.events.subscribe((event) => {
+      if (
+        event instanceof NavigationStart &&
+        this.outdated() &&
+        pathOf(event.url) !== pathOf(this.router.url) &&
+        this.mayReloadByItself()
+      ) {
+        this.reload(event.url);
+      } else if (event instanceof NavigationError) {
+        // E.g. a page's code of the old build that the server no longer has.
+        void this.check().then(() => {
+          if (this.outdated() && this.mayReloadByItself()) {
+            this.reload(event.url);
+          }
+        });
+      }
+    });
     this.destroyRef.onDestroy(() => {
       this.document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('online', onOnline);
@@ -149,7 +159,7 @@ export class AppVersion {
     try {
       sessionStorage.setItem(RELOAD_KEY, String(this.now()));
     } catch {
-      // Storage unavailable: the guard just does not apply.
+      // Storage unavailable: reloads by the app stay off (no loop guard).
     }
     this.loadPage(url);
   }
@@ -168,11 +178,15 @@ export class AppVersion {
   }
 
   private mayReloadByItself(): boolean {
-    let last = Number.NaN;
+    if (!navigator.onLine || this.unsaved.any()) {
+      return false;
+    }
+    let last: number;
     try {
       last = Number(sessionStorage.getItem(RELOAD_KEY));
     } catch {
-      return true;
+      // Without storage the guard against a loop cannot work: only by hand.
+      return false;
     }
     return !(this.now() - last < RELOAD_GUARD_MS);
   }
