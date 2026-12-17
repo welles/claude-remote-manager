@@ -9,6 +9,7 @@ import { ServeStaticModule } from '@nestjs/serve-static';
 import { AccountsModule } from './accounts/accounts.module';
 import { ConfigModule } from './config/config.module';
 import { DatabaseModule } from './db/database.module';
+import { DesktopModule } from './desktop/desktop.module';
 import { EnvironmentsModule } from './environments/environments.module';
 import { GitHubModule } from './github/github.module';
 import { HealthController } from './health/health.controller';
@@ -50,6 +51,7 @@ const webRoot = resolve(process.env.WEB_ROOT || join(__dirname, 'public'));
     ReviewsModule,
     SearchModule,
     UsageModule,
+    DesktopModule,
     ...(existsSync(webRoot)
       ? [
           ServeStaticModule.forRoot({

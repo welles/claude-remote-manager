@@ -23,7 +23,7 @@
       height="32"
     />
   </a>
-  @for (item of destinations; track item.link) {
+  @for (item of destinations(); track item.link) {
   <a
     class="flex flex-col items-center justify-center gap-0.5 type-label-medium no-underline [&:hover,&:focus-visible]:no-underline max-md:flex-1 md:h-14"
     [class]="

@@ -8,6 +8,7 @@ import {
   toolUseIdOf,
   userContent,
   zeroTurnMessages,
+  withChrome,
 } from './sdk-agent-runner';
 
 describe('gateHooks', () => {
@@ -70,6 +71,16 @@ describe('gateHooks', () => {
     ).resolves.toMatchObject({
       hookSpecificOutput: { permissionDecision: 'deny' },
     });
+  });
+});
+
+describe('withChrome', () => {
+  it('adds --chrome and keeps other arguments', () => {
+    expect(withChrome({ extraArgs: { debug: null }, cwd: '/w' })).toEqual({
+      extraArgs: { debug: null, chrome: null },
+      cwd: '/w',
+    });
+    expect(withChrome({}).extraArgs).toEqual({ chrome: null });
   });
 });
 

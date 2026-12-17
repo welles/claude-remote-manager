@@ -10,6 +10,7 @@ import {
   type ProcessLauncher,
 } from '../common/process-isolation';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
+import { DesktopService } from '../desktop/desktop.service';
 import type {
   AgentAccount,
   AgentProbe,
@@ -339,6 +340,14 @@ export function gateHooks(
   };
 }
 
+/**
+ * Turns on Claude in Chrome (`--chrome`): Claude Code drives the user's
+ * Chrome through the extension's native host. Exported for tests.
+ */
+export function withChrome(options: Sdk.Options): Sdk.Options {
+  return { ...options, extraArgs: { ...options.extraArgs, chrome: null } };
+}
+
 /** Builds the SDK options for a session. Exported for tests. */
 export function buildQueryOptions(
   options: AgentStartOptions,
@@ -464,6 +473,7 @@ export class SdkAgentRunner implements AgentRunner {
     @Optional()
     @Inject(PROCESS_LAUNCHER)
     private readonly launcher: ProcessLauncher = SINGLE_USER,
+    @Optional() private readonly desktop?: DesktopService,
   ) {}
 
   async start(
@@ -479,24 +489,31 @@ export class SdkAgentRunner implements AgentRunner {
     };
     push(firstMessage);
     const stderr: string[] = [];
+    // Claude in Chrome needs Chrome running on the desktop; the session
+    // starts without it when it cannot (see DesktopService.ensureChrome).
+    const chrome = this.desktop?.chromeEnabled ?? false;
+    if (chrome) {
+      await this.desktop?.ensureChrome();
+    }
+    const queryOptions = buildQueryOptions(
+      options,
+      this.config,
+      (data) => {
+        this.logger.debug(data.trimEnd());
+        for (const line of data.split('\n')) {
+          if (line.trim()) {
+            stderr.push(line.trim());
+          }
+        }
+        stderr.splice(0, Math.max(0, stderr.length - STDERR_LINES));
+      },
+      process.env,
+      await appMcpServers(options.tools),
+      this.launcher,
+    );
     const query = sdk.query({
       prompt: input,
-      options: buildQueryOptions(
-        options,
-        this.config,
-        (data) => {
-          this.logger.debug(data.trimEnd());
-          for (const line of data.split('\n')) {
-            if (line.trim()) {
-              stderr.push(line.trim());
-            }
-          }
-          stderr.splice(0, Math.max(0, stderr.length - STDERR_LINES));
-        },
-        process.env,
-        await appMcpServers(options.tools),
-        this.launcher,
-      ),
+      options: chrome ? withChrome(queryOptions) : queryOptions,
     });
 
     // Directories added while the process runs. Claude Code takes them as

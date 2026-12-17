@@ -171,6 +171,19 @@ let
   // optionalAttrs (cfg.github.trustedBots != [ ]) {
     PR_TRUSTED_BOTS = list cfg.github.trustedBots;
   }
+  // optionalAttrs cfg.desktop.enable (
+    {
+      DESKTOP_DISPLAY = cfg.desktop.display;
+      DESKTOP_XAUTHORITY = cfg.desktop.xauthority;
+      X11VNC_EXECUTABLE = "${pkgs.x11vnc}/bin/x11vnc";
+      WMCTRL_EXECUTABLE = "${pkgs.wmctrl}/bin/wmctrl";
+      SYSTEMD_RUN_EXECUTABLE = "${config.systemd.package}/bin/systemd-run";
+      DESKTOP_CHROME = if cfg.desktop.chrome.enable then "on" else "off";
+    }
+    // optionalAttrs cfg.desktop.chrome.enable {
+      CHROME_EXECUTABLE = lib.getExe' cfg.desktop.chrome.package "google-chrome-stable";
+    }
+  )
   // optionalAttrs (cfg.vapid.publicKey != null) { VAPID_PUBLIC_KEY = cfg.vapid.publicKey; }
   // optionalAttrs (cfg.vapid.subject != null) { VAPID_SUBJECT = cfg.vapid.subject; }
   // lib.mapAttrs' (name: v: lib.nameValuePair v.variable "%d/${name}") secrets
@@ -351,6 +364,44 @@ in
           Audience tag(s) of the previews' own Access application (required
           with Cloudflare Access and previews; never one of `auth.audiences`).
         '';
+      };
+    };
+
+    desktop = {
+      enable = mkEnableOption ''
+        the desktop in the browser: the X display `display`, where `user` is
+        logged in (e.g. an xrdp session), shown over VNC on the app's own
+        domain (x11vnc on a Unix socket, started while someone looks), with
+        a window list'';
+      display = mkOption {
+        type = types.str;
+        default = ":10";
+        description = "The X display of the desktop (xrdp's first session is `:10`).";
+      };
+      xauthority = mkOption {
+        type = types.str;
+        default = "${home}/.Xauthority";
+        defaultText = lib.literalExpression ''"''${home of user}/.Xauthority"'';
+        description = "X authority file of the display.";
+      };
+      chrome = {
+        enable = mkOption {
+          type = types.bool;
+          default = true;
+          description = ''
+            Claude in Chrome for every Claude Code session (`--chrome`): the
+            app starts the user's Chrome on the desktop when it does not run
+            (with the desktop session's environment, as a unit of the user's
+            service manager). The extension and its native host must be set
+            up in the profile, as for `claude --chrome` in a terminal.
+          '';
+        };
+        package = mkOption {
+          type = types.package;
+          default = pkgs.google-chrome;
+          defaultText = lib.literalExpression "pkgs.google-chrome";
+          description = "Chrome (with `bin/google-chrome-stable`).";
+        };
       };
     };
 

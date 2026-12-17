@@ -1,3 +1,5 @@
+import { DESKTOP_CONFIG_VARIABLES } from '../desktop/desktop-config';
+
 /**
  * Environment of every process the app starts: Claude Code, setup
  * scripts, its own git commands (and later dev servers). They inherit the
@@ -96,6 +98,7 @@ export const APP_CONFIG_VARIABLES: ReadonlySet<string> = new Set([
   'CLAUDE_CODE_EXECUTABLE',
   'API_GIT_CONFIG_GLOBAL',
   'CREDENTIALS_DIRECTORY',
+  ...DESKTOP_CONFIG_VARIABLES,
   // Pointers to the app's secrets (the secrets themselves are filtered).
   'VAPID_PRIVATE_KEY_FILE',
   'ENVIRONMENT_KEY_FILE',
