@@ -141,6 +141,31 @@ in
         throw "github.enable = false did not set GITHUB=off: ${builtins.toJSON result.environment}"
     );
 
+  eval-desktop =
+    let
+      result = failedAssertions {
+        auth.mode = "none";
+        desktop = {
+          enable = true;
+          chrome.package = pkgs.writeShellScriptBin "google-chrome-stable" "";
+        };
+      };
+      off = failedAssertions { auth.mode = "none"; };
+      env = result.environment;
+    in
+    pkgs.runCommand "claude-remote-manager-eval-desktop" { } (
+      if
+        env.DESKTOP_DISPLAY or null == ":10"
+        && env.DESKTOP_CHROME or null == "on"
+        && lib.hasSuffix "/bin/google-chrome-stable" (env.CHROME_EXECUTABLE or "")
+        && lib.hasSuffix "/bin/x11vnc" (env.X11VNC_EXECUTABLE or "")
+        && !(off.environment ? DESKTOP_DISPLAY)
+      then
+        "touch $out"
+      else
+        throw "desktop.enable did not set the desktop environment: ${builtins.toJSON env}"
+    );
+
   eval-root = expectFailure "root" {
     auth.mode = "none";
     user = "root";

@@ -97,6 +97,7 @@ describe('loadAppConfig', () => {
         trustedBots: [],
       },
       previews: null,
+      desktop: null,
     });
   });
 
@@ -174,6 +175,7 @@ describe('loadAppConfig', () => {
         trustedBots: ['my-reviewer[bot]', 'ci-helper[bot]'],
       },
       previews: null,
+      desktop: null,
     });
   });
 

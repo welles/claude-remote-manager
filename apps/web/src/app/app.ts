@@ -15,7 +15,9 @@ import {
   RouterLink,
   RouterOutlet,
 } from '@angular/router';
+import { HttpClient } from '@angular/common/http';
 import { MatButtonModule } from '@angular/material/button';
+import type { DesktopStatusDto } from '@claude-remote-manager/shared-types';
 import { AccessSession } from './pwa/access-session';
 import { NeedsYouCount } from './pwa/needs-you';
 import { SessionSocket } from './sessions/session-socket';
@@ -59,6 +61,13 @@ const DESTINATIONS: Destination[] = [
     testId: 'usage-link',
   },
   {
+    label: 'Desktop',
+    icon: 'desktop',
+    link: '/desktop',
+    matches: (url) => url.startsWith('/desktop'),
+    testId: 'nav-desktop',
+  },
+  {
     label: 'Settings',
     icon: 'settings',
     link: '/settings',
@@ -73,7 +82,9 @@ const DESTINATIONS: Destination[] = [
 /** Pages with the bottom navigation on phones; the others are details. */
 function isTopLevel(url: string): boolean {
   const path = url.split(/[?#]/)[0];
-  return ['/', '/repositories', '/usage', '/settings'].includes(path);
+  return ['/', '/repositories', '/usage', '/desktop', '/settings'].includes(
+    path,
+  );
 }
 
 /**
@@ -98,7 +109,11 @@ function isTopLevel(url: string): boolean {
 export class App {
   protected readonly access = inject(AccessSession);
   protected readonly needsYou = inject(NeedsYouCount).count;
-  protected readonly destinations = DESTINATIONS;
+  /** Whether the server has a desktop (the Desktop page is shown then). */
+  private readonly desktop = signal(false);
+  protected readonly destinations = computed(() =>
+    DESTINATIONS.filter((item) => item.link !== '/desktop' || this.desktop()),
+  );
   private readonly router = inject(Router);
   protected readonly url = signal(this.router.url);
   protected readonly topLevel = computed(() => isTopLevel(this.url()));
@@ -119,6 +134,12 @@ export class App {
       }
     });
     addEventListener('online', () => void this.access.check());
+    inject(HttpClient)
+      .get<DesktopStatusDto>('/api/desktop')
+      .subscribe({
+        next: (status) => this.desktop.set(status.configured),
+        error: () => undefined,
+      });
     const subscription = this.router.events.subscribe((event) => {
       if (event instanceof NavigationEnd) {
         this.url.set(event.urlAfterRedirects);

@@ -49,6 +49,11 @@ export const appRoutes: Route[] = [
     loadComponent: () => import('./usage/usage-page').then((m) => m.UsagePage),
   },
   {
+    path: 'desktop',
+    loadComponent: () =>
+      import('./desktop/desktop-page').then((m) => m.DesktopPage),
+  },
+  {
     path: 'workspace',
     loadComponent: () =>
       import('./workspace/workspace-page').then((m) => m.WorkspacePage),

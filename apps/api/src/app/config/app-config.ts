@@ -5,6 +5,7 @@ import type { ProcessIsolation } from '../common/process-isolation';
 import { join, resolve } from 'node:path';
 import { resolveCodexExecutable } from '../agent/codex/codex-home';
 import type { GitIdentity } from '../git/git-auth';
+import { loadDesktop, type DesktopConfig } from '../desktop/desktop-config';
 
 /** Settings of the API, read from the environment once at startup. */
 export interface AppConfig {
@@ -103,6 +104,11 @@ export interface AppConfig {
   prAutomation: PrAutomationConfig;
   /** Previews of dev servers; `null` when `PREVIEW_URL` is not set. */
   previews: PreviewConfig | null;
+  /**
+   * The desktop in the browser and Claude in Chrome; `null` when
+   * `DESKTOP_DISPLAY` is not set.
+   */
+  desktop: DesktopConfig | null;
 }
 
 /**
@@ -281,6 +287,7 @@ export function loadAppConfig(env: Env = process.env): AppConfig {
     notifications: loadNotifications(value, minutes),
     prAutomation: loadPrAutomation(value),
     previews: loadPreviews(value, auth),
+    desktop: loadDesktop(value),
   };
 }
 
@@ -571,6 +578,7 @@ export function testAppConfig(
       trustedBots: [],
     },
     previews: null,
+    desktop: null,
     ...overrides,
   };
 }

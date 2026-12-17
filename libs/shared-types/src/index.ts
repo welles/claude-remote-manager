@@ -3,6 +3,7 @@ export * from './lib/accounts';
 export * from './lib/app-messages';
 export * from './lib/attachments';
 export * from './lib/commits';
+export * from './lib/desktop';
 export * from './lib/diffs';
 export * from './lib/engines';
 export * from './lib/environments';
