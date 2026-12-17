@@ -44,10 +44,15 @@ export function loopPhase(pull: PullRequestRecord): ReviewLoopPhase {
  */
 export type LoopDecision = 'review' | 'stall' | 'wait' | null;
 
+/**
+ * `recheck`: the last round satisfied every pull request it counted for,
+ * but had findings above `nit` on other changes, which Claude works on.
+ */
 export function loopDecision(
   pulls: PullRequestRecord[],
   fingerprint: (pull: PullRequestRecord) => string,
   findingsPending: boolean,
+  recheck = false,
 ): LoopDecision {
   if (pulls.length === 0) {
     return null;
@@ -60,7 +65,7 @@ export function loopDecision(
     return 'wait';
   }
   const fixing = pulls.filter((pull) => loopPhase(pull) === 'fix');
-  if (fixing.length > 0 && findingsPending) {
+  if ((fixing.length > 0 || recheck) && findingsPending) {
     // Also when another pull request wants a round: it would review the
     // clones whose findings Claude did not take up yet.
     return 'wait';
@@ -68,16 +73,19 @@ export function loopDecision(
   if (pulls.some((pull) => loopPhase(pull) === 'review')) {
     return 'review';
   }
+  const changed = pulls.some(
+    (pull) => pull.reviewLoopDiff !== fingerprint(pull),
+  );
   if (fixing.length === 0) {
-    return null;
+    // `recheck`: the last round's findings were all on other changes; a
+    // turn on them that changed a satisfied clone needs a round.
+    return recheck && changed ? 'review' : null;
   }
   // A stall only when none of the loop's clones changed: a turn on the
   // findings may have changed a satisfied pull request's clone instead,
   // which a round has to see. (A fingerprint stored before they were per
   // clone never matches: one extra round after the update.)
-  return pulls.some((pull) => pull.reviewLoopDiff !== fingerprint(pull))
-    ? 'review'
-    : 'stall';
+  return changed ? 'review' : 'stall';
 }
 
 /** Whether a round with these findings satisfies the loop. */

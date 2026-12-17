@@ -164,6 +164,16 @@ describe('review loop', () => {
     ).toBeNull();
   });
 
+  it('rechecks satisfied clones after a round with findings only elsewhere', () => {
+    const done = [pull({ reviewLoopState: 'done', reviewLoopDiff: 'a' })];
+    const changed = () => 'b';
+    const same = () => 'a';
+    expect(loopDecision(done, changed, false)).toBeNull();
+    expect(loopDecision(done, changed, true, true)).toBe('wait');
+    expect(loopDecision(done, changed, false, true)).toBe('review');
+    expect(loopDecision(done, same, false, true)).toBeNull();
+  });
+
   it("tells Claude which pull requests' findings to fix and which are satisfied", () => {
     const note = loopNote(
       {

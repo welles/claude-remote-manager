@@ -112,6 +112,8 @@ type LoopRound =
       result: LoopRoundResult;
       /** Findings that count for none of its pull requests. */
       others: boolean;
+      /** Such findings above `nit`. */
+      othersAbove: boolean;
     }
   | { kind: 'retry' | 'paused' };
 
@@ -153,6 +155,12 @@ export class ReviewsService
    * not take the diff as unchanged meanwhile.
    */
   private readonly findingsPending = new Map<string, string>();
+  /**
+   * Sessions whose last round of the loop satisfied its pull requests but
+   * had findings above `nit` on other changes: after the turn on them, a
+   * satisfied clone that changed gets a round (see `loopDecision`).
+   */
+  private readonly recheck = new Set<string>();
   private bootstrapTimer: ReturnType<typeof setTimeout> | null = null;
   /** Delay of the startup pass over review loops (tests shorten it). */
   loopStartupDelayMs = 15_000;
@@ -195,6 +203,7 @@ export class ReviewsService
         this.active.get(sessionId)?.abort.abort();
         this.turnOver.delete(sessionId);
         this.findingsPending.delete(sessionId);
+        this.recheck.delete(sessionId);
       }),
     );
   }
@@ -787,6 +796,10 @@ export class ReviewsService
       error,
     );
     const fixing = loop?.kind === 'round' && loop.result.fix.length > 0;
+    if (loop?.kind === 'round') {
+      this.recheck.delete(sessionId);
+    }
+    const recheck = loop?.kind === 'round' && !fixing && loop.othersAbove;
     if (outcome === 'finished' && findings.length > 0) {
       const note =
         loop?.kind === 'round' &&
@@ -794,9 +807,12 @@ export class ReviewsService
           ? loopNote(loop.result, loop.others)
           : null;
       const findingsId = randomUUID();
-      if (fixing) {
+      if (fixing || recheck) {
         // Before sending: the turn the message starts takes it up.
         this.findingsPending.set(sessionId, findingsId);
+      }
+      if (recheck) {
+        this.recheck.add(sessionId);
       }
       messageId = await this.deliver(current, dto, 'findings', findingsId, {
         text: [
@@ -812,6 +828,7 @@ export class ReviewsService
       });
       if (!messageId) {
         this.findingsPending.delete(sessionId);
+        this.recheck.delete(sessionId);
         if (loop?.kind === 'round' && fixing) {
           // Claude did not get them: nothing to wait for.
           this.pauseLoop(
@@ -953,6 +970,7 @@ export class ReviewsService
     try {
       const diff = await this.diffs.sessionDiff(sessionId);
       const fingerprint = diffFingerprint(diff);
+      const recheck = this.recheck.has(sessionId);
       // The loop compares each pull request's own clone.
       const pullFingerprint = (pull: PullRequestRecord) => {
         const key = pullCloneKey(pull, diff);
@@ -1002,6 +1020,7 @@ export class ReviewsService
               pulls.filter(inScope),
               pullFingerprint,
               this.findingsPending.has(sessionId),
+              recheck,
             );
         if (loop === 'review') {
           return 'loop';
@@ -1021,6 +1040,10 @@ export class ReviewsService
           : null;
       };
       const before = wanted(this.records.get(sessionId));
+      if (!this.findingsPending.has(sessionId)) {
+        // The turn on the findings is over: looked at once.
+        this.recheck.delete(sessionId);
+      }
       if (before === 'stall' || before === 'empty') {
         const record = this.requireRecord(sessionId);
         this.pauseLoop(
@@ -1036,6 +1059,7 @@ export class ReviewsService
                     ),
                 ),
               )} has no changes left to review`,
+          before === 'stall',
         );
         return;
       }
@@ -1126,6 +1150,7 @@ export class ReviewsService
       const counted = new Set<ReviewFinding>();
       // Findings that count for each pull request.
       const ownCount = new Map<number, number>();
+      let stillDone = 0;
       for (const pull of pulls) {
         const key = pullCloneKey(pull, diff);
         if (key === null || !reviewed.has(key)) {
@@ -1139,6 +1164,7 @@ export class ReviewsService
         ownCount.set(pull.id, own.length);
         const fingerprint = cloneFingerprint(diff, key);
         const done = satisfies(own);
+        const wasDone = loopPhase(pull) === 'done';
         const changed =
           done && (now === null || cloneFingerprint(now, key) !== fingerprint);
         // A round also ends a pause of the loop (not the owner's question).
@@ -1150,9 +1176,21 @@ export class ReviewsService
           reviewLoopPaused: null,
         });
         const updated = this.records.pullRequest(pull.id) ?? pull;
-        (changed ? outdated : done ? result.done : result.fix).push(updated);
+        if (changed) {
+          outdated.push(updated);
+        } else if (!done) {
+          result.fix.push(updated);
+        } else if (!wasDone || own.length > 0) {
+          // Announced when newly satisfied or with nits of its own.
+          result.done.push(updated);
+        } else {
+          stillDone++;
+        }
       }
-      if (outdated.length + result.done.length + result.fix.length === 0) {
+      if (
+        outdated.length + result.done.length + result.fix.length + stillDone ===
+        0
+      ) {
         return null;
       }
       for (const pull of pulls) {
@@ -1185,6 +1223,9 @@ export class ReviewsService
         kind: 'round',
         result,
         others: findings.some((finding) => !counted.has(finding)),
+        othersAbove: findings.some(
+          (finding) => !counted.has(finding) && finding.severity !== 'nit',
+        ),
       };
     }
     if (dto.trigger !== 'loop') {
@@ -1253,7 +1294,11 @@ export class ReviewsService
    * Pauses the session's review loop until the owner's next message (or a
    * review that finishes), and tells the owner.
    */
-  private pauseLoop(record: SessionRecord, reason: string): void {
+  private pauseLoop(
+    record: SessionRecord,
+    reason: string,
+    reviewNowHelps = true,
+  ): void {
     const pulls = loopPullRequests(record);
     if (pulls.length === 0) {
       return;
@@ -1265,7 +1310,7 @@ export class ReviewsService
     this.sessions.recordEvent(record.id, {
       type: 'notice',
       level: 'warning',
-      text: `The review loop of ${names} pauses: ${reason}. Your next message lets it go on (it reviews again after that turn), as does "Review now".`,
+      text: `The review loop of ${names} pauses: ${reason}. Your next message lets it go on (it reviews again after that turn)${reviewNowHelps ? ', as does "Review now"' : ''}.`,
     });
     for (const pull of pulls) {
       this.notifications?.notifyAutomerge(
