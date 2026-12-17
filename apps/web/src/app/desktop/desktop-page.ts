@@ -24,6 +24,7 @@ import { AppPageBar } from '../ui/page-bar';
 import { DesktopApi } from './desktop-api';
 import { KEYSYMS, keysymOf, type KeyName } from './keysyms';
 import type RFB from '@novnc/novnc';
+import { DESKTOP_SOCKET_FACTORY, NOVNC_LOADER } from './novnc-loader';
 
 /** Close code of the server when the desktop cannot be shown. */
 const UNAVAILABLE_CLOSE_CODE = 4409;
@@ -245,6 +246,8 @@ const KEY_BUTTONS: { key: KeyName; label: string }[] = [
 })
 export class DesktopPage {
   private readonly api = inject(DesktopApi);
+  private readonly loadRfb = inject(NOVNC_LOADER);
+  private readonly openSocket = inject(DESKTOP_SOCKET_FACTORY);
   private readonly screen = viewChild<ElementRef<HTMLElement>>('screen');
   protected readonly status = signal<DesktopStatusDto | null>(null);
   protected readonly loading = signal(true);
@@ -391,11 +394,23 @@ export class DesktopPage {
 
   private async connect(element: HTMLElement): Promise<void> {
     this.connection.set({ state: 'connecting' });
-    const { default: Rfb } = await import('@novnc/novnc');
+    let Rfb: typeof RFB;
+    try {
+      Rfb = await this.loadRfb();
+    } catch {
+      // Offline, or a chunk of an older version after an update.
+      if (!this.destroyed && !this.rfb) {
+        this.connection.set({
+          state: 'disconnected',
+          reason: 'The desktop viewer could not be loaded.',
+        });
+      }
+      return;
+    }
     if (this.destroyed || this.rfb) {
       return;
     }
-    const socket = new WebSocket(
+    const socket = this.openSocket(
       `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${DESKTOP_VNC_PATH}`,
     );
     let refusal: string | null = null;

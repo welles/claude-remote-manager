@@ -7,8 +7,13 @@ import type { ChromeConfig, DesktopConfig } from './desktop-config';
 
 const run = promisify(execFile);
 
-/** How long a started Chrome may take to lock its profile. */
-export const CHROME_START_TIMEOUT_MS = 15_000;
+/** How long `systemd-run` may take to hand Chrome to the user manager. */
+export const SYSTEMD_RUN_TIMEOUT_MS = 5_000;
+/**
+ * How long a started Chrome may take to lock its profile; with
+ * `systemd-run`, a session start waits at most 15 s for Chrome.
+ */
+export const CHROME_START_TIMEOUT_MS = 10_000;
 
 /** What the Chrome launcher touches; replaced in tests. */
 export interface ChromeHost {
@@ -43,7 +48,7 @@ export const SYSTEM_CHROME_HOST: ChromeHost = {
   },
   hostname: () => hostname(),
   systemdRun: async (executable, args, env) => {
-    await run(executable, args, { env, timeout: 15_000 });
+    await run(executable, args, { env, timeout: SYSTEMD_RUN_TIMEOUT_MS });
   },
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };

@@ -164,6 +164,9 @@ export class App {
     const subscription = this.router.events.subscribe((event) => {
       if (event instanceof NavigationEnd) {
         this.url.set(event.urlAfterRedirects);
+        // A request that failed (e.g. while the server restarted) is
+        // tried again with the next navigation.
+        loadDesktop();
       }
     });
     destroyRef.onDestroy(() => subscription.unsubscribe());
