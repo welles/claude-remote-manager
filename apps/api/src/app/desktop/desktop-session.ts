@@ -168,7 +168,9 @@ export function findDesktopSession(
 }
 
 function sameDisplay(display: string, displayNumber: number): boolean {
-  const match = /^(?:localhost|unix)?:(\d+)(?:\.\d+)?$/.exec(display);
+  // Only local displays: `localhost:10` is a TCP display, e.g. the
+  // first `ssh -X` session, not the desktop `:10`.
+  const match = /^(?:unix)?:(\d+)(?:\.\d+)?$/.exec(display);
   return match !== null && Number(match[1]) === displayNumber;
 }
 

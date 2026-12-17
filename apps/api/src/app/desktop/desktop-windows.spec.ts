@@ -10,7 +10,7 @@ describe('parseWindowList', () => {
       '0x07000001  0 0    0    300  200  xterm.XTerm  N/A ',
       'garbage',
     ].join('\n');
-    expect(parseWindowList(output)).toEqual([
+    expect(parseWindowList(output, 'host')).toEqual([
       {
         id: '0x04000004',
         title: 'Claude',
@@ -41,6 +41,20 @@ describe('parseWindowList', () => {
         width: 300,
         height: 200,
       },
+    ]);
+  });
+
+  it('keeps classes and titles with spaces', () => {
+    expect(
+      parseWindowList(
+        '0x08000001  0 0 0 800 600 VirtualBox Manager.VirtualBox Manager  my.box  Oracle VM VirtualBox',
+        'my.box',
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        windowClass: 'VirtualBox Manager.VirtualBox Manager',
+        title: 'Oracle VM VirtualBox',
+      }),
     ]);
   });
 

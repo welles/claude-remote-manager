@@ -99,6 +99,19 @@ describe('findDesktopSession', () => {
     expect(findDesktopSession(CONFIG, probe({ 3: { DISPLAY: ':1' } }))).toEqual(
       { found: false, reason: NO_DISPLAY },
     );
+    // `ssh -X` gives localhost:10, a TCP display, not the desktop :10.
+    expect(
+      findDesktopSession(
+        CONFIG,
+        probe({
+          3: {
+            DISPLAY: 'localhost:10.0',
+            DBUS_SESSION_BUS_ADDRESS: 'b',
+            DESKTOP_SESSION: 'c',
+          },
+        }),
+      ),
+    ).toEqual({ found: false, reason: NO_DISPLAY });
   });
 });
 

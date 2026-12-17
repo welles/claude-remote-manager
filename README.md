@@ -1467,8 +1467,9 @@ be seen and used from the browser, not only web apps, and without host names of 
   session's environment (Chrome reaches the keyring for its saved sign-ins through the session's
   D-Bus; the values go through `systemd-run`'s environment, the command line names only the
   variables), so it outlives the app's service; it waits up to 15 s for Chrome. Without the
-  session's environment Chrome is not started. If the start fails the session starts without
-  `--chrome`, and session starts do not try again for 5 minutes (the page's button always does). The extension and its native host must be set up in the profile, as
+  session's environment Chrome is not started. If Chrome does not run the session starts without
+  `--chrome`; missing preconditions are checked on every start, and after a start that was tried
+  and failed, session starts do not try again for 5 minutes (the page's button always does). The extension and its native host must be set up in the profile, as
   for `claude --chrome` in a terminal. `POST /api/desktop/chrome/start` starts it from the page.
 
 ## Notifications

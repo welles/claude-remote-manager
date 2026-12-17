@@ -8,6 +8,7 @@ import {
   toolUseIdOf,
   userContent,
   zeroTurnMessages,
+  claudeInChrome,
   withChrome,
 } from './sdk-agent-runner';
 
@@ -71,6 +72,23 @@ describe('gateHooks', () => {
     ).resolves.toMatchObject({
       hookSpecificOutput: { permissionDecision: 'deny' },
     });
+  });
+});
+
+describe('claudeInChrome', () => {
+  it('only when Chrome is on and runs', async () => {
+    const desktop = (enabled: boolean, reason: string | null) => ({
+      chromeEnabled: enabled,
+      ensureChrome: jest.fn().mockResolvedValue(reason),
+    });
+    expect(await claudeInChrome(undefined)).toBe(false);
+    const off = desktop(false, null);
+    expect(await claudeInChrome(off)).toBe(false);
+    expect(off.ensureChrome).not.toHaveBeenCalled();
+    expect(await claudeInChrome(desktop(true, null))).toBe(true);
+    expect(await claudeInChrome(desktop(true, 'Chrome did not start'))).toBe(
+      false,
+    );
   });
 });
 
