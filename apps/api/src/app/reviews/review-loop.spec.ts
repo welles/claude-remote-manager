@@ -188,7 +188,9 @@ describe('review loop', () => {
     expect(note).toContain(
       'Findings on other changes of the session do not count for the loop of alice/app#7, alice/lib#3',
     );
-    expect(note).toContain('its next rounds see this one again too');
+    expect(note).toContain(
+      "Automerge merges it once CI is green, whatever the others' findings",
+    );
     expect(loopNote({ fix: [pull({})], done: [] }, false)).not.toContain(
       'other changes',
     );

@@ -191,7 +191,7 @@ export function loopNote(result: LoopRoundResult, others: boolean): string {
   }
   if (result.done.length > 0) {
     notes.push(
-      `This review satisfies the review loop of ${loopRoundNames(result.done)}: nothing above "nit" is left on ${result.done.length === 1 ? 'its changes' : 'their changes'}. Fix the nits that fit, verify, commit and push; leave the rest and say briefly why. ${result.fix.length > 0 ? `While the loop goes on for the others, its next rounds see ${result.done.length === 1 ? 'this one' : 'these'} again too (a finding above "nit" there reopens it); once all are satisfied, automerge merges once CI is green` : `No further review follows for ${result.done.length === 1 ? 'it' : 'them'}, and automerge merges once CI is green`}: do not call request_review or merge_pull_request for it.`,
+      `This review satisfies the review loop of ${loopRoundNames(result.done)}: nothing above "nit" is left on ${result.done.length === 1 ? 'its changes' : 'their changes'}. Fix the nits that fit, verify, commit and push; leave the rest and say briefly why. ${result.fix.length > 0 ? `Automerge merges ${result.done.length === 1 ? 'it' : 'each of them'} once CI is green, whatever the others' findings; while ${result.done.length === 1 ? 'it is' : 'they are'} still open, the loop's next rounds for the others see ${result.done.length === 1 ? 'it' : 'them'} again too (a finding above "nit" there reopens ${result.done.length === 1 ? 'it' : 'that one'})` : `No further review follows for ${result.done.length === 1 ? 'it' : 'them'}, and automerge merges once CI is green`}: do not call request_review or merge_pull_request for it.`,
     );
   }
   if (all.length > 0 && others) {
