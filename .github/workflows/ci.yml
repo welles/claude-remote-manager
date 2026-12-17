@@ -7,6 +7,14 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A newer push to main (or to a pull request) cancels the older run, so
+# only the newest commit publishes and nixos-config is asked in commit order.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == 1 && ((github.event_name == 'push' && github.ref == 'refs/heads/main')
+    || github.event_name == 'pull_request') }}
+
 env:
   NX_NO_CLOUD: true
 
@@ -22,81 +30,97 @@ jobs:
       - run: npm ci
       - run: npx nx run-many -t lint test build
 
-  # The Nix package, the NixOS module's VM tests and its evaluation checks
-  # (nix flake check). KVM runs the VMs.
-  nix:
+  # The container image (Dockerfile): built for every run, pushed to
+  # ghcr.io/welles/claude-remote-manager for pushes to main and tags (tags:
+  # main, sha-<short>, latest; semver for v* tags). Its smoke test starts the
+  # image once and checks /api/health and the session user's tools.
+  image:
+    needs: [test]
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REGISTRY: ghcr.io
+      IMAGE_NAME: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v5
 
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+      - uses: docker/setup-buildx-action@v3
 
-      # The VM tests need KVM; without it they would not run at all (the
-      # kvm system feature is missing), so the job fails here instead.
-      - name: Enable KVM
-        run: |
-          if [ ! -e /dev/kvm ]; then
-            grep -cE 'vmx|svm' /proc/cpuinfo || true
-            echo "::error::/dev/kvm does not exist on this runner; the NixOS VM tests cannot run"
-            exit 1
-          fi
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          # trigger only queues the event; wait until udev has applied it.
-          sudo udevadm settle --timeout=30 || true
-          if [ ! -w /dev/kvm ]; then
-            # The rule did not apply (yet); the runner is disposable.
-            sudo chmod 0666 /dev/kvm
-          fi
-          ls -l /dev/kvm
-          if [ ! -w /dev/kvm ]; then
-            echo "::error::/dev/kvm is not writable; the NixOS VM tests cannot run"
-            exit 1
-          fi
-
-      - uses: cachix/install-nix-action@v31
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
         with:
-          extra_nix_config: |
-            system-features = nixos-test benchmark big-parallel kvm
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: npm dependency hash matches package-lock.json
-        run: |
-          if ! nix build -L --no-link .#default.npmDeps 2> npm-deps.log; then
-            cat npm-deps.log
-            if grep -q 'hash mismatch' npm-deps.log; then
-              echo "::error file=nix/npm-deps-hash.json::package-lock.json changed: run nix/update-npm-deps-hash.sh and commit nix/npm-deps-hash.json"
-            fi
-            exit 1
-          fi
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+            type=raw,value=latest,enable={{is_default_branch}}
 
-      - name: Build the package
-        run: nix build -L .#default
+      - name: Commit time
+        id: commit
+        run: echo "time=$(git log -1 --format=%cI)" >> "$GITHUB_OUTPUT"
 
-      - name: Flake checks (VM tests, module evaluation)
-        run: nix flake check -L
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: claude-remote-manager:smoke
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version != '' && startsWith(github.ref, 'refs/tags/v') && steps.meta.outputs.version || '0.0.0' }}
+            COMMIT=${{ github.sha }}
+            COMMIT_TIME=${{ steps.commit.outputs.time }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-  # After a green run on main: the owner's NixOS configuration
-  # (welles/nixos-config) updates its flake input claude-remote-manager to
-  # this commit (its workflow update-claude-remote-manager.yml builds the
-  # devbox and commits flake.lock), so the devbox's next switch brings this
-  # version. Needs the secret NIXOS_CONFIG_DISPATCH_TOKEN: a fine-grained
-  # token for welles/nixos-config only, with "Actions: read and write"
-  # (starting a workflow; it cannot change code). Skipped without it.
+      - name: Smoke test
+        run: docker/smoke-test.sh claude-remote-manager:smoke
+
+      - name: Push
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version != '' && startsWith(github.ref, 'refs/tags/v') && steps.meta.outputs.version || '0.0.0' }}
+            COMMIT=${{ github.sha }}
+            COMMIT_TIME=${{ steps.commit.outputs.time }}
+          cache-from: type=gha
+
+  # After the image of a push to main is published: the owner's NixOS
+  # configuration (welles/nixos-config) sets the claude_remote_manager stack
+  # to ghcr.io/welles/claude-remote-manager:sha-<this commit> (its workflow
+  # update-claude-remote-manager.yml), so the server's next deploy brings
+  # this version. Needs the secret NIXOS_CONFIG_DISPATCH_TOKEN: a
+  # fine-grained token for welles/nixos-config only, with "Actions: read and
+  # write" (starting a workflow; it cannot change code). Skipped without it.
   update-nixos-config:
-    needs: [test, nix]
+    needs: [test, image]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions: {}
     env:
       DISPATCH_TOKEN: ${{ secrets.NIXOS_CONFIG_DISPATCH_TOKEN }}
     steps:
-      - name: Start the input update in welles/nixos-config
+      - name: Start the image update in welles/nixos-config
         if: env.DISPATCH_TOKEN != ''
         env:
           GH_TOKEN: ${{ env.DISPATCH_TOKEN }}

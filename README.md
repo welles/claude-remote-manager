@@ -2,10 +2,10 @@
 
 A self-hosted web frontend for managing Claude Code sessions on a home server: sessions that
 work on several repositories at once, each in its own clone of the repository, with live chat, diffs and
-cleanup. It is not a sandbox: on a NixOS machine (see
-[Running as a NixOS service](#running-as-a-nixos-service)) it runs as the owner's user, and a
-session can do everything Claude Code started by that user in a terminal can do, with the
-user's own `~/.claude`, git and GitHub credentials and rights; the app adds session management,
+cleanup. It is not a sandbox for the owner: it runs in a container (see
+[Running in Docker](#running-in-docker)) as one user with `sudo`, and a session can do
+everything Claude Code started by that user in a terminal can do, with the container's
+`~/.claude`, SSH keys and the owner's GitHub login and rights; the app adds session management,
 per-session clones, PR automation, notifications, previews and the mobile UI on top. See
 [docs/specification.md](docs/specification.md) (German) for the full specification.
 
@@ -47,13 +47,14 @@ API cost are charted per day, week and month (see [Managing sessions](#managing-
 
 Nx monorepo with npm:
 
-| Path                | Contents                                                                     |
-| ------------------- | ---------------------------------------------------------------------------- |
-| `apps/web`          | Angular app (standalone components, Angular Material, SCSS, Vitest)          |
-| `apps/api`          | NestJS backend (Jest); serves the built web app and the API under `/api`     |
-| `libs/shared-types` | Types shared by both apps, imported as `@claude-remote-manager/shared-types` |
-| `claude-md/`        | The global `CLAUDE.md` for sessions: shared part and NixOS part              |
-| `flake.nix`, `nix/` | Nix package, NixOS module, VM tests (see the NixOS section)                  |
+| Path                    | Contents                                                                     |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| `apps/web`              | Angular app (standalone components, Angular Material, SCSS, Vitest)          |
+| `apps/api`              | NestJS backend (Jest); serves the built web app and the API under `/api`     |
+| `libs/shared-types`     | Types shared by both apps, imported as `@claude-remote-manager/shared-types` |
+| `claude-md/`            | The global `CLAUDE.md` for sessions: shared part and container part          |
+| `Dockerfile`, `docker/` | The image: entrypoint, Nix config, smoke test (see Running in Docker)        |
+| `flake.nix`             | Development shell (Node.js 24)                                               |
 
 ## Development
 
@@ -99,7 +100,7 @@ it without GitHub.
 
 In development the API and the sessions run as you, with
 your `~/.claude` and your global git configuration: credentials, and settings such as commit
-signing, apply in session clones too, as on the NixOS service. `API_GIT_CONFIG_GLOBAL` gives
+signing, apply in session clones too, as in a terminal. `API_GIT_CONFIG_GLOBAL` gives
 the API's own git commands on mirrors a configuration of their own; `GIT_CONFIG_GLOBAL` would
 apply to the sessions as well. The tests never use your git configuration (each test runs git
 with its own).
@@ -109,57 +110,58 @@ session's `CLAUDE_*`/`ANTHROPIC_*` variables and passes them on to the sessions 
 
 ### Environment variables of the API
 
-| Variable                       | Default (development)                                                                            | Purpose                                                                                                  |
-| ------------------------------ | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `PORT`                         | `3000`                                                                                           | HTTP and WebSocket port                                                                                  |
-| `DB_DIR`                       | `data/db` in the working directory                                                               | SQLite database `claude-remote-manager.sqlite`                                                           |
-| `FILES_DIR`                    | `$DB_DIR/files`                                                                                  | The API's own files: attachments, snapshots of shown files (not for sessions)                            |
-| `WORKSPACE_DIR`                | `~/.local/share/claude-remote-manager/workspace`                                                 | `repos/`, `sessions/`, `scratch/` on one filesystem; `attachments/` (attached files for sessions)        |
-| `SETUP_SCRIPT_TIMEOUT_MINUTES` | `15`                                                                                             | Setup scripts are stopped after this long                                                                |
-| `SESSION_IDLE_TIMEOUT_MINUTES` | `60`                                                                                             | Close Claude Code processes idle this long (never while the session has previews); `0` keeps them        |
-| `CLAUDE_CODE_EXECUTABLE`       | the binary bundled with the Agent SDK                                                            | Other Claude Code executable for the sessions                                                            |
-| `CLAUDE_CONFIG_DIR`            | `~/.claude`                                                                                      | Read by Claude Code: login, settings, skills, plugins, MCP servers, transcripts                          |
-| `CODEX_EXECUTABLE`             | the binary of the pinned `@openai/codex`, else `codex` on the PATH                               | Other Codex executable for Codex sessions (see [Codex](#codex))                                          |
-| `CODEX_HOME`                   | `~/.codex`                                                                                       | Codex home the ChatGPT accounts share; their own homes are below it                                      |
-| `CODEX_INSTRUCTIONS_FILE`      | none                                                                                             | Rules for all sessions that Codex gets first in its developer instructions                               |
-| `MEMORY_DIR`                   | `$CLAUDE_CONFIG_DIR/repository-memory`, without it `~/.local/share/claude-remote-manager/memory` | Claude Code's auto-memory per repository (NixOS module: `<dataDir>/memory`)                              |
-| `CRM_GIT_AUTHOR_NAME`          | none (sessions with repositories are refused)                                                    | Author name of the commits in session clones (with `CRM_GIT_AUTHOR_EMAIL`)                               |
-| `CRM_GIT_AUTHOR_EMAIL`         | none                                                                                             | Author email of the commits in session clones                                                            |
-| `GITHUB`                       | `on`                                                                                             | `off` runs without GitHub (no `gh` needed)                                                               |
-| `GH_EXECUTABLE`                | `gh` on the PATH                                                                                 | The GitHub CLI the API asks for the owner's token (`gh auth token`)                                      |
-| `AUTH_MODE`                    | none, required                                                                                   | `cloudflare-access` or `none`, see [Authentication](#authentication)                                     |
-| `CF_ACCESS_TEAM_DOMAIN`        | none                                                                                             | Team domain (`<team>.cloudflareaccess.com`) for `cloudflare-access`                                      |
-| `CF_ACCESS_AUD`                | none                                                                                             | Application Audience (AUD) tag(s), comma-separated                                                       |
-| `CF_ACCESS_ALLOWED_EMAILS`     | none (everyone Access lets in)                                                                   | Optional comma-separated email allowlist                                                                 |
-| `SESSION_PATH`                 | the API's `PATH`                                                                                 | `PATH` of session processes (the user's profiles; may hold directories sessions can write)               |
-| `LISTEN_ADDRESS`               | all interfaces                                                                                   | Address the server listens on                                                                            |
-| `INTERNAL_API_URL`             | `http://127.0.0.1:$PORT`                                                                         | How processes on this machine reach the API; its port is never exposed as a preview                      |
-| `SESSION_INSTRUCTIONS_FILE`    | none                                                                                             | Markdown appended to Claude Code's system prompt in every session (the NixOS module's instructions)      |
-| `API_GIT_CONFIG_GLOBAL`        | none (the environment's `GIT_CONFIG_GLOBAL`)                                                     | `GIT_CONFIG_GLOBAL` of the API's own git commands on mirrors only                                        |
-| `WEB_ROOT`                     | `public` next to the bundle                                                                      | Built web app served by the API                                                                          |
-| `ALLOWED_HOSTS`                | none (loopback names are always allowed)                                                         | Comma-separated host names the server answers to                                                         |
-| `ALLOWED_ORIGINS`              | `http://localhost:4200` outside production                                                       | Comma-separated origins besides the server's own                                                         |
-| `PUBLIC_URL`                   | none                                                                                             | Public URL of the app, e.g. `https://crm.example.com`: its host is allowed; the Web Push contact         |
-| `SESSION_STALL_MINUTES`        | `15`                                                                                             | A running turn without any event this long "hangs" (notification); `0` never                             |
-| `VAPID_PRIVATE_KEY_FILE`       | none (keys generated into `DB_DIR`)                                                              | File with the VAPID private key (base64url), to use own keys                                             |
-| `CRM_SECRET_VAPID_PRIVATE_KEY` | none                                                                                             | The VAPID private key itself, instead of the file                                                        |
-| `ENVIRONMENT_KEY_FILE`         | `$DB_DIR/environment.key` (created on first use)                                                 | Key (32 bytes, Base64 or hex) of the environments' secrets                                               |
-| `CRM_SECRET_ENVIRONMENT_KEY`   | none                                                                                             | The key itself, instead of the file                                                                      |
-| `ENVIRONMENT_FILES_DIR`        | `$TMPDIR/crm-environment-files`                                                                  | Files of environments per session process; emptied at startup                                            |
-| `VAPID_PUBLIC_KEY`             | derived from the private key                                                                     | Optional; checked against the private key                                                                |
-| `VAPID_SUBJECT`                | `PUBLIC_URL` if https, else a placeholder `mailto:`                                              | Contact for the push services (`mailto:` or `https:`)                                                    |
-| `PR_TRUSTED_BOTS`              | none                                                                                             | Bot logins (`name[bot]`, comma-separated) that count like write access (autofix)                         |
-| `PR_POLL_INTERVAL_SECONDS`     | `120`                                                                                            | How often open pull requests with automation are read from GitHub; `0` off, else >= 30                   |
-| `PREVIEW_URL`                  | none (previews off; `npm start`: `http://preview.localhost:3000`)                                | Base of preview host names, e.g. `https://preview.example.com`, see [Previews](#previews-of-dev-servers) |
-| `PREVIEW_ACCESS_AUD`           | none, required with `cloudflare-access` and `PREVIEW_URL`                                        | Audience tag(s) of the previews' own Access application; never one of `CF_ACCESS_AUD`                    |
-| `DESKTOP_DISPLAY`              | none (desktop off)                                                                               | Local X display shown on the Desktop page, e.g. `:10`, see [Desktop](#desktop-in-the-browser)            |
-| `DESKTOP_XAUTHORITY`           | `~/.Xauthority`                                                                                  | X authority file of the display                                                                          |
-| `X11VNC_EXECUTABLE`            | `x11vnc`                                                                                         | VNC server of the desktop                                                                                |
-| `WMCTRL_EXECUTABLE`            | `wmctrl`                                                                                         | Window list and activation                                                                               |
-| `SYSTEMD_RUN_EXECUTABLE`       | `systemd-run`                                                                                    | Starts Chrome as a unit of the user's service manager                                                    |
-| `DESKTOP_CHROME`               | `off`                                                                                            | `on`: Claude Code sessions run with `--chrome`, Chrome is started on the desktop when needed             |
-| `CHROME_EXECUTABLE`            | `google-chrome-stable`                                                                           | Chrome with `DESKTOP_CHROME=on`                                                                          |
-| `CHROME_USER_DATA_DIR`         | `~/.config/google-chrome`                                                                        | Chrome's profile directory (its `SingletonLock` tells whether Chrome runs)                               |
+| Variable                       | Default (development)                                                                            | Purpose                                                                                                                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                         | `3000`                                                                                           | HTTP and WebSocket port                                                                                                                                                           |
+| `DB_DIR`                       | `data/db` in the working directory                                                               | SQLite database `claude-remote-manager.sqlite`                                                                                                                                    |
+| `FILES_DIR`                    | `$DB_DIR/files`                                                                                  | The API's own files: attachments, snapshots of shown files (not for sessions)                                                                                                     |
+| `WORKSPACE_DIR`                | `~/.local/share/claude-remote-manager/workspace`                                                 | `repos/`, `sessions/`, `scratch/` on one filesystem; `attachments/` (attached files for sessions)                                                                                 |
+| `SETUP_SCRIPT_TIMEOUT_MINUTES` | `15`                                                                                             | Setup scripts are stopped after this long                                                                                                                                         |
+| `SESSION_IDLE_TIMEOUT_MINUTES` | `60`                                                                                             | Close Claude Code processes idle this long (never while the session has previews); `0` keeps them                                                                                 |
+| `CLAUDE_CODE_EXECUTABLE`       | the binary bundled with the Agent SDK                                                            | Other Claude Code executable for the sessions                                                                                                                                     |
+| `CLAUDE_CONFIG_DIR`            | `~/.claude`                                                                                      | Read by Claude Code: login, settings, skills, plugins, MCP servers, transcripts                                                                                                   |
+| `CODEX_EXECUTABLE`             | the binary of the pinned `@openai/codex`, else `codex` on the PATH                               | Other Codex executable for Codex sessions (see [Codex](#codex))                                                                                                                   |
+| `CODEX_HOME`                   | `~/.codex`                                                                                       | Codex home the ChatGPT accounts share; their own homes are below it                                                                                                               |
+| `CODEX_INSTRUCTIONS_FILE`      | none                                                                                             | Rules for all sessions that Codex gets first in its developer instructions                                                                                                        |
+| `MEMORY_DIR`                   | `$CLAUDE_CONFIG_DIR/repository-memory`, without it `~/.local/share/claude-remote-manager/memory` | Claude Code's auto-memory per repository (image: `/data/memory`)                                                                                                                  |
+| `CRM_GIT_AUTHOR_NAME`          | none (sessions with repositories are refused)                                                    | Author name of the commits in session clones (with `CRM_GIT_AUTHOR_EMAIL`)                                                                                                        |
+| `CRM_GIT_AUTHOR_EMAIL`         | none                                                                                             | Author email of the commits in session clones                                                                                                                                     |
+| `GITHUB`                       | `on`                                                                                             | `off` runs without GitHub (no `gh` needed)                                                                                                                                        |
+| `GH_EXECUTABLE`                | `gh` on the PATH                                                                                 | The GitHub CLI the API asks for the owner's token (`gh auth token`)                                                                                                               |
+| `AUTH_MODE`                    | none, required                                                                                   | `cloudflare-access` or `none`, see [Authentication](#authentication)                                                                                                              |
+| `CF_ACCESS_TEAM_DOMAIN`        | none                                                                                             | Team domain (`<team>.cloudflareaccess.com`) for `cloudflare-access`                                                                                                               |
+| `CF_ACCESS_AUD`                | none                                                                                             | Application Audience (AUD) tag(s), comma-separated                                                                                                                                |
+| `CF_ACCESS_ALLOWED_EMAILS`     | none (everyone Access lets in)                                                                   | Optional comma-separated email allowlist                                                                                                                                          |
+| `SESSION_PATH`                 | the API's `PATH`                                                                                 | `PATH` of session processes (the user's profiles; may hold directories sessions can write)                                                                                        |
+| `LISTEN_ADDRESS`               | all interfaces                                                                                   | Address the server listens on                                                                                                                                                     |
+| `INTERNAL_API_URL`             | `http://127.0.0.1:$PORT`                                                                         | How processes on this machine reach the API; its port is never exposed as a preview                                                                                               |
+| `SESSION_INSTRUCTIONS_FILE`    | none                                                                                             | Markdown appended to Claude Code's system prompt in every session (the image's instructions)                                                                                      |
+| `API_GIT_CONFIG_GLOBAL`        | none (the environment's `GIT_CONFIG_GLOBAL`)                                                     | `GIT_CONFIG_GLOBAL` of the API's own git commands on mirrors only                                                                                                                 |
+| `WEB_ROOT`                     | `public` next to the bundle                                                                      | Built web app served by the API                                                                                                                                                   |
+| `ALLOWED_HOSTS`                | none (loopback names are always allowed)                                                         | Comma-separated host names the server answers to                                                                                                                                  |
+| `ALLOWED_ORIGINS`              | `http://localhost:4200` outside production                                                       | Comma-separated origins besides the server's own                                                                                                                                  |
+| `PUBLIC_URL`                   | none                                                                                             | Public URL of the app, e.g. `https://crm.example.com`: its host is allowed; the Web Push contact                                                                                  |
+| `SESSION_STALL_MINUTES`        | `15`                                                                                             | A running turn without any event this long "hangs" (notification); `0` never                                                                                                      |
+| `VAPID_PRIVATE_KEY_FILE`       | none (keys generated into `DB_DIR`)                                                              | File with the VAPID private key (base64url), to use own keys                                                                                                                      |
+| `CRM_SECRET_VAPID_PRIVATE_KEY` | none                                                                                             | The VAPID private key itself, instead of the file                                                                                                                                 |
+| `ENVIRONMENT_KEY_FILE`         | `$DB_DIR/environment.key` (created on first use)                                                 | Key (32 bytes, Base64 or hex) of the environments' secrets                                                                                                                        |
+| `CRM_SECRET_ENVIRONMENT_KEY`   | none                                                                                             | The key itself, instead of the file                                                                                                                                               |
+| `ENVIRONMENT_FILES_DIR`        | `$TMPDIR/crm-environment-files`                                                                  | Files of environments per session process; emptied at startup                                                                                                                     |
+| `VAPID_PUBLIC_KEY`             | derived from the private key                                                                     | Optional; checked against the private key                                                                                                                                         |
+| `VAPID_SUBJECT`                | `PUBLIC_URL` if https, else a placeholder `mailto:`                                              | Contact for the push services (`mailto:` or `https:`)                                                                                                                             |
+| `PR_TRUSTED_BOTS`              | none                                                                                             | Bot logins (`name[bot]`, comma-separated) that count like write access (autofix)                                                                                                  |
+| `PR_POLL_INTERVAL_SECONDS`     | `120`                                                                                            | How often open pull requests with automation are read from GitHub; `0` off, else >= 30                                                                                            |
+| `PREVIEW_URL`                  | none (previews off; `npm start`: `http://preview.localhost:3000`)                                | Base of preview host names, e.g. `https://preview.example.com`, see [Previews](#previews-of-dev-servers)                                                                          |
+| `PREVIEW_ACCESS_AUD`           | none, required with `cloudflare-access` and `PREVIEW_URL`                                        | Audience tag(s) of the previews' own Access application; never one of `CF_ACCESS_AUD`                                                                                             |
+| `DESKTOP_DISPLAY`              | none (desktop off)                                                                               | Local X display shown on the Desktop page, e.g. `:10`, see [Desktop](#desktop-in-the-browser)                                                                                     |
+| `DESKTOP_XAUTHORITY`           | `~/.Xauthority`                                                                                  | X authority file of the display                                                                                                                                                   |
+| `X11VNC_EXECUTABLE`            | `x11vnc`                                                                                         | VNC server of the desktop                                                                                                                                                         |
+| `WMCTRL_EXECUTABLE`            | `wmctrl`                                                                                         | Window list and activation                                                                                                                                                        |
+| `SYSTEMD_RUN_EXECUTABLE`       | `systemd-run`                                                                                    | Starts Chrome as a unit of the user's service manager                                                                                                                             |
+| `DESKTOP_CHROME`               | `off`                                                                                            | `on`: Claude Code sessions run with `--chrome`, Chrome is started on the desktop when needed                                                                                      |
+| `CHROME_EXECUTABLE`            | `google-chrome-stable`                                                                           | Chrome with `DESKTOP_CHROME=on`                                                                                                                                                   |
+| `CHROME_USER_DATA_DIR`         | `~/.config/google-chrome`                                                                        | Chrome's profile directory (its `SingletonLock` tells whether Chrome runs)                                                                                                        |
+| `CHROME_BRIDGE`                | `off`                                                                                            | `on`: Claude Code sessions run with `--chrome` and find a Chrome of the same account through the bridge (see [Claude in Chrome](#claude-in-chrome)); not with `DESKTOP_CHROME=on` |
 
 Secrets of the app are never passed to the processes it starts (Claude Code, setup scripts,
 its own git commands): every variable named `CRM_SECRET_*` is removed, plus a registry of fixed
@@ -457,7 +459,7 @@ browser ──REST /api/sessions──▶ SessionsController ─┐
   settings of the user's configuration directory (`~/.claude`, or `CLAUDE_CONFIG_DIR` where
   set), as in a terminal: login, `CLAUDE.md` files of the working directory and the
   user's, skills, plugins, hooks, memory; the managed policy `/etc/claude-code/CLAUDE.md` is
-  always loaded. `SESSION_INSTRUCTIONS_FILE` (the NixOS module's description of the machine) is
+  always loaded. `SESSION_INSTRUCTIONS_FILE` (the image's description of the container) is
   appended to the system prompt. On top, every process gets `useAutoModeDuringPlan: false`,
   `dialogExpiry: never` (approval requests wait for the user) and no attribution
   (`attribution: { commit: "", pr: "", sessionUrl: false }`, `includeCoAuthoredBy: false`:
@@ -1435,7 +1437,8 @@ refused (SecurityError), framing the app blocked (`frame-ancestors`), and, embed
 
 ## Desktop in the browser
 
-With `DESKTOP_DISPLAY` (NixOS: `services.claude-remote-manager.desktop.enable`) the Desktop page
+With `DESKTOP_DISPLAY` (on a machine with an X desktop, not in the image; see
+[Claude in Chrome](#claude-in-chrome) for the container) the Desktop page
 shows the machine's X desktop, e.g. the xrdp session of the user (`:10`), so that any window can
 be seen and used from the browser, not only web apps, and without host names of its own.
 
@@ -1845,7 +1848,7 @@ hold and removed on the Workspace cleanup page (see [Managing sessions](#managin
 
 Repositories registered from GitHub are cloned and fetched with the owner's GitHub token (see
 [GitHub](#github)). Repositories registered by clone URL use whatever git credentials the
-API's environment has (on the NixOS service the user's SSH keys and agent and the system's
+API's environment has (in the container the user's SSH keys in `~/.ssh` and the system's
 git configuration; the API's own `API_GIT_CONFIG_GLOBAL` replaces `~/.gitconfig`, so the
 user's credential helpers such as `gh auth setup-git` do not apply to mirrors), so public HTTPS URLs and local paths work out of the
 box. Clone URLs are validated (https, ssh, scp-like `git@host:owner/repo` or an
@@ -1966,7 +1969,7 @@ Several sessions may work in the same repository at the same time without seeing
 
 The app works on GitHub as the owner: with the `gh` login of the user the API runs as, the
 same login `gh` and git use in a terminal of that user and in sessions. With `GITHUB=off`
-(NixOS: `github.enable = false`) it starts without GitHub and works with local projects and
+it starts without GitHub and works with local projects and
 repositories registered by clone URL; the Settings page then says that GitHub is off.
 
 ### Configuration
@@ -1974,8 +1977,8 @@ repositories registered by clone URL; the Settings page then says that GitHub is
 | Setting  | How                                                                                                    |
 | -------- | ------------------------------------------------------------------------------------------------------ |
 | On / off | `GITHUB=on` (default) or `off`                                                                         |
-| `gh`     | `GH_EXECUTABLE`, default `gh` on the `PATH` (NixOS: `github.package`, default `pkgs.gh`)               |
-| Login    | `gh auth login` once as the user the API runs as; on the NixOS service see [The service](#the-service) |
+| `gh`     | `GH_EXECUTABLE`, default `gh` on the `PATH` (image: `/usr/bin/gh`)                                     |
+| Login    | `gh auth login` once as the user the API runs as; in the container see [Setting it up](#setting-it-up) |
 
 The API reads the token with `gh auth token --hostname github.com` (no prompts, 15 s timeout)
 and reuses it for five minutes, so a `gh auth login` or `gh auth refresh` takes effect within
@@ -2609,262 +2612,137 @@ with the engine the settings choose, Claude Code or Codex, whatever the session'
   autofix run, no merge (`SessionAutomationHooks.reviewBusy`), and Claude's
   `merge_pull_request` asks as the mode says instead of merging unasked.
 
-## Running as a NixOS service
+## Running in Docker
 
-The repository is a flake with a package (`packages.x86_64-linux.default`) and a NixOS module
-(`nixosModules.default`) that runs the app as a systemd service of a user of the machine,
-usually the owner's login user. It is not a sandbox: every
-session can do what Claude Code started by that user in a terminal can do, with the user's own
-`~/.claude` (login, settings, skills, plugins, MCP servers, memory, `CLAUDE.md`), git
-configuration, `gh` login, SSH keys, groups and `sudo`, on the whole machine. The app adds the
-session management, per-session clones, PR automation, notifications, previews and the mobile
-UI. CI builds the package and runs the VM tests.
+The app runs as one container image (`Dockerfile`, published as
+`ghcr.io/welles/claude-remote-manager` by CI), next to a Docker daemon of its own (`docker:dind`).
+It is not a sandbox for the owner: sessions run as the container's user `claude`, the same
+user as the API, with passwordless `sudo` inside the container, the owner's `gh` login, the
+container's own SSH keys and the home network. The container is the boundary towards the
+server: the server's files, its Docker daemon and its containers are out of reach. The app
+adds the session management, per-session clones, PR automation, notifications, previews and
+the mobile UI.
 
-### Minimal configuration
+### Compose example
 
-```nix
-# flake.nix of the machine's configuration
-{
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
-  inputs.claude-remote-manager.url = "github:<owner>/claude-remote-manager";
-  # Optional: build it with the machine's nixpkgs instead of the pinned one.
-  # inputs.claude-remote-manager.inputs.nixpkgs.follows = "nixpkgs";
+```yaml
+services:
+  claude_remote_manager:
+    image: ghcr.io/welles/claude-remote-manager:latest
+    environment:
+      TZ: Europe/Berlin
+      AUTH_MODE: cloudflare-access
+      CF_ACCESS_TEAM_DOMAIN: example.cloudflareaccess.com
+      CF_ACCESS_AUD: <audience tag>
+      ALLOWED_HOSTS: crm.example.com
+      PUBLIC_URL: https://crm.example.com
+      CRM_GIT_AUTHOR_NAME: Jane Doe
+      CRM_GIT_AUTHOR_EMAIL: jane@example.com
+      CHROME_BRIDGE: 'on'
+      DOCKER_HOST: tcp://docker:2375
+    extra_hosts:
+      # The server itself, e.g. for SSH from a session
+      - host.docker.internal:host-gateway
+    ports:
+      # Loopback only: the tunnel (cloudflared on the host) reaches it here
+      - 127.0.0.1:8080:8080/tcp
+    volumes:
+      - ./data:/data:rw
+      - ./home:/home/claude:rw
+      - ./nix:/nix:rw
+    depends_on:
+      docker:
+        condition: service_healthy
 
-  outputs = { nixpkgs, claude-remote-manager, ... }: {
-    nixosConfigurations.machine = nixpkgs.lib.nixosSystem {
-      system = "x86_64-linux";
-      modules = [
-        claude-remote-manager.nixosModules.default
-        {
-          nix.settings.experimental-features = [ "nix-command" "flakes" ];
-          users.users.alice.isNormalUser = true;
-          services.claude-remote-manager = {
-            enable = true;
-            user = "alice";
-            auth.mode = "none"; # loopback only; see the fuller example
-          };
-        }
-      ];
-    };
-  };
-}
+  # Docker for sessions: a daemon of their own, not the server's.
+  docker:
+    image: docker:29-dind
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: ''
+    command: ['--host=tcp://0.0.0.0:2375', '--tls=false']
+    healthcheck:
+      test: ['CMD', 'docker', '-H', 'tcp://127.0.0.1:2375', 'info']
+    volumes:
+      - ./docker:/var/lib/docker:rw
+      # The same paths as in the app's container, so that bind mounts of
+      # session directories work
+      - ./data:/data:rw
+      - ./home:/home/claude:rw
 ```
 
-This listens on `127.0.0.1:8080` and keeps the app's state in `/var/lib/claude-remote-manager`,
-owned by `alice`. Sessions use `alice`'s Claude login: log in with `claude` as `alice` once, as
-for a terminal session. The app works on GitHub with `alice`'s `gh` login: run
-`gh auth login --insecure-storage` as `alice` once (see [GitHub](#github) and
-[The service](#the-service)). Open it through an SSH tunnel, or put a tunnel or proxy with
-authentication in front.
+The daemon listens without TLS on the stack's own network: only the app's container (and the
+containers it starts) can reach it. Give the stack a network of its own and do not publish
+port 2375.
 
-### Fuller configuration with Cloudflare Access and sops-nix
+### Volumes
 
-```nix
-{ pkgs, ... }:
-{
-  services.claude-remote-manager = {
-    enable = true;
-    user = "alice";
-    # With impermanence: state below the persistent volume.
-    dataDir = "/persist/var/lib/claude-remote-manager";
-    listenAddress = "127.0.0.1"; # cloudflared on the same machine
-    port = 8080;
+- `/data`: `db/` (SQLite, `files/`, VAPID keys), `git/gitconfig` (the API's git on mirrors),
+  `memory/`, `workspace/` (`repos/` mirrors, `sessions/` clones, `scratch/`; one file system).
+- `/home/claude`: the user's home: `~/.claude` (Claude Code's login, further accounts in
+  `crm-accounts/`), `~/.codex`, `~/.ssh`, `~/.config/gh` (gh's login), `~/.gitconfig`.
+- `/nix`: the Nix store and the user's profile (`~/.nix-profile` points there).
 
-    auth = {
-      mode = "cloudflare-access";
-      teamDomain = "example.cloudflareaccess.com";
-      audiences = [ "<application audience tag>" ];
-      allowedEmails = [ "owner@example.com" ];
-    };
-    allowedHosts = [ "crm.example.com" ];
-    publicUrl = "https://crm.example.com";
-    preview = {
-      url = "https://preview.example.com";
-      accessAudiences = [ "<audience tag of the preview application>" ];
-    };
+The entrypoint starts as root, gives the three volumes to `claude` where their top directory
+has another owner (first start on empty bind mounts), seeds an empty `/nix` from the image
+(Docker does not copy image content into bind mounts) or adds the image's Nix to an older one,
+links `~/.nix-profile`, and then runs the API as `claude`. Everything outside the volumes
+(`sudo apt install …`) is gone with the next image.
 
-    # GitHub as alice (`gh auth login` as alice); a reviewer app's
-    # comments count like write access.
-    github.trustedBots = [ "my-reviewer[bot]" ];
+### Setting it up
 
-    packages = with pkgs; [ jq python3 gnumake ];
+All as `claude` in the container (`docker exec -it -u claude <container> bash`):
 
-    environment = {
-      SESSION_STALL_MINUTES = "20";
-      SESSION_IDLE_TIMEOUT_MINUTES = "120";
-      # An SSH agent the sessions should use, if the user's SSH configuration
-      # does not name one (IdentityAgent).
-      # SSH_AUTH_SOCK = "/home/alice/.ssh/agent.sock";
-    };
+1. **Claude**: `claude`, then `/login` (or log in the main account in the web app,
+   Settings → Accounts). Further accounts are added in the web app. Claude in Chrome needs
+   these subscription logins; a `claude setup-token` token keeps it off.
+2. **GitHub**: `gh auth login --insecure-storage` (there is no keyring) with the `repo`,
+   `workflow` and `read:org` scopes; the Settings page names missing ones.
+3. **SSH**: `ssh-keygen -t ed25519`, then add `~/.ssh/id_ed25519.pub` to GitHub and the devices
+   sessions should reach. Keys only some sessions need (e.g. for the server itself) go into an
+   [environment](#environments) as secret files instead.
 
-    extraInstructions = ''
-      ## Home network
+### Claude in Chrome
 
-      - The NAS is nas.example.com (read-only share under /mnt/media).
-    '';
-  };
-}
-```
-
-The module checks at evaluation time what the app would refuse at startup: a user the
-configuration does not define, root, Cloudflare Access without team domain or audience,
-previews behind Access without their own audience (or with one of the app's), secret files
-in the Nix store or as relative paths.
-
-### Options
-
-| Option (`services.claude-remote-manager.`) | Default                          | Meaning                                                                  |
-| ------------------------------------------ | -------------------------------- | ------------------------------------------------------------------------ |
-| `enable`                                   | `false`                          | Run the service                                                          |
-| `package`                                  | the flake's package              | The app                                                                  |
-| `user`                                     | none, required                   | User the service and every session run as (defined in the configuration) |
-| `group`                                    | the user's primary group         | Group of the service and the data directory                              |
-| `packages`                                 | `[ ]`                            | Packages on the sessions' `PATH` after the user's profiles               |
-| `listenAddress`, `port`                    | `127.0.0.1`, `8080`              | Where the server listens (`LISTEN_ADDRESS`, `PORT`)                      |
-| `openFirewall`                             | `false`                          | Open `port` in the firewall                                              |
-| `dataDir`                                  | `/var/lib/claude-remote-manager` | The app's state: `db/`, `workspace/`, `memory/`, `git/` (see below)      |
-| `auth.mode`                                | none, required                   | `cloudflare-access` or `none`                                            |
-| `auth.teamDomain`, `auth.audiences`        | `null`, `[ ]`                    | Cloudflare Access team domain and audience tags                          |
-| `auth.allowedEmails`                       | `[ ]`                            | Optional email allowlist                                                 |
-| `allowedHosts`, `allowedOrigins`           | `[ ]`                            | `ALLOWED_HOSTS`, `ALLOWED_ORIGINS`                                       |
-| `publicUrl`                                | `null`                           | `PUBLIC_URL`                                                             |
-| `gitAuthor.name`, `gitAuthor.email`        | `null`                           | `CRM_GIT_AUTHOR_NAME`, `CRM_GIT_AUTHOR_EMAIL` (both or neither)          |
-| `preview.url`, `preview.accessAudiences`   | `null`, `[ ]`                    | `PREVIEW_URL`, `PREVIEW_ACCESS_AUD`                                      |
-| `github.enable`                            | `true`                           | Work on GitHub with `user`'s `gh` login; `false` sets `GITHUB=off`       |
-| `github.package`                           | `pkgs.gh`                        | The GitHub CLI the app asks for the token (`GH_EXECUTABLE`)              |
-| `github.trustedBots`                       | `[ ]`                            | `PR_TRUSTED_BOTS`                                                        |
-| `vapid.privateKeyFile`                     | `null`                           | Secret file: own VAPID private key (otherwise generated into `db/`)      |
-| `vapid.publicKey`, `vapid.subject`         | `null`                           | `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`                                      |
-| `environment`                              | `{ }`                            | Further variables of the service and its sessions; never secrets         |
-| `environmentFiles`                         | `[ ]`                            | Secret files with `NAME=value` lines                                     |
-| `extraInstructions`                        | `""`                             | Markdown appended to the instructions every session gets (see below)     |
-
-Secret files are paths as strings (for sops-nix `config.sops.secrets.<name>.path`, root-owned
-is fine), never
-contents: nothing secret ends up in the Nix store. systemd reads them as root when the service
-starts (`LoadCredential`) and gives the service copies under `/run/credentials/`. They are not
-hidden from sessions: a session runs as the same user and can read them, as well as the
-database (the owner's decision).
-
-### Data directory
-
-| Path         | Contents                                                                        |
-| ------------ | ------------------------------------------------------------------------------- |
-| `db/`        | SQLite database, `files/` (attachments, shown files), generated VAPID keys      |
-| `git/`       | `gitconfig` of the API's own git commands on mirrors (`API_GIT_CONFIG_GLOBAL`)  |
-| `workspace/` | `repos/` (mirrors), `sessions/` (clones), `scratch/`; one file system           |
-| `memory/`    | Claude Code's auto-memory per repository, shared by its sessions (`MEMORY_DIR`) |
-
-Everything belongs to `user` (`dataDir` itself mode 0700). systemd-tmpfiles creates the
-directories. On a machine with impermanence put `dataDir` below the persistent volume (or
-persist `/var/lib/claude-remote-manager`); the user's `~/.claude` must persist as well.
-
-### Coming from the container or an earlier module
-
-There is no migration: start with a new, empty `dataDir` (the owner's decision, 2026-12-14).
-Sessions, transcripts and repositories of the container or of earlier versions of the module
-are not taken over; register the repositories again. Remove options this version does not
-have: evaluation fails on them as on any unknown option. Then run `gh auth login` as `user` (see
-[The service](#the-service)).
-
-### Logging in to Claude
-
-Sessions use the login of the user's `~/.claude`, like a terminal session of that user: log in
-once with any Claude Code as that user (`claude`, then `/login`, or `claude auth login`). The
-package's own Claude Code, the version the sessions run, is
-`<package>/libexec/claude-remote-manager/claude`. Alternatively put
-`CLAUDE_CODE_OAUTH_TOKEN=…` (from `claude setup-token`) into a secret file listed in
-`environmentFiles`.
-Further accounts are added in the web app (Settings → Accounts); they live in
-`~/.claude/crm-accounts/` (see [Accounts](#accounts)), and the main account can be
-logged in there too.
-
-### The service
-
-- **User**: everything runs as `user` with its primary group and supplementary groups: the
-  API, Claude Code, setup scripts, git in session clones, dev servers, started directly by the
-  API.
-- **No sandbox**: no `ProtectSystem`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`,
-  `NoNewPrivileges`, system call filter, `RestrictAddressFamilies` or `ProtectProc`, no hidden
-  paths and no mount namespace: sessions use `sudo` (as far as the user may), devices,
-  containers, the whole file system and all processes, and share `/tmp` with the user.
-- **GitHub**: the app uses `user`'s `gh` login (see [GitHub](#github)). Log in once as
-  `user` with `gh auth login`; the service has no login session and so no desktop keyring, so
-  the token must be readable without one: `gh auth login --insecure-storage` (the token in
-  `~/.config/gh/hosts.yml`), or a keyring the service can reach. Add the `workflow` scope
-  (`gh auth refresh -s workflow`); the Settings page names missing scopes.
-- **Session instructions**: `claude-md/nixos.md` (this machine: paths, NixOS, what a session
-  may do) followed by `claude-md/core.md` (the shared part) and `extraInstructions`, in
-  the Nix store and appended to Claude Code's system prompt of every session
-  (`SESSION_INSTRUCTIONS_FILE`), on top of the user's own `CLAUDE.md` files. Not a machine-wide
-  `/etc/claude-code/CLAUDE.md`, which the user's terminal sessions would load as well.
-- **Restarts**: a rebuild that changes the service restarts it, which ends the Claude Code
-  processes of all sessions (they resume with the next message), also of a session that ran the
-  rebuild; `nixos-rebuild` itself runs the switch outside the service (`systemd-run`).
-- **Refused requests**: requests from processes the service started (sessions, their tools and
-  dev servers, also detached ones in the service's cgroup) are refused by the API (see
-  [Authentication](#authentication)); the user's own programs on the machine are not.
-- **No health check unit**: systemd restarts the service when it fails (`Restart=on-failure`);
-  `GET /api/health` answers for external monitoring.
+With `CHROME_BRIDGE=on` every Claude Code session runs with `--chrome` and finds a Chrome
+through Anthropic's bridge: one on another machine whose Claude in Chrome extension is signed
+in to the same claude.ai account as the session's account. The app starts no Chrome and has
+no desktop of its own in the container (no Desktop page; `DESKTOP_DISPLAY` and
+`DESKTOP_CHROME` belong to a machine with a desktop and exclude `CHROME_BRIDGE`). Without a
+connected browser the session runs as usual and Claude says that Chrome is not reachable.
 
 ### The sessions' environment
 
-Sessions get the service's environment (that of `user`; systemd sets `HOME`, `USER`,
-`LOGNAME` and `SHELL` from the user), without the app's secrets (`CRM_SECRET_*`):
+Sessions get the container's environment without the app's own configuration (`NODE_ENV`,
+`PORT`, the data directories, `GH_EXECUTABLE`, `WEB_ROOT`, the app's secrets `CRM_SECRET_*`,
+…): `HOME=/home/claude`, `PATH` with `~/.nix-profile/bin` first, `LANG`, `TZ`, the CA bundle
+(`SSL_CERT_FILE`, `NIX_SSL_CERT_FILE`), `DISABLE_AUTOUPDATER` and `DOCKER_HOST`. Claude Code
+and git use `~/.claude` and `~/.gitconfig`; the API's own git commands on mirrors use the
+owner's GitHub token (from `gh auth token`) and `/data/git/gitconfig`, so the user's URL
+rewrites or signing settings do not change them.
 
-- `PATH` (`SESSION_PATH`): `/run/wrappers/bin` (`sudo`), the user's own Nix profiles
-  (`~/.nix-profile`, `~/.local/state/nix/profile`), `/etc/profiles/per-user/<user>`, the
-  default and the system profile (`/run/current-system/sw`), then a base of bash, coreutils,
-  findutils, grep, sed, awk, tar, gzip, xz, zstd, which, ps, less, git, ssh, curl, ripgrep,
-  Node.js, the machine's Nix, and `packages`. The API's own `PATH` holds store paths only.
-- `LANG` and `LOCALE_ARCHIVE` from `i18n`, `TZ` from `time.timeZone`, `SSL_CERT_FILE` and
-  `NIX_SSL_CERT_FILE` (the system's CA bundle), `DISABLE_AUTOUPDATER`, and whatever
-  `environment` adds. Not the app's own configuration (`NODE_ENV`, `PORT`, the data
-  directories, `GH_EXECUTABLE`, the pointers to its secrets, `CREDENTIALS_DIRECTORY`,
-  `WEB_ROOT`, …): a session's `npm ci`
-  would skip devDependencies, its dev servers would take the API's port, and a development
-  API started in a session would open the service's database. No `CLAUDE_CONFIG_DIR` and no `GIT_CONFIG_GLOBAL`: Claude
-  Code and git use `~/.claude` and `~/.gitconfig`.
-- A systemd service has no login session: variables a login shell would set (an SSH agent's
-  `SSH_AUTH_SOCK`, `XDG_RUNTIME_DIR`) are missing unless the user's configuration provides
-  them some other way (SSH's `IdentityAgent`, git's credential helpers) or `environment` sets
-  them. Claude Code's Bash tool runs the user's shell with a snapshot of its startup files.
+Session instructions: `claude-md/container.md` (this container: paths, sudo, Docker, what a
+session may do) followed by `claude-md/core.md` (the shared part), in
+`/etc/claude-remote-manager/CLAUDE.md` and appended to Claude Code's system prompt of every
+session (`SESSION_INSTRUCTIONS_FILE`), on top of the user's own `CLAUDE.md` files.
 
-**Git and GitHub**: session clones use the user's git configuration and credentials (see
-[Push and pull requests](#push-and-pull-requests)); the API's own git commands on mirrors use
-the owner's GitHub token (from `gh auth token`) and `<dataDir>/git/gitconfig`, so the user's URL rewrites or signing
-settings do not change them.
+Requests from processes the API started (sessions, their tools and dev servers) are refused
+by the API (see [Authentication](#authentication)), also inside the container. Containers
+sessions start on the Docker daemon are other machines to the API: they need an Access token
+like any client.
 
 ### Updating
 
-- **The app**: `nix flake update claude-remote-manager` in the machine's configuration, then
-  rebuild; the service restarts with the new package (database migrations run at startup).
-- **npm dependencies** in this repository: the package fetches the npm dependencies as one
-  fixed-output derivation whose hash is in `nix/npm-deps-hash.json`. After changing
-  `package-lock.json`, run `nix/update-npm-deps-hash.sh` and commit the file. The hash covers the
-  lockfile reduced to this platform's packages (`nix/lockfile-filter.jq`: other platforms'
-  binaries such as the Agent SDK's other Claude Code builds are not downloaded). CI fails with
-  a pointer to the script when the hash is stale.
-- **nixpkgs**: `nix flake update nixpkgs` here (or `follows` in the consumer); CI runs the VM
-  tests against the pinned revision.
+A new image (CI pushes `sha-<commit>`, `main` and `latest` after a green run on `main`) and
+`docker compose up -d`: the container restarts, which ends the Claude Code processes of all
+sessions (they resume with the next message); database migrations run at startup. There is
+no migration from the earlier NixOS service: start with empty volumes (the owner's decision,
+2026-12-14 and 2026-12-17).
 
 ### Checks
 
-`nix flake check` builds the package and runs:
-
-- `vm-install`: a NixOS VM test with the module, the login user `alice` (wheel, passwordless
-  `sudo`) and secrets as root-only files. It checks the service, health, web app and service
-  worker, that the service runs as `alice` without capabilities, `no_new_privs`, seccomp or a
-  mount namespace of its own, that the data directory is `alice`'s, that requests of `alice`'s
-  own processes are answered and those of session processes (also detached ones) are refused
-  over loopback and the machine's address, a local project (mirror, session clone) with a
-  `bypassPermissions` session whose Claude Code is a stand-in script recording what it sees
-  (the user's `PATH` with `sudo`, no `CLAUDE_CONFIG_DIR`/`GIT_CONFIG_GLOBAL`, the session
-  instructions in the initialize request, `--allow-dangerously-skip-permissions`) and can do
-  (`sudo`, devices, the shared `/tmp`, the user's git credential helper in the clone), the file
-  helper, ending and deleting the session, and `claude --version` of the package.
-- `eval-*`: configurations the module must refuse (an undefined user, root, Cloudflare Access without audience, previews without their own audience, a secret file in
-  the store) and one it must accept.
-
-Not covered by the checks: a real Claude login and turn, Cloudflare Access in front, previews on
-real wildcard host names, GitHub.
+`docker/smoke-test.sh <image>` (also in CI) starts the image with throwaway volumes and checks
+the health check, that the API runs as `claude`, passwordless `sudo`, the Nix profile in
+`/nix`, the tools (`claude`, `codex`, `gh`, `git`, `ssh`, `docker` with Buildx and Compose,
+`rg`, `jq`) and a writable workspace. Not covered: a real Claude login and turn, Cloudflare
+Access in front, the Docker daemon, Claude in Chrome, GitHub.

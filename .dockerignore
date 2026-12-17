@@ -1,0 +1,23 @@
+# Only the sources are needed; dependencies and outputs are rebuilt in the image.
+.git
+.github
+.nx
+.angular
+.vscode
+.claude
+.idea
+node_modules
+dist
+tmp
+coverage
+data
+.env
+.env.*
+docker-compose.yml
+*.md
+!claude-md/container.md
+!claude-md/core.md
+# Not needed by the image
+flake.nix
+flake.lock
+nix
