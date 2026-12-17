@@ -100,6 +100,22 @@ describe('review loop', () => {
     expect(
       findingCloneKey(finding('alice/app', 'claude/s-2'), diff.repositories),
     ).toBe(cloneKey(app2));
+    // As the prompt's headings name them.
+    expect(
+      findingCloneKey(finding('Context: alice/lib'), diff.repositories),
+    ).toBe(cloneKey(lib));
+    expect(
+      findingCloneKey(
+        finding('Context: alice/app (branch claude/s-2)'),
+        diff.repositories,
+      ),
+    ).toBe(cloneKey(app2));
+    expect(
+      findingCloneKey(
+        finding('alice/app (branch claude/s)'),
+        diff.repositories,
+      ),
+    ).toBe(cloneKey(app));
     // Two clones and no branch, an unknown or no repository: unplaced.
     expect(findingCloneKey(finding('alice/app'), diff.repositories)).toBeNull();
     expect(findingCloneKey(finding('bob/x'), diff.repositories)).toBeNull();
@@ -136,6 +152,13 @@ describe('review loop', () => {
     fingerprints[1] = 'a2';
     expect(loopDecision(fixing, fingerprint, false)).toBe('review');
     expect(loopDecision(fixing, fingerprint, true)).toBe('wait');
+    // Findings not taken up yet hold a round another one wants.
+    const mixed = [
+      pull({ id: 1, reviewLoopState: 'fix', reviewLoopDiff: 'a' }),
+      pull({ id: 2, reviewLoopState: 'review' }),
+    ];
+    expect(loopDecision(mixed, fingerprint, true)).toBe('wait');
+    expect(loopDecision(mixed, fingerprint, false)).toBe('review');
     expect(
       loopDecision([pull({ reviewLoopState: 'done' })], fingerprint, false),
     ).toBeNull();
@@ -165,8 +188,12 @@ describe('review loop', () => {
     expect(note).toContain(
       'Findings on other changes of the session do not count for the loop of alice/app#7, alice/lib#3',
     );
+    expect(note).toContain('its next rounds see this one again too');
     expect(loopNote({ fix: [pull({})], done: [] }, false)).not.toContain(
       'other changes',
+    );
+    expect(loopNote({ fix: [], done: [pull({})] }, false)).toContain(
+      'No further review follows for it',
     );
   });
 });
