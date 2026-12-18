@@ -830,6 +830,55 @@ describe('SessionView', () => {
   const live = (socket: FakeWebSocket, input: SessionEvent) =>
     socket.receive({ type: 'session.event', sessionId: 's1', event: input });
 
+  it('marks no model that is what the default stands for', async () => {
+    const { harness, socket, element } = await open();
+    TestBed.inject(HttpTestingController)
+      .expectOne('/api/models')
+      .flush({
+        models: [
+          {
+            value: null,
+            label: 'Default (recommended)',
+            description: '',
+            resolvedModel: 'claude-opus-5-5',
+          },
+          {
+            value: 'opus',
+            label: 'Opus',
+            description: '',
+            resolvedModel: 'claude-opus-5-5',
+          },
+          {
+            value: 'haiku',
+            label: 'Haiku',
+            description: '',
+            resolvedModel: 'claude-haiku-5-5',
+          },
+        ],
+        source: 'claude-code',
+        updatedAt: null,
+      });
+    const model = () =>
+      element.querySelector(
+        '[data-testid="session-model"] [data-setting-value]',
+      );
+    history(socket, sessionDto({ model: 'opus' }));
+    await harness.fixture.whenStable();
+    expect(model()?.classList).not.toContain('override-mark');
+
+    socket.receive({
+      type: 'session.updated',
+      session: sessionDto({ model: 'haiku' }),
+    });
+    await harness.fixture.whenStable();
+    expect(model()?.classList).toContain('override-mark');
+    expect(
+      element
+        .querySelector('[data-testid="session-model"] [data-tap-details]')
+        ?.getAttribute('title'),
+    ).toBe('claude-haiku-5-5\nChosen for this session; default: Opus 5.5');
+  });
+
   it('shows a pending approval as a card and sends the answer', async () => {
     const { harness, socket, element, text } = await open();
     TestBed.inject(HttpTestingController)
@@ -1671,7 +1720,23 @@ describe('SessionView', () => {
     );
     await harness.fixture.whenStable();
     expect(text('strip-settings')).toContain('Ask (auto unavailable)');
-    expect(text('session-mode')).toBe('Ask (auto unavailable)');
+    expect(
+      element
+        .querySelector('[data-testid="session-mode"] [data-setting-value]')
+        ?.textContent?.trim(),
+    ).toBe('Ask (auto unavailable)');
+    // A tap says why (phones have no tooltips).
+    element
+      .querySelector<HTMLButtonElement>(
+        '[data-testid="session-mode"] [data-tap-details]',
+      )
+      ?.click();
+    await harness.fixture.whenStable();
+    expect(
+      element.querySelector(
+        '[data-testid="session-mode"] [data-tap-details-card]',
+      )?.textContent,
+    ).toContain('not available');
     await openSettings(harness, element);
     expect(text('mode-override')).toContain('In effect: Ask.');
     expect(text('mode-override')).toContain('not available');

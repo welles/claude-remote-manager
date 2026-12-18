@@ -362,10 +362,9 @@
         <dt>Permissions</dt>
         <dd
           [class.text-tertiary]="dangerousModes.includes(s.permissionModeOverride?.mode ?? s.permissionMode) || !!s.permissionModeOverride"
-          [title]="s.permissionModeOverride ? overrideInfo[s.permissionModeOverride.reason].description : modeInfo[s.permissionMode].description"
           data-testid="session-mode"
         >
-          {{ modeName() }}
+          <app-setting-value [value]="modeName()" [hint]="modeDetails()" />
         </dd>
         @if (accounts().length > 1) {
         <dt>Account</dt>
