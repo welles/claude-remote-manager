@@ -12,13 +12,12 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import {
-  isActiveDirectory,
   workingDirectoryOf,
   type SessionDto,
 } from '@claude-remote-manager/shared-types';
 import { errorMessage } from '../repositories/repositories-api';
 import { AppDialog } from '../ui/dialog';
-import { directoryNames } from './session-directories';
+import { directoriesInUse, directoryNames } from './session-directories';
 import { AppIcon } from '../ui/icon';
 import { SessionsApi } from './sessions-api';
 import { agentName, engineOf } from '../engines/engines-store';
@@ -29,10 +28,8 @@ import { agentName, engineOf } from '../engines/engines-store';
  */
 export function sessionSubtitle(session: SessionDto): string {
   const names = directoryNames(
-    session.directories.filter(
-      (directory) =>
-        isActiveDirectory(directory) &&
-        (directory.kind === 'scratch' || directory.repository),
+    directoriesInUse(session.directories).filter(
+      (directory) => directory.kind === 'scratch' || directory.repository,
     ),
     (directory) =>
       directory.kind === 'scratch'

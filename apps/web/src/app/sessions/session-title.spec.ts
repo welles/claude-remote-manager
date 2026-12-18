@@ -25,3 +25,30 @@ describe('sessionSubtitle', () => {
     );
   });
 });
+
+describe('sessionSubtitle with removed clones', () => {
+  it('counts only the clones in use, and keeps the names once all are removed', () => {
+    const first = sessionDto().directories[0];
+    // A further clone discarded or cleaned up: removed, its addition ready.
+    const discarded = {
+      ...first,
+      role: 'additional' as const,
+      path: `${first.path}-2`,
+      branch: 'claude/reply-with-pong-abc123-2',
+      state: 'removed' as const,
+      addition: {
+        addedAt: '2026-01-01T10:00:00.000Z',
+        by: 'claude' as const,
+        state: 'ready' as const,
+        error: null,
+      },
+    };
+    expect(
+      sessionSubtitle(sessionDto({ directories: [first, discarded] })),
+    ).toBe('acme/app · claude/reply-with-pong-abc123');
+    const cleanedUp = { ...first, state: 'removed' as const };
+    expect(
+      sessionSubtitle(sessionDto({ directories: [cleanedUp, discarded] })),
+    ).toBe('acme/app ×2 · claude/reply-with-pong-abc123');
+  });
+});

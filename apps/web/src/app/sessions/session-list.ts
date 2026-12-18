@@ -20,7 +20,6 @@ import {
 } from '@angular/router';
 import {
   canResume,
-  isActiveDirectory,
   workingDirectoryOf,
   type SessionDirectoryDto,
   type SessionDto,
@@ -39,7 +38,7 @@ import { formatCost, formatTokens, needLabel, totalTokens } from './format';
 import { ModelsStore, modelLabel } from './models-store';
 import { EnginesStore, engineOf } from '../engines/engines-store';
 import { loadSessionList, saveSessionList } from './session-list-cache';
-import { directoryNames } from './session-directories';
+import { directoriesInUse, directoryNames } from './session-directories';
 import { SessionSearch } from './session-search';
 import { SessionSocket } from './session-socket';
 import { SessionsApi } from './sessions-api';
@@ -395,8 +394,8 @@ export class SessionList implements OnInit {
    */
   protected extraLabel(session: SessionDto): string {
     const main = workingDirectoryOf(session);
-    const others = session.directories.filter(
-      (directory) => directory !== main && isActiveDirectory(directory),
+    const others = directoriesInUse(session.directories).filter(
+      (directory) => directory !== main,
     );
     const siblings = others.filter(
       (directory) =>

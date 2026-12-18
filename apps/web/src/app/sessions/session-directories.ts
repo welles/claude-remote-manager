@@ -45,6 +45,17 @@ export function isLiveDirectory(directory: SessionDirectoryDto): boolean {
   return isActiveDirectory(directory) && directory.state !== 'removed';
 }
 
+/**
+ * The directories a session counts: those in use, or, once all were removed
+ * (cleaned up), the active ones, so the session keeps its names.
+ */
+export function directoriesInUse(
+  directories: SessionDirectoryDto[],
+): SessionDirectoryDto[] {
+  const live = directories.filter(isLiveDirectory);
+  return live.length > 0 ? live : directories.filter(isActiveDirectory);
+}
+
 /** The directories of one repository (or one other directory). */
 export interface DirectoryGroup {
   key: string;
@@ -153,8 +164,8 @@ export class SessionDirectories {
    */
   protected readonly summary = computed(() =>
     directoryNames(
-      this.directories().some(isLiveDirectory)
-        ? this.directories().filter(isLiveDirectory)
+      this.directories().some(isActiveDirectory)
+        ? directoriesInUse(this.directories())
         : this.directories(),
     ).join(' + '),
   );
