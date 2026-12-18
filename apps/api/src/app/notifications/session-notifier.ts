@@ -197,6 +197,20 @@ export class SessionNotifier implements OnModuleInit, OnModuleDestroy {
     const state = `${session.status}/${session.waitingFor ?? ''}`;
     if (state === previous) {
       if (
+        state === 'waiting/background' &&
+        watched.turnOpen &&
+        isMergeCiWait(session)
+      ) {
+        // The turn ended into another background wait (Claude's own,
+        // background tasks) that handed over to autoclose's wait for the
+        // CI of a merge: nothing runs any more, the turn is news now.
+        if (!watched.interrupted) {
+          this.notifyTurnFinished(session, watched);
+        }
+        watched.turnOpen = false;
+        return;
+      }
+      if (
         state === 'waiting/limit' &&
         watched.limitPending &&
         !this.continuesAtOnce(session)
