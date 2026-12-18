@@ -861,7 +861,7 @@ describe('SessionView', () => {
     expect(model?.textContent?.trim()).toBe('Haiku 5');
     expect(model?.classList).toContain('override-mark');
     expect(model?.getAttribute('title')).toBe(
-      'claude-haiku-5\nChosen for this session; default: Default',
+      'claude-haiku-5\nChosen for this session',
     );
     // The model only resolves in the dialog.
     expect(text('resolved-model')).toBeUndefined();
