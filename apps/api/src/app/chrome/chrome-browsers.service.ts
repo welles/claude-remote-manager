@@ -75,23 +75,26 @@ export class ChromeBrowsersService {
 
   /** What the app knows of the browsers of every account it has seen. */
   async all(): Promise<ChromeAccountBrowsersDto[]> {
-    const ids = new Set(this.repository.listedAccounts());
-    for (const account of this.accounts?.list() ?? []) {
-      if (account.provider === 'claude') {
-        ids.add(account.id);
-      }
-    }
-    return Promise.all([...ids].map((id) => this.forAccount(id)));
+    // The Claude accounts (lists of removed ones go with them).
+    const ids = this.accounts
+      ? this.accounts
+          .list()
+          .filter((account) => account.provider === 'claude')
+          .map((account) => account.id)
+      : this.repository.listedAccounts();
+    return Promise.all(ids.map((id) => this.forAccount(id)));
   }
 
   async forAccount(accountId: string): Promise<ChromeAccountBrowsersDto> {
+    const paired = await this.readPaired(accountId);
+    // Read after the wait: a newer list may have come meanwhile.
     const list = this.repository.list(accountId);
     return {
       accountId,
       list: list
         ? { browsers: list.browsers, seenAt: list.seenAt.toISOString() }
         : null,
-      paired: await this.readPaired(accountId),
+      paired,
     };
   }
 
