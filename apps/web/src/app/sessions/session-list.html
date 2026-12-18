@@ -81,7 +81,7 @@
       <span class="min-w-0 truncate font-mono">{{ group.label }}</span>
       <span class="type-body-small text-on-surface-variant tabular-nums"
         ><span class="sr-only">, </span>{{ group.count }}<span class="sr-only">
-          sessions</span
+          {{ group.count === 1 ? 'session' : 'sessions' }}</span
         ></span
       >
     </h2>
@@ -89,6 +89,8 @@
     <div
       class="card-list max-sm:mx-[calc(8px-var(--app-gutter))]"
       [class.opacity-70]="staleSince() !== null"
+      role="group"
+      [attr.aria-label]="state.label"
       [attr.data-state]="state.key"
       data-testid="state-card"
     >

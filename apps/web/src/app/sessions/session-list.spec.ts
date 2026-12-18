@@ -440,7 +440,7 @@ describe('SessionList', () => {
     }));
     expect(groups).toEqual([
       {
-        label: 'acme/lib, 1 sessions',
+        label: 'acme/lib, 1 session',
         states: [{ state: 'ready', titles: ['Lib with app'] }],
       },
       {
@@ -451,7 +451,7 @@ describe('SessionList', () => {
         ],
       },
       {
-        label: 'Scratch, 1 sessions',
+        label: 'Scratch, 1 session',
         states: [{ state: 'ready', titles: ['Notes'] }],
       },
     ]);
