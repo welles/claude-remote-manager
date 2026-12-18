@@ -131,12 +131,33 @@ describe('LimitsIndicator', () => {
     expect(chips[3].label).toMatch(/^Second plan limits: .* 5%/);
   });
 
-  it('shows the default account unnamed while none is logged in', async () => {
+  it('keeps accounts whose login is not checked yet', async () => {
+    const chips = await render(
+      ['claude-code'],
+      [accountDto({ loggedIn: null, limits: limits('main', 40) })],
+    );
+    expect(chips.map((chip) => chip.text)).toEqual(['Claude 5h 40%']);
+  });
+
+  it('shows no pill while every account is logged out', async () => {
     const chips = await render(
       ['claude-code'],
       [accountDto({ loggedIn: false, limits: limits('main', 40) })],
     );
-    expect(chips.map((chip) => chip.text)).toEqual(['5h 40%']);
+    expect(chips).toEqual([]);
+  });
+
+  it('shows the default account unnamed until the accounts are known', async () => {
+    const fixture = TestBed.createComponent(LimitsIndicator);
+    fixture.detectChanges();
+    http.expectOne('/api/limits').flush({ accounts: [limits('main', 40)] });
+    flushEngines(http, 'claude-code');
+    fixture.detectChanges();
+    const chip = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="limits"]',
+    );
+    expect(chip?.textContent?.replace(/\s+/g, ' ').trim()).toBe('5h 40%');
+    http.expectOne('/api/accounts').flush({ accounts: [] });
   });
 
   it('leaves out providers whose engine the server does not have', async () => {
