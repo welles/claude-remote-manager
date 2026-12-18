@@ -29,7 +29,7 @@
     [class.gap-2.5]="several"
     data-testid="git-repository"
   >
-    <div class="flex flex-wrap items-baseline gap-x-2">
+    <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
       <strong class="type-title-small wrap-anywhere"
         >{{ repository.name }}</strong
       >
@@ -41,9 +41,7 @@
       >
       } @else if (clones().length > 1 && repository.clones[0].directory.role ===
       'main') {
-      <span
-        class="type-body-small text-on-surface-variant"
-        data-testid="clone-working-directory"
+      <span class="badge" data-testid="clone-working-directory"
         >working directory</span
       >
       }
