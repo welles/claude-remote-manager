@@ -95,7 +95,7 @@ describe('SessionGitPanel', () => {
     expect(all('create-pr')).toEqual(['Create PR']);
     const pulls = all('pull-request');
     expect(pulls[0]).toMatch(
-      /^Open #7 Fix login by Claude Autofix Autoclose Automerge/,
+      /^Open #7 Fix login by Claude Autofix Automerge Review loop/,
     );
     expect(pulls[1]).toBe('Merged #3 Old');
     expect(
@@ -226,9 +226,7 @@ describe('SessionGitPanel', () => {
       expect(all('autofix-attempts')).toEqual([]);
       expect(all('autofix-limit-up')).toEqual([]);
       (
-        element.querySelector(
-          '[data-testid="autofix-toggle"] button',
-        ) as HTMLElement
+        element.querySelector('[data-testid="autofix-toggle"]') as HTMLElement
       ).click();
       const toggle = http.expectOne({
         method: 'PATCH',
@@ -253,9 +251,9 @@ describe('SessionGitPanel', () => {
           ],
         }),
       );
-      expect(all('autofix-running')[0]).toContain(
-        'Autofix run going on for failed checks',
-      );
+      expect(all('autofix-running')).toEqual([
+        'Autofix running · failed checks',
+      ]);
       await click('autofix-stop');
       http
         .expectOne({ method: 'POST', url: '/api/sessions/s1/autofix/stop' })
@@ -279,11 +277,9 @@ describe('SessionGitPanel', () => {
       const { fixture, element, all } = await render(
         githubSession({ pullRequests: [pull()] }),
       );
-      expect(all('automerge-info')).toEqual([]);
+      expect(all('automerge-waiting')).toEqual([]);
       (
-        element.querySelector(
-          '[data-testid="automerge-toggle"] button',
-        ) as HTMLElement
+        element.querySelector('[data-testid="automerge-toggle"]') as HTMLElement
       ).click();
       const toggle = http.expectOne({
         method: 'PATCH',
@@ -297,12 +293,11 @@ describe('SessionGitPanel', () => {
         fixture.detectChanges();
       };
       show(merging({ enabled: true }));
-      expect(all('automerge-info')[0]).toContain(
-        'rebase, else squash, else merge commit',
-      );
+      // No explanation, only where it stands.
+      expect(all('automerge-waiting')).toEqual([]);
       show(merging({ enabled: true, waiting: '2 unresolved review threads' }));
       expect(all('automerge-waiting')).toEqual([
-        'Automerge waits: 2 unresolved review threads.',
+        'Automerge waits: 2 unresolved review threads',
       ]);
       show(
         merging({
@@ -339,7 +334,7 @@ describe('SessionGitPanel', () => {
       expect(all('review-loop-state')).toEqual([]);
       (
         element.querySelector(
-          '[data-testid="review-loop-toggle"] button',
+          '[data-testid="review-loop-toggle"]',
         ) as HTMLElement
       ).click();
       const toggle = http.expectOne({
@@ -354,17 +349,11 @@ describe('SessionGitPanel', () => {
         fixture.detectChanges();
       };
       show(looping({ enabled: true, phase: 'review', round: 0 }));
-      expect(all('review-loop-state')).toEqual([
-        "Review loop round 1: the review runs, or starts once Claude's turn is over.",
-      ]);
+      expect(all('review-loop-state')).toEqual(['Loop round 1 · review']);
       show(looping({ enabled: true, phase: 'fix', round: 2 }));
-      expect(all('review-loop-state')[0]).toContain(
-        'Review loop round 2: Claude fixes the findings',
-      );
+      expect(all('review-loop-state')).toEqual(['Loop round 2 · Claude fixes']);
       show(looping({ enabled: true, phase: 'done', round: 3 }));
-      expect(all('review-loop-state')[0]).toContain(
-        'Review loop satisfied after round 3',
-      );
+      expect(all('review-loop-state')).toEqual(['Loop satisfied · round 3']);
       show(
         looping({
           enabled: true,
@@ -374,7 +363,7 @@ describe('SessionGitPanel', () => {
       );
       expect(all('review-loop-state')).toEqual([]);
       expect(all('review-loop-paused')).toEqual([
-        'Review loop paused: its review failed twice. Your next message lets it go on.',
+        'Loop paused: its review failed twice',
       ]);
     });
 

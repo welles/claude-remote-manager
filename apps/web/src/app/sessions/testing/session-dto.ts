@@ -52,6 +52,7 @@ export const sessionDto = (
   context: null,
   pullRequests: [],
   autoclosedAt: null,
+  autoclose: false,
   previews: [],
   ...overrides,
 });

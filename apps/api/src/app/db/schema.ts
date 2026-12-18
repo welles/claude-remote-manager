@@ -219,6 +219,11 @@ export const sessions = sqliteTable('sessions', {
    */
   autoclosedAt: timestamp('autoclosed_at'),
   /**
+   * Autoclose: once a pull request of the session is merged or closed and
+   * none is open any more, the session ends and its clones are removed.
+   */
+  autoclose: integer('autoclose', { mode: 'boolean' }).notNull().default(false),
+  /**
    * When the session was archived: hidden from the default list, history
    * readable, ended; `null` while not archived.
    */
@@ -475,7 +480,18 @@ export const pullRequests = sqliteTable(
     // --- PR automation (both off by default) ------------------------------
     /** Autofix: failed checks and review feedback continue the session. */
     autofix: integer('autofix', { mode: 'boolean' }).notNull().default(false),
-    /** Autoclose: merged or closed ends the session and removes clones. */
+    /**
+     * Already merged or closed when autoclose of the session was turned on:
+     * its close does not count for autoclose (turning it on ends nothing).
+     */
+    autocloseIgnored: integer('autoclose_ignored', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    /**
+     * Unused since autoclose is a switch of the session (2026-12-18,
+     * `sessions.autoclose`); kept because published migrations are never
+     * changed.
+     */
     autoclose: integer('autoclose', { mode: 'boolean' })
       .notNull()
       .default(false),

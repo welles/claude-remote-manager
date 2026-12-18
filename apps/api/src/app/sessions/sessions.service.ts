@@ -6834,6 +6834,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       context: this.live.get(record.id)?.context ?? null,
       pullRequests: record.pullRequests.map(pullRequestDto),
       autoclosedAt: record.autoclosedAt?.toISOString() ?? null,
+      autoclose: record.autoclose,
       previews: this.previews?.forSession(record.id) ?? [],
       archivedAt: record.archivedAt?.toISOString() ?? null,
       environment: this.environmentOf(record),
@@ -6913,7 +6914,7 @@ export function reportCommand(text: string, ok: boolean): string {
 function mergeCiWaitLabel(record: SessionRecord): string | null {
   if (
     record.autoclosedAt ||
-    !record.pullRequests.some((pull) => pull.autoclose) ||
+    !record.autoclose ||
     record.pullRequests.some((pull) => pull.state === 'open')
   ) {
     return null;

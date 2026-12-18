@@ -21,7 +21,6 @@ export const pullRequestDto = (
   syncedAt: '2026-01-01T10:00:00.000Z',
   automation: {
     autofix: false,
-    autoclose: false,
     automerge: {
       enabled: false,
       held: null,

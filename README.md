@@ -34,8 +34,8 @@ automerge merges once CI is green, nobody requests changes and no review thread 
 `merge_pull_request`; Claude turns the switches on when asked, with `set_pr_automation`), the
 review loop repeats independent reviews and fixes until a review finds nothing above nits
 before automerge may merge, and
-autoclose ends the session and removes its clones when the pull request is merged or closed
-(see [PR automation](#pr-automation)). Dev servers Claude starts become previews on host names
+autoclose (a switch of the session) ends it and removes its clones once none of its pull
+requests is open any more (see [PR automation](#pr-automation)). Dev servers Claude starts become previews on host names
 of their own, opened as links or embedded (see [Previews](#previews-of-dev-servers)).
 Claude names each session with `set_session_title` once it knows what it is about and keeps
 the title up to date, unless the user chose one. Sessions are renamed, archived, searched (titles, repositories, branches and the
@@ -506,7 +506,7 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
 `POST /api/notifications/push-subscriptions`, `POST /api/notifications/push-subscriptions/remove`,
 `DELETE /api/notifications/push-subscriptions/:id`, `POST /api/notifications/test`,
 `POST /api/notifications/approval-actions`,
-`PATCH /api/sessions/:id/pull-requests/:pullRequestId/automation`,
+`PATCH /api/sessions/:id/pull-requests/:pullRequestId/automation`, `PUT /api/sessions/:id/autoclose`,
 `POST /api/sessions/:id/autofix/stop`, `GET /api/sessions/:id/repositories/:repositoryId/clone-loss`,
 `POST /api/sessions/:id/repositories/:repositoryId/discard-clone`, `GET /api/sessions/:id/cleanup`,
 `POST /api/sessions/:id/cleanup`, `POST /api/sessions/:id/archive`,
@@ -1717,7 +1717,8 @@ its branches and tags, and points the existing session clones' `origin` there (s
   button or by Claude: number, URL, title, state (`open`, `closed`, `merged`), draft, head and
   base branch, creator (`user`/`claude`), opened/closed/merged times and when the state was
   last read from GitHub (open ones at most once a minute when the session is opened), the
-  head commit, and the PR automation per pull request: `autofix`, `autoclose`, the head commit whose failed checks were handled, the
+  head commit, and the PR automation per pull request: `autofix` (`autoclose` is unused
+  since autoclose is the session's, `sessions.autoclose`), the head commit whose failed checks were handled, the
   time after which reviews are new, the last run and what triggered it, whether a run is
   going on, when the merge or close was handled; for automerge: `automerge`, the hold
   (`automerge_held_at`, `automerge_hold_reason`: Claude's question), the head commit GitHub
@@ -1734,6 +1735,9 @@ its branches and tags, and points the existing session clones' `origin` there (s
   stands with its CI (`merge_ci_state`: `waiting`, `failed` (Claude still to be told),
   `reported`, `passed`, `none`), when a failure was seen (`merge_ci_failed_at`) and when it
   was seen passing or without CI (`merge_ci_settled_at`).
+- `sessions.autoclose`: autoclose of the session (off by default); `pull_requests.autoclose_ignored`:
+  the pull request was merged or closed already when autoclose was turned on, so its close
+  does not count (turning autoclose on ends nothing).
 - `sessions.autoclosed_at`: when autoclose ended the session; clones still `ready`
   afterwards were kept because they hold work that is not on GitHub.
 - `session_turns`: when each turn of a session started and ended, so the PR automation can
@@ -2172,9 +2176,12 @@ offers both.
 
 ## PR automation
 
-Per open pull request of a session the session view (git panel) offers four switches, all
-off by default, with what started the last run,
-"Stop autofix" while a run goes on, where the review loop stands and what automerge waits for
+Per open pull request of a session the session view (git panel) offers three switches as one
+segmented bar (autofix, automerge, review loop), all off by default, and below it only where
+things stand: the review loop's round as a badge, a running autofix run with "Stop", the last
+run, and what automerge waits for. Autoclose is a switch of the session, in the "Session"
+section of its details (`PUT /api/sessions/:id/autoclose`); while it is on, the app follows
+all open pull requests of the session, also without autofix
 (`apps/api/src/app/pr-automation`).
 
 - **Autofix**: a failed CI check of the pull request's current head commit, or new review
@@ -2192,8 +2199,8 @@ off by default, with what started the last run,
   and "· conflicts" in the session strip, updated whenever the app reads the pull request
   (with autofix it looks again 10 seconds after GitHub was still computing; while it
   computes, the last answer for the same head commit stays).
-- **Autoclose**: when the pull request is merged or closed and the session has no open pull
-  request left, the session ends, its dev servers stop (`DevServers.stopSession`: its
+- **Autoclose** (of the session): when a pull request of the session is merged or closed and
+  none is open any more, the session ends, its dev servers stop (`DevServers.stopSession`: its
   previews and the processes behind them) and its clones are removed, except clones with
   work that is not on GitHub. After a merge it first waits for the CI of the merge commit
   (GitHub's `merge_commit_sha`, read with each poll): without any check three minutes
@@ -2209,8 +2216,8 @@ off by default, with what started the last run,
   failure holds autoclose (not while it only waits) wakes Claude as without autoclose; the
   clone of a further branch goes after its merge also while autoclose waits, unless Claude
   Code's process must stay in it (background tasks, previews): then it stays until autoclose,
-  while the merge is handled at once. Turning autoclose off on every pull request of the
-  session drops the wait (and any failure not yet reported); a merge commit whose CI cannot be
+  while the merge is handled at once. Turning autoclose of the
+  session off drops the wait (and any failure not yet reported); a merge commit whose CI cannot be
   read (404/422 after `MERGE_CI_START_MS`, or `MAX_MERGE_CI_READ_FAILURES` failed reads in a
   row) counts as without CI,
   with a notice. A close without merge, or a merge without a merge
@@ -2265,8 +2272,8 @@ off by default, with what started the last run,
   gate: `reviewLoopWaiting` in the PR automation.
 
 Claude switches them too, with the tool `set_pr_automation` (repository, pull request,
-`autofix`, `automerge`, `autoclose`; omitted switches stay): for the session's own open pull
-requests, as the switches do (`PrAutomationService.setAutomationByClaude`); switches already
+`autofix`, `automerge`, `autoclose`; omitted switches stay): autofix and automerge of the
+session's own open pull requests, autoclose of the session (whichever pull request is named), as the switches do (`PrAutomationService.setAutomationByClaude`); switches already
 as asked are left alone. It asks as the permission mode says (the dialog shows the pull
 request and each switch it sets), and the session's history notes each change. It only turns
 switches off during an Autofix run (from its message to the end of the turn it started,
@@ -2282,7 +2289,7 @@ the owner's token, stores state and head commit, and acts. Checks of one pull re
 at a time; one asked for meanwhile runs afterwards; reasons to check one pull request within
 15 s cause one check.
 
-- **Polling**: every open pull request with autofix or autoclose is checked every
+- **Polling**: every open pull request with autofix, or of a session with autoclose, is checked every
   `PR_POLL_INTERVAL_SECONDS` (default 120 s; `0` turns polling off), one after another. A
   check costs about six requests
   (pull request, check runs, statuses, reviews, review comments, conversation comments) plus

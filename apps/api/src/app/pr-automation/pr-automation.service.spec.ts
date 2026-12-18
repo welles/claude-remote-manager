@@ -1906,7 +1906,7 @@ describe('PrAutomationService', () => {
     it('lets Claude merge unasked once ready, and autoclose waits for the end of its turn', async () => {
       const { session, pull } = await sessionWithPullRequest();
       enableAutomerge(session.id, pull);
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       const head = green(pull);
       // Claude works on a message of the user.
       await harness.service.send(session.id, { text: 'Merge it when ready' });
@@ -2274,18 +2274,19 @@ describe('PrAutomationService', () => {
         { toolUseId: null },
       );
       expect(on.isError).toBeFalsy();
-      expect(on.text).toContain('autofix on, automerge on, autoclose on');
-      expect(record(pull)).toMatchObject({
-        autofix: true,
-        automerge: true,
-        autoclose: true,
-      });
+      expect(on.text).toContain(
+        'autofix on, automerge on, autoclose of the session on',
+      );
+      expect(record(pull)).toMatchObject({ autofix: true, automerge: true });
+      expect(harness.service.get(session.id).autoclose).toBe(true);
 
       const off = await tool.handler(
         { pull_request: pull.number, autofix: false },
         { toolUseId: null },
       );
-      expect(off.text).toContain('autofix off, automerge off, autoclose on');
+      expect(off.text).toContain(
+        'autofix off, automerge off, autoclose of the session on',
+      );
       expect(record(pull)).toMatchObject({ autofix: false, automerge: false });
     });
 
@@ -2363,10 +2364,15 @@ describe('PrAutomationService', () => {
       // (the continuation is still the run).
       harness.sessions.updatePullRequest(pull.id, { autofixRunning: false });
       expect((await turnOn()).isError).toBe(true);
-      expect(record(pull)).toMatchObject({
-        automerge: false,
-        autoclose: false,
-      });
+      expect(record(pull).automerge).toBe(false);
+      expect(harness.service.get(session.id).autoclose).toBe(false);
+      // Autoclose alone too.
+      const autoclose = await tool.handler(
+        { pull_request: pull.number, autoclose: true },
+        { toolUseId: null },
+      );
+      expect(autoclose.isError).toBe(true);
+      expect(harness.service.get(session.id).autoclose).toBe(false);
 
       const off = await tool.handler(
         { pull_request: pull.number, autofix: false },
@@ -2381,7 +2387,8 @@ describe('PrAutomationService', () => {
         () => harness.service.get(session.id).waitingFor === 'message',
       );
       expect((await turnOn()).isError).toBeFalsy();
-      expect(record(pull)).toMatchObject({ automerge: true, autoclose: true });
+      expect(record(pull).automerge).toBe(true);
+      expect(harness.service.get(session.id).autoclose).toBe(true);
     });
 
     it('does not lift a hold of request_owner_decision with set_pr_automation', async () => {
@@ -2469,7 +2476,7 @@ describe('PrAutomationService', () => {
         'the automation works on open pull requests',
       );
       expect((await call({ autoclose: false })).isError).toBeFalsy();
-      expect(record(pull).autoclose).toBe(false);
+      expect(harness.service.get(session.id).autoclose).toBe(false);
     });
 
     it('does not merge a draft, nor while feedback waits to be handled', async () => {
@@ -3720,6 +3727,84 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
   });
 
   describe('autoclose', () => {
+    it('does not count a close from before it was turned on that is still unhandled', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      // Merged before, its close still waits (e.g. for Claude's process).
+      const before = new Date(Date.now() - 60_000);
+      harness.sessions.updatePullRequest(pull.id, {
+        state: 'merged',
+        mergedAt: before,
+        closedAt: before,
+      });
+      automation.updateAutoclose(session.id, { autoclose: true });
+      await automation.handleClosed(pull.id);
+      await waitFor(() => notifications.closed.length === 1);
+      expect(record(pull).closeHandledAt).not.toBeNull();
+      expect(record(pull).mergeCiState).toBeNull();
+      expect(harness.service.get(session.id).status).not.toBe('finished');
+      expect(harness.service.get(session.id).autoclosedAt).toBeNull();
+    });
+
+    it('ends nothing when turned on, only with the merge of the last open pull request', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      // All merged and handled before: turning it on does nothing.
+      harness.sessions.updatePullRequest(pull.id, {
+        state: 'merged',
+        mergedAt: new Date(),
+        closedAt: new Date(),
+        closeHandledAt: new Date(),
+      });
+      automation.updateAutoclose(session.id, { autoclose: true });
+      await automation.poll();
+      expect(harness.service.get(session.id).status).not.toBe('finished');
+      expect(notifications.closed).toEqual([]);
+
+      // The next pull request's merge ends it.
+      const next = await secondPullRequest(session.id);
+      merge(next.pull.number);
+      await automation.check(next.pull.id);
+      await waitFor(() => notifications.closed.length === 1);
+      expect(harness.service.get(session.id).status).toBe('finished');
+    });
+
+    it('switches autoclose of the session and follows its open pull requests', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      expect(() =>
+        automation.updateAutoclose(session.id, {
+          autoclose: 'yes',
+        } as unknown as { autoclose: boolean }),
+      ).toThrow('autoclose must be a boolean');
+      // Without autofix, only autoclose makes the app follow it.
+      expect(
+        harness.sessions.automatedOpenPullRequests().map((entry) => entry.id),
+      ).toEqual([]);
+      const check = jest.spyOn(automation, 'check');
+      expect(
+        automation.updateAutoclose(session.id, { autoclose: true }).autoclose,
+      ).toBe(true);
+      expect(
+        harness.sessions.automatedOpenPullRequests().map((entry) => entry.id),
+      ).toEqual([pull.id]);
+      await waitFor(() => check.mock.calls.some(([id]) => id === pull.id));
+      // An archived session's are not followed for it.
+      harness.sessions.update(session.id, { archivedAt: new Date() });
+      expect(harness.sessions.automatedOpenPullRequests()).toEqual([]);
+      expect(
+        automation.updateAutoclose(session.id, { autoclose: false }).autoclose,
+      ).toBe(false);
+      // Not turned on again where the session view does not offer it.
+      expect(() =>
+        automation.updateAutoclose(session.id, { autoclose: true }),
+      ).toThrow('archived or was autoclosed');
+      harness.sessions.update(session.id, {
+        archivedAt: null,
+        autoclosedAt: new Date(),
+      });
+      expect(() =>
+        automation.updateAutoclose(session.id, { autoclose: true }),
+      ).toThrow('archived or was autoclosed');
+    });
+
     const merge = (number: number) => {
       const fake = fakePull(number);
       fake.state = 'closed';
@@ -3728,7 +3813,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('ends the session and removes clean clones when the pull request is merged', async () => {
       const { session, pull, clone } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       merge(pull.number);
 
       await automation.check(pull.id);
@@ -3749,7 +3834,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('waits with autoclose while an approval of the turn is open', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       await harness.service.send(session.id, { text: 'Go on' });
       await waitFor(() => harness.service.get(session.id).status === 'running');
       const run = harness.runner.last;
@@ -3799,10 +3884,8 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
         mergedAt: now,
         syncedAt: now,
       });
-      harness.sessions.updatePullRequest(other.id, {
-        autoclose: true,
-        closeHandledAt: now,
-      });
+      harness.sessions.updatePullRequest(other.id, { closeHandledAt: now });
+      harness.sessions.update(session.id, { autoclose: true });
       await harness.service.send(session.id, { text: 'Go on' });
       await waitFor(() => harness.service.get(session.id).status === 'running');
       merge(pull.number);
@@ -3817,7 +3900,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('handles a close left unhandled by a restart with the first poll', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       harness.sessions.updatePullRequest(pull.id, {
         state: 'merged',
         mergedAt: new Date(),
@@ -3831,7 +3914,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('keeps a clone with work that is not on GitHub and deletes it after confirmation', async () => {
       const { session, pull, clone } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       await writeFile(join(clone, 'notes.txt'), 'unsaved');
       await commitFile(clone, 'local.txt', 'not pushed');
       merge(pull.number);
@@ -3913,8 +3996,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
         { title: 'B' },
         'user',
       );
-      automation.update(session.id, app.id, { autoclose: true });
-      automation.update(session.id, lib.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
 
       merge(app.number);
       await automation.check(app.id);
@@ -4052,7 +4134,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('does not wake Claude when autoclose ends the session', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       await claudeGoesOn(session.id);
       merge(pull.number);
 
@@ -4091,7 +4173,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('waits while the CI of the merge commit runs and ends the session once it passed', async () => {
       const { session, pull, clone } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       harness.github.checkRuns.set(mergeSha, [run('in_progress')]);
       merge(pull.number);
 
@@ -4132,7 +4214,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('waits for checks to show up for a while, then closes without them', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       merge(pull.number, new Date());
 
       await automation.check(pull.id);
@@ -4156,7 +4238,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('does not count checks complete right after the merge as passed', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       harness.github.checkRuns.set(mergeSha, [run('completed', 'skipped')]);
       merge(pull.number, new Date());
 
@@ -4181,7 +4263,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('closes right away when GitHub names no merge commit', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       merge(pull.number);
       delete fakePull(pull.number).mergeCommitSha;
 
@@ -4193,7 +4275,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('keeps the session open when a check fails and tells the owner and Claude', async () => {
       const { session, pull, clone } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       harness.github.checkRuns.set(mergeSha, [
         run('completed', 'success', 'build'),
         run('completed', 'failure', 'deploy'),
@@ -4225,7 +4307,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('tells Claude of a failure only once its turn is over', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       harness.github.checkRuns.set(mergeSha, [run('in_progress')]);
       merge(pull.number);
       await automation.check(pull.id);
@@ -4250,7 +4332,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
      */
     const failedThenFix = async (baseBranch: string) => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       const earlier = new Date(Date.now() - 60 * 60_000);
       harness.sessions.updatePullRequest(pull.id, {
         state: 'merged',
@@ -4278,10 +4360,8 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
         mergedAt: now,
         syncedAt: now,
       });
-      harness.sessions.updatePullRequest(fix.id, {
-        autoclose: true,
-        mergeCommitSha: mergeSha,
-      });
+      harness.sessions.updatePullRequest(fix.id, { mergeCommitSha: mergeSha });
+      harness.sessions.update(session.id, { autoclose: true });
       harness.github.checkRuns.set(mergeSha, [run('completed', 'success')]);
       await automation.handleClosed(fix.id);
       expect(harness.sessions.pullRequest(fix.id)?.mergeCiState).toBe(
@@ -4308,7 +4388,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('closes after a restart when the CI passed during a turn the restart cut off', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       const now = new Date();
       harness.sessions.updatePullRequest(pull.id, {
         state: 'merged',
@@ -4328,7 +4408,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('wakes Claude on a close without merge while a failure holds autoclose', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       const earlier = new Date(Date.now() - 60 * 60_000);
       const failed = harness.sessions.savePullRequest({
         sessionId: session.id,
@@ -4363,7 +4443,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('does not say Claude is told when the session has ended', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       harness.github.checkRuns.set(mergeSha, [run('in_progress')]);
       merge(pull.number);
       await automation.check(pull.id);
@@ -4380,7 +4460,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
     it('does not close on a later close without merge while a failure was reported', async () => {
       const { session, pull } = await sessionWithPullRequest();
       const earlier = new Date(Date.now() - 60 * 60_000);
-      harness.sessions.updatePullRequest(pull.id, { autoclose: true });
+      harness.sessions.update(session.id, { autoclose: true });
       const now = new Date();
       const other = harness.sessions.savePullRequest({
         sessionId: session.id,
@@ -4444,7 +4524,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('closes on a close without merge when a fix merged before already passed', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       const hourAgo = new Date(Date.now() - 60 * 60_000);
       mergedPull(session.id, pull.number + 100, hourAgo, {
         mergeCiState: 'reported',
@@ -4464,7 +4544,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('does not wake Claude on a close without merge while merge CI only runs', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       mergedPull(session.id, pull.number + 100, new Date(), {
         mergeCiState: 'waiting',
       });
@@ -4480,7 +4560,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('wakes Claude on a merge that cannot release the failure holding autoclose', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       const hourAgo = new Date(Date.now() - 60 * 60_000);
       mergedPull(session.id, pull.number + 100, hourAgo, {
         mergeCiState: 'reported',
@@ -4499,7 +4579,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('does not wake Claude on a merge that may release the failure', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       const hourAgo = new Date(Date.now() - 60 * 60_000);
       mergedPull(session.id, pull.number + 100, hourAgo, {
         mergeCiState: 'reported',
@@ -4516,7 +4596,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('handles a merge while autoclose waits but keeps the clone the process must stay in', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       const second = await secondPullRequest(session.id);
       const hourAgo = new Date(Date.now() - 60 * 60_000);
       harness.sessions.updatePullRequest(pull.id, {
@@ -4552,14 +4632,44 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       }
     });
 
+    it('ends nothing when turned on again after a merge whose CI passed or failed before', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      // Merged while autoclose was on, its CI settled; then turned off.
+      const passed = mergedPull(session.id, pull.number + 100, new Date(), {
+        mergeCiState: 'passed',
+        mergeCiSettledAt: new Date(),
+      });
+      const failed = mergedPull(session.id, pull.number + 101, new Date(), {
+        mergeCiState: 'reported',
+        mergeCiFailedAt: new Date(),
+      });
+      harness.sessions.updatePullRequest(pull.id, {
+        state: 'merged',
+        mergedAt: new Date(),
+        closedAt: new Date(),
+        closeHandledAt: new Date(),
+      });
+
+      automation.updateAutoclose(session.id, { autoclose: true });
+      await automation.poll();
+      expect(harness.service.get(session.id).status).not.toBe('finished');
+      for (const entry of [passed, failed]) {
+        expect(harness.sessions.pullRequest(entry.id)).toMatchObject({
+          autocloseIgnored: true,
+          mergeCiState: null,
+          mergeCiFailedAt: null,
+        });
+      }
+    });
+
     it('stops watching the merge CI when autoclose is turned off', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       harness.github.checkRuns.set(mergeSha, [run('in_progress')]);
       merge(pull.number);
       await automation.check(pull.id);
       await waitFor(() => notifications.closed.length === 1);
-      harness.sessions.updatePullRequest(pull.id, { autoclose: false });
+      automation.updateAutoclose(session.id, { autoclose: false });
 
       harness.github.checkRuns.set(mergeSha, [run('completed', 'failure')]);
       await automation.poll();
@@ -4575,7 +4685,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('shows the wait for the merge CI only once no pull request is open', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       const merged = mergedPull(session.id, pull.number + 100, new Date(), {
         mergeCiState: 'waiting',
       });
@@ -4607,7 +4717,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('says autoclose waits, not that a failure holds it, when a fix released the failure', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       const hourAgo = new Date(Date.now() - 60 * 60_000);
       mergedPull(session.id, pull.number + 100, hourAgo, {
         mergeCiState: 'reported',
@@ -4629,7 +4739,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('stops waiting when the merge commit cannot be read', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       merge(pull.number);
       await automation.check(pull.id);
       await waitFor(() => notifications.closed.length === 1);
@@ -4654,7 +4764,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('reports a failed check while another check still runs', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       harness.github.checkRuns.set(mergeSha, [
         run('completed', 'failure', 'test'),
         run('queued', null, 'deploy'),
@@ -4671,7 +4781,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('does not let a merge without a merge commit release a failure', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       const hourAgo = new Date(Date.now() - 60 * 60_000);
       mergedPull(session.id, pull.number + 100, hourAgo, {
         mergeCiState: 'reported',
@@ -4689,7 +4799,6 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
     it("handles a merge in the working clone at once while Claude's own wait holds the process", async () => {
       const { session, pull } = await sessionWithPullRequest();
       const second = await secondPullRequest(session.id);
-      automation.update(session.id, second.pull.id, { autoclose: true });
       const hourAgo = new Date(Date.now() - 60 * 60_000);
       harness.sessions.updatePullRequest(pull.id, {
         state: 'merged',
@@ -4697,6 +4806,8 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
         closedAt: hourAgo,
         closeHandledAt: hourAgo,
       });
+      // After the merge above: turning it on checks the open ones.
+      automation.updateAutoclose(session.id, { autoclose: true });
       const switcher = harness.runner.last.options.tools?.find(
         (entry) => entry.name === 'switch_directory',
       );
@@ -4725,7 +4836,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('lets a fix release a failure the app saw only after the fix was merged', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       // Merged 20 minutes ago; its failure read only now.
       mergedPull(
         session.id,
@@ -4750,7 +4861,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('does not let a merge whose CI passed before the failure release it', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       const hourAgo = new Date(Date.now() - 60 * 60_000);
       mergedPull(session.id, pull.number + 100, hourAgo, {
         mergeCiState: 'reported',
@@ -4775,7 +4886,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('keeps waiting on a 404 for the merge commit right after the merge', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       merge(pull.number, new Date());
       await automation.check(pull.id);
       await waitFor(() => notifications.closed.length === 1);
@@ -4793,7 +4904,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
 
     it('keeps waiting after a restart', async () => {
       const { session, pull } = await sessionWithPullRequest();
-      automation.update(session.id, pull.id, { autoclose: true });
+      automation.updateAutoclose(session.id, { autoclose: true });
       harness.github.checkRuns.set(mergeSha, [run('queued')]);
       merge(pull.number);
       await automation.check(pull.id);

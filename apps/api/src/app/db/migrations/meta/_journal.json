@@ -281,6 +281,13 @@
       "when": 1797610835787,
       "tag": "0039_chrome_browsers",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1797614717077,
+      "tag": "0040_session_autoclose",
+      "breakpoints": true
     }
   ]
 }

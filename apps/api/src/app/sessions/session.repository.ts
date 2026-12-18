@@ -113,7 +113,7 @@ export type PullRequestPatch = Partial<
       | 'headSha'
       | 'mergeConflict'
       | 'autofix'
-      | 'autoclose'
+      | 'autocloseIgnored'
       | 'autofixCiHandledSha'
       | 'autofixConflictSha'
       | 'autofixReadySha'
@@ -173,6 +173,8 @@ export interface SessionRecord {
   updatedAt: Date;
   /** When autoclose ended the session (see `sessions.autoclosed_at`). */
   autoclosedAt: Date | null;
+  /** Autoclose (see `sessions.autoclose`). */
+  autoclose: boolean;
   /** When the session was archived; `null` while it is not. */
   archivedAt: Date | null;
   /** Environment chosen at creation; `null` without or after deletion. */
@@ -238,6 +240,7 @@ export type SessionPatch = Partial<
     | 'model'
     | 'permissionMode'
     | 'autoclosedAt'
+    | 'autoclose'
     | 'archivedAt'
     | 'environmentSetupStatus'
     | 'workingDirectory'
@@ -689,14 +692,25 @@ export class SessionRepository {
     return this.pullRequestsWhere(eq(pullRequests.id, id))[0];
   }
 
-  /** Open pull requests with autofix or autoclose on, oldest first. */
+  /**
+   * Open pull requests with autofix on or of a session with autoclose on
+   * (not archived), oldest first.
+   */
   automatedOpenPullRequests(): PullRequestRecord[] {
     return this.pullRequestsWhere(
       and(
         eq(pullRequests.state, 'open'),
         or(
           eq(pullRequests.autofix, true),
-          eq(pullRequests.autoclose, true),
+          inArray(
+            pullRequests.sessionId,
+            this.db
+              .select({ id: sessions.id })
+              .from(sessions)
+              .where(
+                and(eq(sessions.autoclose, true), isNull(sessions.archivedAt)),
+              ),
+          ),
           // In a merge queue (or just removed from one): followed until
           // it is merged or the removal was handled.
           isNotNull(pullRequests.mergeQueuedSha),

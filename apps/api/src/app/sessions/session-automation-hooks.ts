@@ -119,9 +119,10 @@ export class SessionAutomationHooks {
   requestReview: ((sessionId: string) => Promise<string>) | null = null;
 
   /**
-   * The tool `set_pr_automation`: switches autofix, automerge or autoclose
-   * of the session's open pull request `number` of `repositoryId`. Returns
-   * what Claude is told; throws when it is refused.
+   * The tool `set_pr_automation`: switches autofix or automerge of the
+   * session's open pull request `number` of `repositoryId`, or autoclose
+   * of the session. Returns what Claude is told; throws when it is
+   * refused.
    */
   setAutomation:
     | ((

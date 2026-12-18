@@ -24,7 +24,6 @@ export function pullRequestDto(pull: PullRequestRecord): PullRequestDto {
     syncedAt: pull.syncedAt.toISOString(),
     automation: {
       autofix: pull.autofix,
-      autoclose: pull.autoclose,
       automerge: {
         enabled: pull.automerge,
         held: pull.automergeHeldAt

@@ -443,6 +443,16 @@
     }
     <section class="panel-section" id="details-manage">
       <h3 class="app-section-label">Session</h3>
+      @if (canAutoclose() && !s.archivedAt && !s.autoclosedAt) {
+      <mat-slide-toggle
+        class="mb-2"
+        [checked]="s.autoclose"
+        [disabled]="!connected() || autocloseBusy()"
+        (change)="toggleAutoclose($event)"
+        data-testid="autoclose-toggle"
+        >Autoclose</mat-slide-toggle
+      >
+      }
       <div class="flex flex-wrap gap-2 [&_app-icon]:[--app-icon-size:16px]">
         @if (s.status !== 'finished' && !s.archivedAt) {
         <button

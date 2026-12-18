@@ -31,6 +31,10 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
+import {
+  MatSlideToggleModule,
+  type MatSlideToggleChange,
+} from '@angular/material/slide-toggle';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
@@ -108,6 +112,7 @@ const MENTION_TOKEN = /^@(?:"[^"\n]{1,4096}"|[^\s"]{1,4096})$/;
   host: { class: 'block' },
   imports: [
     SessionChromePanel,
+    MatSlideToggleModule,
     AddRepository,
     AdditionBanners,
     AppDialog,
@@ -407,6 +412,13 @@ export class SessionView implements OnInit {
       this.session()?.directories.some(
         (directory) =>
           directory.kind === 'clone' && directory.state === 'ready',
+      ) ?? false,
+  );
+  /** The session has a GitHub repository: autoclose can act on its PRs. */
+  protected readonly canAutoclose = computed(
+    () =>
+      this.session()?.directories.some(
+        (directory) => directory.repository?.github,
       ) ?? false,
   );
   protected readonly preparing = computed(
@@ -831,6 +843,28 @@ export class SessionView implements OnInit {
       this.pending.add(requestId);
       this.error.set(null);
     }
+  }
+
+  protected readonly autocloseBusy = signal(false);
+
+  protected toggleAutoclose(event: MatSlideToggleChange): void {
+    this.autocloseBusy.set(true);
+    this.sessionsApi
+      .updateAutoclose(this.sessionId(), { autoclose: event.checked })
+      .subscribe({
+        next: (session) => {
+          this.autocloseBusy.set(false);
+          this.session.set(session);
+        },
+        error: (error: unknown) => {
+          this.autocloseBusy.set(false);
+          // Not changed: show the switch as it is.
+          event.source.checked = !event.checked;
+          this.error.set(
+            errorMessage(error, 'Autoclose could not be changed.'),
+          );
+        },
+      });
   }
 
   protected unarchive(): void {

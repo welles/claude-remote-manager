@@ -677,8 +677,8 @@ describe('notifications', () => {
       mergedAt: new Date(),
       syncedAt: new Date(),
     });
+    records.update(session.id, { autoclose: true });
     records.updatePullRequest(merged.id, {
-      autoclose: true,
       closeHandledAt: new Date(),
       mergeCommitSha: 'a'.repeat(40),
       mergeCiState: 'waiting',
@@ -857,7 +857,6 @@ describe('notifications', () => {
       syncedAt: '',
       automation: {
         autofix: true,
-        autoclose: true,
         automerge: {
           enabled: false,
           held: null,
