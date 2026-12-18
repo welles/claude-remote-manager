@@ -19,10 +19,10 @@ import { AccountsStore } from '../accounts/accounts-store';
 import { EnginesStore } from '../engines/engines-store';
 import { LimitsStore } from './limits-store';
 
-/** One provider's default account on the button. */
+/** One account's pill. */
 interface Headline {
-  provider: AccountProvider;
-  /** The provider's name, when several are shown. */
+  accountId: string;
+  /** The account's name, `null` until the accounts are known. */
   name: string | null;
   /** The window on the button: 5 hours (or the first one). */
   view: LimitView | null;
@@ -31,28 +31,34 @@ interface Headline {
 }
 
 /**
- * The plan limits in the start page's app bar: the default account's
- * 5-hour window of each provider whose engine the server has and that has
- * accounts (side by side, named only when there are several) as a small
- * meter, neutral until 75 %, then outlined in the error colour, filled
- * when exhausted (amber stays reserved for sessions that need the user);
- * all windows of every account with their reset times in a dialog.
+ * The plan limits in the start page's app bar: one pill per logged-in
+ * account of each provider whose engine the server has (in the accounts'
+ * order, named), with its 5-hour window as a small meter, neutral until
+ * 75 %, then outlined in the error colour, filled when exhausted (amber
+ * stays reserved for sessions that need the user); as high as the filled
+ * button next to it (on phones they scroll sideways). All windows of every account with their reset times
+ * in a dialog.
  */
 @Component({
   selector: 'app-limits-indicator',
   imports: [AppDialog, LimitWindows, MatButtonModule, Meter],
+  // On phones the pills scroll sideways next to the title.
+  host: {
+    class:
+      'flex min-w-0 items-center gap-1.5 max-sm:max-w-[calc(100vw-9rem)] max-sm:overflow-x-auto max-sm:[scrollbar-width:none]',
+  },
   template: `
-    @for (entry of headlines(); track entry.provider) {
+    @for (entry of headlines(); track entry.accountId) {
       @let view = entry.view;
       <button
         type="button"
-        class="chip"
+        class="chip h-10!"
         [class]="
-          (view?.level === 'exhausted'
+          view?.level === 'exhausted'
             ? 'tone-error'
             : view?.level === 'high'
               ? 'tone-error-line'
-              : '') + ($first ? '' : ' ml-1.5')
+              : ''
         "
         (click)="details.open()"
         [attr.aria-label]="entry.label"
@@ -85,7 +91,7 @@ interface Headline {
             <section class="flex flex-col gap-2" data-testid="limits-account">
               <h3 class="type-title-small m-0">
                 {{ account.name }}
-                @if (headlines().length > 1) {
+                @if (severalProviders()) {
                   <span class="badge">{{
                     providerLabels[account.provider]
                   }}</span>
@@ -135,23 +141,30 @@ export class LimitsIndicator implements OnInit {
       .filter((provider) => this.accountsStore.ofProvider(provider).length);
     return shown.length > 0 ? shown : ['claude'];
   });
+  protected readonly severalProviders = computed(
+    () => this.providers().length > 1,
+  );
   protected readonly headlines = computed<Headline[]>(() => {
-    const providers = this.providers();
-    const several = providers.length > 1;
-    return providers.map((provider) => {
-      const accountId =
-        provider === 'claude'
-          ? this.accountsStore.defaultId()
-          : (this.accountsStore.defaultOf(provider)?.id ?? '');
-      const limits = this.store.limits(accountId);
-      const view = limits ? (limitViews(limits, this.now())[0] ?? null) : null;
-      const name = several ? ACCOUNT_PROVIDER_LABELS[provider] : null;
+    const now = this.now();
+    const accounts = this.providers().flatMap((provider) =>
+      this.accountsStore
+        .ofProvider(provider)
+        .filter((account) => account.loggedIn),
+    );
+    // Until the accounts are known (or while none is logged in): the
+    // default Claude account, unnamed.
+    const entries = accounts.length
+      ? accounts.map((account) => ({ id: account.id, name: account.name }))
+      : [{ id: this.accountsStore.defaultId(), name: null }];
+    return entries.map(({ id, name }) => {
+      const limits = this.store.limits(id);
+      const view = limits ? (limitViews(limits, now)[0] ?? null) : null;
       const prefix = name ? `${name} plan limits` : 'Plan limits';
       return {
-        provider,
+        accountId: id,
         name,
         view,
-        stale: limits !== null && isStale(limits, this.now()),
+        stale: limits !== null && isStale(limits, now),
         label: view
           ? `${prefix}: ${view.label} ${view.percentText}, ${view.resetText}`
           : prefix,

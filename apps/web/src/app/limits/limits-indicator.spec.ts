@@ -73,7 +73,6 @@ describe('LimitsIndicator', () => {
         .filter(Boolean)
         .join(' '),
       label: chip.getAttribute('aria-label'),
-      spaced: chip.classList.contains('ml-1.5'),
     }));
   };
 
@@ -85,23 +84,32 @@ describe('LimitsIndicator', () => {
     limits: limits('gpt', 80),
   });
 
-  it('shows the Claude default account alone as before', async () => {
+  it('names the only account', async () => {
     const chips = await render(['claude-code'], [claude]);
     expect(chips).toEqual([
       {
-        text: '5h 40%',
-        label: expect.stringMatching(/^Plan limits: .* 40%, resets in/),
-        spaced: false,
+        text: 'Claude 5h 40%',
+        label: expect.stringMatching(/^Claude plan limits: .* 40%, resets in/),
       },
     ]);
   });
 
-  it('stays alone while the other engine has no accounts', async () => {
-    const chips = await render(['claude-code', 'codex'], [claude]);
-    expect(chips.map((chip) => chip.text)).toEqual(['5h 40%']);
-  });
-
-  it('shows the default account of each provider, named', async () => {
+  it('shows a pill for every logged-in account of each provider', async () => {
+    const second = accountDto({
+      id: 'work',
+      name: 'Work',
+      position: 1,
+      isDefault: false,
+      limits: limits('work', 100),
+    });
+    const loggedOut = accountDto({
+      id: 'old',
+      name: 'Old',
+      position: 2,
+      isDefault: false,
+      loggedIn: false,
+      limits: limits('old', 10),
+    });
     const other = accountDto({
       id: 'gpt-2',
       provider: 'chatgpt',
@@ -112,19 +120,27 @@ describe('LimitsIndicator', () => {
     });
     const chips = await render(
       ['claude-code', 'codex'],
-      [claude, chatgpt, other],
+      [claude, second, loggedOut, chatgpt, other],
     );
     expect(chips.map((chip) => chip.text)).toEqual([
       'Claude 5h 40%',
+      'Work 5h 100%',
       'ChatGPT 5h 80%',
+      'Second 5h 5%',
     ]);
-    expect(chips[1].label).toMatch(/^ChatGPT plan limits: .* 80%/);
-    // The second chip keeps its distance from the first.
-    expect(chips.map((chip) => chip.spaced)).toEqual([false, true]);
+    expect(chips[3].label).toMatch(/^Second plan limits: .* 5%/);
+  });
+
+  it('shows the default account unnamed while none is logged in', async () => {
+    const chips = await render(
+      ['claude-code'],
+      [accountDto({ loggedIn: false, limits: limits('main', 40) })],
+    );
+    expect(chips.map((chip) => chip.text)).toEqual(['5h 40%']);
   });
 
   it('leaves out providers whose engine the server does not have', async () => {
     const chips = await render(['claude-code'], [claude, chatgpt]);
-    expect(chips.map((chip) => chip.text)).toEqual(['5h 40%']);
+    expect(chips.map((chip) => chip.text)).toEqual(['Claude 5h 40%']);
   });
 });
