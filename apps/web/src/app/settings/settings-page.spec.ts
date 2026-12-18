@@ -49,6 +49,7 @@ const noKey: SshKeyDto = {
   publicKey: null,
   fingerprint: null,
   onGitHub: null,
+  gitHubTrusted: false,
   gitHubProblem: null,
 };
 
@@ -192,9 +193,47 @@ describe('SettingsPage', () => {
       exists: true,
       publicKey: 'ssh-ed25519 AAAAkey claude-remote-manager',
       onGitHub: true,
+      gitHubTrusted: true,
     });
     expect(all('ssh-key-github')).toEqual(['added']);
     expect(all('ssh-key-add-github')).toEqual([]);
+  });
+
+  it("offers to trust GitHub's host keys for a key added by hand", async () => {
+    const { all } = await render(undefined, status(), health(), {
+      ...noKey,
+      exists: true,
+      publicKey: 'ssh-ed25519 AAAAkey claude-remote-manager',
+      onGitHub: true,
+      gitHubTrusted: false,
+    });
+    expect(all('ssh-key-github')[0]).toContain(
+      'host keys are not in known_hosts',
+    );
+    expect(all('ssh-key-add-github')).toEqual(['Add to GitHub']);
+  });
+
+  it('offers no GitHub login or key upload with GitHub off', async () => {
+    const { all } = await render(
+      undefined,
+      status({
+        configured: false,
+        login: null,
+        scopes: null,
+        accounts: [],
+        repositoryCount: null,
+      }),
+      health(),
+      {
+        ...noKey,
+        exists: true,
+        publicKey: 'ssh-ed25519 AAAAkey claude-remote-manager',
+        gitHubProblem: 'GitHub is off',
+      },
+    );
+    expect(all('github-login-start')).toEqual([]);
+    expect(all('ssh-key-add-github')).toEqual([]);
+    expect(all('ssh-key-github')).toEqual(['GitHub is off']);
   });
 
   it('leaves out organizations and an unknown repository count', async () => {

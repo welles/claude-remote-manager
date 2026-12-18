@@ -73,6 +73,7 @@ esac
       publicKey: null,
       fingerprint: null,
       onGitHub: null,
+      gitHubTrusted: false,
       gitHubProblem: null,
     });
   });
@@ -97,6 +98,7 @@ esac
     const { publicKey } = await keys.create('crm-test');
     const added = await keys.addToGitHub();
     expect(added.onGitHub).toBe(true);
+    expect(added.gitHubTrusted).toBe(true);
     expect(readFileSync(githubKeys, 'utf8').trim()).toBe(
       keyMaterial(publicKey as string),
     );
@@ -132,6 +134,19 @@ esac
     await keys.create('crm-test');
     writeFileSync(join(dir, 'no-login'), '');
     expect((await keys.status()).gitHubProblem).toBe('GitHub is not logged in');
+  });
+
+  it("trusts GitHub's host keys for a key added by hand", async () => {
+    const keys = new SshKeys(home, gh);
+    const { publicKey } = await keys.create('crm-test');
+    writeFileSync(githubKeys, `${keyMaterial(publicKey as string)}\n`);
+    expect(await keys.status()).toMatchObject({
+      onGitHub: true,
+      gitHubTrusted: false,
+    });
+    const added = await keys.addToGitHub();
+    expect(added).toMatchObject({ onGitHub: true, gitHubTrusted: true });
+    expect(calls().some((call) => call.startsWith('ssh-key add'))).toBe(false);
   });
 
   it('creates one key for concurrent requests', async () => {

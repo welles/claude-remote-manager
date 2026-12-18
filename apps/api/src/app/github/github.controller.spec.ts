@@ -48,7 +48,7 @@ describe('GitHub REST API', () => {
         `#!/bin/sh
 echo "! First copy your one-time code: AB12-CD34" >&2
 echo "Open this URL to continue in your web browser: https://github.com/login/device" >&2
-sleep 30
+exec sleep 30
 `,
       );
       chmodSync(gh, 0o755);

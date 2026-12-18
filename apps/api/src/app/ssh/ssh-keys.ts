@@ -28,7 +28,7 @@ export class SshKeyCommandError extends Error {}
 /** The message `gh` gives when it is not logged in. */
 const NOT_LOGGED_IN = /gh auth login|GH_TOKEN/;
 /** gh's hint when the token lacks a scope for an API call. */
-const MISSING_KEY_SCOPE = /needs the "(admin|read):public_key" scope/;
+const MISSING_KEY_SCOPE = /needs the "(admin|read|write):public_key" scope/;
 
 interface Output {
   stdout: string;
@@ -162,6 +162,7 @@ export class SshKeys {
       publicKey,
       fingerprint,
       onGitHub,
+      gitHubTrusted: await this.knowsGitHub(),
       gitHubProblem,
     };
   }
@@ -228,6 +229,8 @@ export class SshKeys {
       );
     }
     const keys = await this.gitHubKeys();
+    // First: a key added by hand or an earlier partial run needs it too.
+    await this.trustGitHub(gh);
     if (!keys.includes(keyMaterial(publicKey))) {
       await run(
         gh,
@@ -245,8 +248,19 @@ export class SshKeys {
         throw classified(error.message);
       });
     }
-    await this.trustGitHub(gh);
     return this.status();
+  }
+
+  /** `known_hosts` has an entry for github.com (also a hashed one). */
+  private async knowsGitHub(): Promise<boolean> {
+    const knownHosts = join(this.directory, 'known_hosts');
+    if (!(await this.isFile(knownHosts))) {
+      return false;
+    }
+    return run(this.sshKeygen, ['-F', 'github.com', '-f', knownHosts]).then(
+      ({ stdout }) => stdout.trim().length > 0,
+      () => false,
+    );
   }
 
   /** Appends GitHub's published host keys to `known_hosts`. */

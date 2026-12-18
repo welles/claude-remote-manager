@@ -126,6 +126,7 @@ export class GitHubLogin {
     child.stdin?.end('\n');
     let output = '';
     let noCode = false;
+    let expired = false;
     const collect = (chunk: Buffer) => {
       output = (output + chunk.toString('utf8')).slice(-MAX_OUTPUT);
       if (!current() || this.status !== 'starting') {
@@ -141,7 +142,10 @@ export class GitHubLogin {
     };
     child.stdout?.on('data', collect);
     child.stderr?.on('data', collect);
-    const timer = setTimeout(() => child.kill('SIGTERM'), this.timeoutMs);
+    const timer = setTimeout(() => {
+      expired = true;
+      child.kill('SIGTERM');
+    }, this.timeoutMs);
     // A gh that prints no code (hangs, or words it differently) ends too.
     const codeTimer = setTimeout(() => {
       if (current() && this.status === 'starting') {
@@ -187,9 +191,12 @@ export class GitHubLogin {
           ? null
           : noCode
             ? 'gh printed no device code'
-            : signal
-              ? `the code was not entered in time (${signal})`
-              : lastLines(output) || `gh auth login failed (exit code ${code})`,
+            : expired
+              ? 'the code was not entered in time'
+              : signal
+                ? `gh auth login was stopped (${signal})`
+                : lastLines(output) ||
+                  `gh auth login failed (exit code ${code})`,
       ),
     );
     return this.state();
@@ -197,6 +204,10 @@ export class GitHubLogin {
 
   /** Stops a running login. */
   cancel(): GitHubLoginDto {
+    // gh has ended already (logged in): let its git setup finish.
+    if (this.child && this.child.exitCode !== null) {
+      return this.state();
+    }
     if (this.busy) {
       this.stop();
       this.status = 'idle';

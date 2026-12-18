@@ -95,8 +95,10 @@ message: the session is resumed. Mirrors, session clones and scratch directories
 `~/.local/share/claude-remote-manager/workspace` by default, outside this repository; the
 database lives in `data/db` of this repository (gitignored).
 
-For GitHub, log in with `gh auth login` first or from the Settings page (the API uses that
-login); `GITHUB=off` starts it without GitHub.
+For GitHub, log in with `gh auth login` first (the API uses that login); `GITHUB=off`
+starts it without GitHub. The Settings page's login is meant for the container: it stores the
+token in `gh`'s `hosts.yml` (not a keyring) and runs `gh auth setup-git` on your global git
+configuration.
 
 In development the API and the sessions run as you, with
 your `~/.claude` and your global git configuration: credentials, and settings such as commit
@@ -2018,7 +2020,9 @@ The Settings page shows the SSH key of the user the API runs as (`~/.ssh/id_ed25
 passphrase; an existing key is never replaced) and adds it to the owner's GitHub account
 (`POST /api/ssh-key/github`: `gh ssh-key add` as an authentication key, and GitHub's
 published host keys from `GET /meta` into `~/.ssh/known_hosts`, so that the first
-`git clone git@github.com:…` asks nothing). Whether GitHub has the key is read with
+`git clone git@github.com:…` over port 22 asks nothing; the button stays until
+`known_hosts` knows github.com, also for a key added on github.com by hand). Whether GitHub
+has the key is read with
 `gh api user/keys`, which needs `admin:public_key` (or `read:public_key`): the Settings
 page's GitHub login asks for it.
 At startup the API logs as whom it works on GitHub, or why it cannot, and warns about missing

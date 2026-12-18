@@ -201,7 +201,7 @@ esac
     const login = new GitHubLogin(gh, () => undefined, 200);
     login.start();
     const state = await until(login, 'failed');
-    expect(state.error).toBe('the code was not entered in time (SIGTERM)');
+    expect(state.error).toBe('the code was not entered in time');
   });
 
   it('reports a gh that cannot start', async () => {

@@ -15,6 +15,11 @@ export interface SshKeyDto {
    * could not be asked (see `gitHubProblem`) or there is no key.
    */
   onGitHub: boolean | null;
+  /**
+   * `~/.ssh/known_hosts` knows github.com, so that git over SSH asks
+   * nothing; "Add to GitHub" adds GitHub's published host keys.
+   */
+  gitHubTrusted: boolean;
   /** Why GitHub could not be asked, e.g. a missing scope. */
   gitHubProblem: string | null;
 }
