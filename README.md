@@ -434,10 +434,11 @@ browser ──REST /api/sessions──▶ SessionsController ─┐
   accounts, in their order) reads them again through a short-lived process of the account when
   they are unknown or older than 5 minutes (the web app asks every 5 minutes), and a later
   answer drops windows it no longer lists. Changes go to all clients as `account.limits` (with
-  the `accountId`). The session list's app bar shows the default account's 5-hour window as a
-  meter, for each provider whose engine the server has and that has accounts (Claude and
-  ChatGPT side by side, named only when there are several; outlined in the error colour from
-  75 %, filled when exhausted; amber is kept for sessions that need the user); tapping it opens a dialog with
+  the `accountId`). The session list's app bar shows one named pill per account that is not
+  logged out, for each provider whose engine the server has, with its 5-hour window as a meter
+  (outlined in the error colour from 75 %, filled when exhausted; amber is kept for sessions
+  that need the user); the pills are as high as the New session button and scroll sideways
+  where they would squeeze out the title; tapping one opens a dialog with
   every window of every account, per-model weekly ones included, with percent, reset time and
   when they were last updated. The session details show the list of the session's account.
 - Integrations: each Claude Code process gets the tools `show_file` (always),

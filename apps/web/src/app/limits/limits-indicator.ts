@@ -22,7 +22,7 @@ import { LimitsStore } from './limits-store';
 /** One account's pill. */
 interface Headline {
   accountId: string;
-  /** The account's name, `null` until the accounts are known. */
+  /** The account's name; `null` for the pill shown until they are known. */
   name: string | null;
   /** The window on the button: 5 hours (or the first one). */
   view: LimitView | null;
@@ -31,21 +31,25 @@ interface Headline {
 }
 
 /**
- * The plan limits in the start page's app bar: one pill per logged-in
- * account of each provider whose engine the server has (in the accounts'
- * order, named), with its 5-hour window as a small meter, neutral until
- * 75 %, then outlined in the error colour, filled when exhausted (amber
- * stays reserved for sessions that need the user); as high as the filled
- * button next to it (on phones they scroll sideways). All windows of every account with their reset times
- * in a dialog.
+ * The plan limits in the start page's app bar: one pill per account that
+ * is not logged out, named, for each provider whose engine the server has
+ * (grouped by provider in the engines' order, then in the accounts'
+ * order), with its 5-hour window as a small meter, neutral until 75 %,
+ * then outlined in the error colour, filled when exhausted (amber stays
+ * reserved for sessions that need the user). The pills are as high as the
+ * filled button next to them and scroll sideways when they would squeeze
+ * out the page title. All windows of every account with their reset
+ * times in a dialog.
  */
 @Component({
   selector: 'app-limits-indicator',
   imports: [AppDialog, LimitWindows, MatButtonModule, Meter],
-  // On phones the pills scroll sideways next to the title.
+  // The pills scroll sideways where they would squeeze out the title
+  // (room for it and, from 600 px on, the New session button; the rail
+  // from 840 px). The padding keeps the focus ring inside the scroll box.
   host: {
     class:
-      'flex min-w-0 items-center gap-1.5 max-sm:max-w-[calc(100vw-9rem)] max-sm:overflow-x-auto max-sm:[scrollbar-width:none]',
+      '-my-1 flex min-w-0 items-center gap-1.5 overflow-x-auto p-1 [scrollbar-width:none] max-w-[calc(100vw-9rem)] sm:max-w-[calc(100vw-22rem)] md:max-w-[calc(100vw-var(--app-rail-width)-22rem)]',
   },
   template: `
     @for (entry of headlines(); track entry.accountId) {
@@ -65,7 +69,7 @@ interface Headline {
         data-testid="limits"
       >
         @if (entry.name) {
-          <span class="font-medium">{{ entry.name }}</span>
+          <span class="max-w-40 truncate font-medium">{{ entry.name }}</span>
         }
         @if (view) {
           <app-meter
@@ -141,21 +145,23 @@ export class LimitsIndicator implements OnInit {
       .filter((provider) => this.accountsStore.ofProvider(provider).length);
     return shown.length > 0 ? shown : ['claude'];
   });
+  /** The dialog names the provider when it lists several. */
   protected readonly severalProviders = computed(
-    () => this.providers().length > 1,
+    () => new Set(this.accounts().map((account) => account.provider)).size > 1,
   );
   protected readonly headlines = computed<Headline[]>(() => {
     const now = this.now();
     const accounts = this.providers().flatMap((provider) =>
       this.accountsStore
         .ofProvider(provider)
-        .filter((account) => account.loggedIn),
+        // `null` is not checked yet: only known logouts are left out.
+        .filter((account) => account.loggedIn !== false),
     );
-    // Until the accounts are known (or while none is logged in): the
-    // default Claude account, unnamed.
-    const entries = accounts.length
-      ? accounts.map((account) => ({ id: account.id, name: account.name }))
-      : [{ id: this.accountsStore.defaultId(), name: null }];
+    // Until the accounts are known: the default Claude account, unnamed.
+    const entries =
+      this.accountsStore.accounts() === null
+        ? [{ id: this.accountsStore.defaultId(), name: null }]
+        : accounts.map((account) => ({ id: account.id, name: account.name }));
     return entries.map(({ id, name }) => {
       const limits = this.store.limits(id);
       const view = limits ? (limitViews(limits, now)[0] ?? null) : null;
