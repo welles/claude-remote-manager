@@ -860,9 +860,11 @@ describe('SessionView', () => {
     );
     expect(model?.textContent?.trim()).toBe('Haiku 5');
     expect(model?.classList).toContain('override-mark');
-    expect(model?.getAttribute('title')).toBe(
-      'claude-haiku-5\nChosen for this session',
-    );
+    expect(
+      element
+        .querySelector('[data-testid="session-model"] [data-tap-details]')
+        ?.getAttribute('title'),
+    ).toBe('claude-haiku-5\nChosen for this session');
     // The model only resolves in the dialog.
     expect(text('resolved-model')).toBeUndefined();
     await openSettings(harness, element);
@@ -1640,7 +1642,11 @@ describe('SessionView', () => {
         '[data-testid="session-account"] [data-setting-value]',
       );
       expect(account?.classList).toContain('override-mark');
-      expect(account?.getAttribute('title')).toContain('default: ');
+      expect(
+        element
+          .querySelector('[data-testid="session-account"] [data-tap-details]')
+          ?.getAttribute('title'),
+      ).toContain('default: ');
     });
 
     it('names Claude Code when the server has several engines', async () => {

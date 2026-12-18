@@ -130,7 +130,10 @@ describe('SessionReviewPanel', () => {
     );
     return {
       text: value?.textContent?.trim(),
-      title: value?.getAttribute('title') ?? null,
+      title:
+        element
+          .querySelector(`[data-testid="${testId}"] [data-tap-details]`)
+          ?.getAttribute('title') ?? null,
       marked: value?.classList.contains('override-mark') ?? false,
     };
   };

@@ -3,6 +3,7 @@ import { AppDatePipe, formatClock } from '../ui/dates';
 import { AppBanner } from '../ui/banner';
 import { AppDialog } from '../ui/dialog';
 import { SettingValue } from '../ui/setting-value';
+import { TapDetails } from '../ui/tap-details';
 import { AppIcon } from '../ui/icon';
 import { AppPageBar } from '../ui/page-bar';
 import { StatusBadge } from '../ui/status-badge';
@@ -107,6 +108,7 @@ const MENTION_TOKEN = /^@(?:"[^"\n]{1,4096}"|[^\s"]{1,4096})$/;
     AdditionBanners,
     AppDialog,
     SettingValue,
+    TapDetails,
     AppSidePanel,
     PaneResizer,
     SessionConversation,
@@ -307,6 +309,17 @@ export class SessionView implements OnInit {
     return fallback?.resolvedModel
       ? readableModelName(fallback.resolvedModel)
       : '';
+  });
+  /** The usage in detail, on a tap of the usage line. */
+  protected readonly usageDetails = computed(() => {
+    const usage = this.session()?.usage;
+    return usage
+      ? [
+          `In ${formatTokens(usage.inputTokens)} · Out ${formatTokens(usage.outputTokens)}`,
+          `Cache write ${formatTokens(usage.cacheCreationInputTokens)} · Cache read ${formatTokens(usage.cacheReadInputTokens)}`,
+          'The cost is theoretical: what the tokens would cost at API prices.',
+        ]
+      : [];
   });
   /** The provider's default account (for the account choice). */
   protected readonly defaultAccountId = computed(() => {
