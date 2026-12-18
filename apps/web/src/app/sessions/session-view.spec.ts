@@ -1794,6 +1794,89 @@ describe('SessionView', () => {
     expect(text('strip-settings')).toContain('Ask (bypass unavailable)');
     expect(chip().classList).not.toContain('tone-attention');
   });
+
+  it('shows Claude in Chrome for the account the process runs with', async () => {
+    const { harness, socket, element } = await open();
+    const browsers = (accountId: string, name: string) => ({
+      accountId,
+      list: {
+        browsers: [{ deviceId: `id-${name}`, name, osPlatform: null }],
+        seenAt: '2026-01-01T00:00:00Z',
+      },
+      paired: null,
+    });
+    TestBed.inject(HttpTestingController)
+      .expectOne('/api/chrome')
+      .flush({
+        enabled: true,
+        accounts: [browsers('main', 'Laptop'), browsers('work', 'Work PC')],
+      });
+    const workBrowser = {
+      accountId: 'work',
+      deviceId: 'id-Work PC',
+      name: 'Work PC',
+      at: '2026-01-01T00:00:00Z',
+    };
+    const shown = async () => {
+      await harness.fixture.whenStable();
+      const section = element.querySelector('[data-testid="details-chrome"]');
+      return section
+        ? {
+            names: [
+              ...section.querySelectorAll(
+                '[data-testid="chrome-browser-name"]',
+              ),
+            ].map((node) => node.textContent?.trim()),
+            badge:
+              section
+                .querySelector('[data-testid="chrome-in-use"]')
+                ?.textContent?.trim() ?? null,
+          }
+        : null;
+    };
+
+    // No process: the session's account; a browser of another one does
+    // not count.
+    socket.receive({
+      type: 'session.history',
+      logId: LOG,
+      complete: true,
+      drafts: [],
+      session: sessionDto({
+        chromeAccountId: null,
+        chromeBrowser: { ...workBrowser, current: false },
+      }),
+      events: [],
+    });
+    expect(await shown()).toEqual({ names: ['Laptop'], badge: null });
+
+    // The process runs with the other account and uses that browser.
+    socket.receive({
+      type: 'session.updated',
+      session: sessionDto({
+        chromeAccountId: 'work',
+        chromeBrowser: { ...workBrowser, current: true },
+      }),
+    });
+    expect(await shown()).toEqual({ names: ['Work PC'], badge: 'in use' });
+
+    // A process before used it.
+    socket.receive({
+      type: 'session.updated',
+      session: sessionDto({
+        chromeAccountId: 'work',
+        chromeBrowser: { ...workBrowser, current: false },
+      }),
+    });
+    expect((await shown())?.badge).toBe('used last');
+
+    // Codex sessions have no Claude in Chrome.
+    socket.receive({
+      type: 'session.updated',
+      session: sessionDto({ engine: 'codex' }),
+    });
+    expect(await shown()).toBeNull();
+  });
 });
 
 function permissionResolvedEvent(): SessionEvent {

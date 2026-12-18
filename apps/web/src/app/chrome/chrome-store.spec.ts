@@ -102,4 +102,25 @@ describe('ChromeStore', () => {
     expect(names('main')).toEqual(['Reloaded']);
     vi.useRealTimers();
   });
+
+  it('drops an older load that answers after a newer one', () => {
+    vi.useFakeTimers();
+    store.start();
+    FakeWebSocket.last.open();
+    FakeWebSocket.last.close();
+    vi.advanceTimersByTime(60_000);
+    FakeWebSocket.last.open();
+    const [older, newer] = http.match('/api/chrome');
+    newer.flush({
+      enabled: true,
+      accounts: [account('main', ['Newer'])],
+    } satisfies ChromeBrowsersResponse);
+    older.flush({
+      enabled: false,
+      accounts: [account('main', ['Older'])],
+    } satisfies ChromeBrowsersResponse);
+    expect(names('main')).toEqual(['Newer']);
+    expect(store.enabled()).toBe(true);
+    vi.useRealTimers();
+  });
 });
