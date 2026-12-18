@@ -27,7 +27,7 @@ import {
 import { WorkspaceHarness } from '../workspaces/testing/workspace-harness';
 import { PrAutomationService } from './pr-automation.service';
 import { PullRequestChecksService } from './pull-request-checks.service';
-import { PullRequestFeedback } from './pull-request-feedback';
+import { PullRequestFeedback, type CheckResult } from './pull-request-feedback';
 
 /** Notifications the automation sent. */
 class RecordingNotifications {
@@ -4280,6 +4280,36 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
         });
         // Only the automation decides on the merge CI.
         expect(record(pull).mergeCiState).toBe('waiting');
+
+        // A read that started earlier does not overwrite a newer one.
+        const stored = record(pull).checks;
+        const passed: CheckResult = {
+          kind: 'check_run',
+          id: 1,
+          name: 'deploy',
+          status: 'completed',
+          conclusion: 'success',
+          url: null,
+          app: 'github-actions',
+          title: null,
+          summary: null,
+        };
+        checksView.storeMergeCommit(pull.id, mergeSha, [passed], new Date(0));
+        expect(record(pull).checks).toEqual(stored);
+
+        // A failure Claude was told of still shows as failed.
+        expect(
+          pullRequestDto({ ...record(pull), mergeCiState: 'reported' }).mergeCi,
+        ).toEqual({ commit: mergeSha, state: 'failed' });
+        expect(
+          pullRequestDto({ ...record(pull), state: 'closed' }).mergeCi,
+        ).toBeNull();
+
+        // Autoclose off: no longer watched, nothing stored any more.
+        automation.updateAutoclose(session.id, { autoclose: false });
+        checksView.storeMergeCommit(pull.id, mergeSha, [passed], new Date());
+        expect(record(pull).checks).toEqual(stored);
+        expect(pullRequestDto(record(pull)).mergeCi).toBeNull();
       } finally {
         checksView.onModuleDestroy();
       }
