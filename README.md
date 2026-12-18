@@ -2007,8 +2007,8 @@ The Settings page logs in itself (`POST /api/github/login`, polled with `GET`, c
 above and `admin:public_key` (for adding the SSH key), shows the one-time code and the link to
 `https://github.com/login/device`, and once the code was entered there runs
 `gh auth setup-git`, so that git in sessions uses the login for HTTPS. The code is valid for
-15 minutes; one login runs at a time. A new login replaces the previous one of `gh`, also
-to add missing scopes.
+15 minutes; one login runs at a time. A new login of the same account replaces its token, also to add missing
+scopes; another account becomes `gh`'s active one.
 
 ### SSH key
 

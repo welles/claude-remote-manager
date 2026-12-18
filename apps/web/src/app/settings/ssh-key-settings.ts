@@ -64,9 +64,10 @@ import { SshKeyApi } from './ssh-key-api';
             } @else if (key.onGitHub === false) {
               not added
             } @else {
-              <span class="text-error">{{
-                key.gitHubProblem ?? 'unknown'
-              }}</span>
+              <span
+                [class.text-error]="key.gitHubProblem !== 'GitHub is off'"
+                >{{ key.gitHubProblem ?? 'unknown' }}</span
+              >
             }
           </dd>
         </dl>

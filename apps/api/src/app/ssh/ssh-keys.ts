@@ -16,8 +16,19 @@ export class SshKeyExistsError extends Error {}
 /** There is no key to add to GitHub. */
 export class SshKeyMissingError extends Error {}
 
-/** GitHub is off, or `gh` failed. */
+/** GitHub cannot take the key now: off, not logged in, a missing scope. */
+export class SshKeyGitHubUnavailableError extends Error {}
+
+/** `gh` failed talking to GitHub. */
 export class SshKeyGitHubError extends Error {}
+
+/** `ssh-keygen` failed. */
+export class SshKeyCommandError extends Error {}
+
+/** The message `gh` gives when it is not logged in. */
+const NOT_LOGGED_IN = /gh auth login|GH_TOKEN/;
+/** gh's hint when the token lacks a scope for an API call. */
+const MISSING_KEY_SCOPE = /needs the "(admin|read):public_key" scope/;
 
 interface Output {
   stdout: string;
@@ -30,7 +41,7 @@ function run(
   extraEnv: Record<string, string> = {},
 ): Promise<Output> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       executable,
       args,
       {
@@ -50,6 +61,9 @@ function run(
         resolve({ stdout, stderr });
       },
     );
+    // Nothing reads a prompt (ssh-keygen's "Overwrite?" would wait).
+    child.stdin?.on('error', () => undefined);
+    child.stdin?.end();
   });
 }
 
@@ -127,7 +141,7 @@ export class SshKeys {
         }
       }
     } else if (exists) {
-      gitHubProblem = `${this.publicKeyPath} is missing`;
+      gitHubProblem = `${this.publicKeyPath} is missing (ssh-keygen -y -f ${this.privateKey} restores it)`;
     }
     return {
       path: this.privateKey,
@@ -139,8 +153,26 @@ export class SshKeys {
     };
   }
 
-  /** Creates the key (ed25519, no passphrase); never replaces one. */
+  private creating: Promise<SshKeyDto> | null = null;
+
+  /**
+   * Creates the key (ed25519, no passphrase); never replaces one. One at a
+   * time: a second request while one runs finds the new key.
+   */
   async create(comment: string): Promise<SshKeyDto> {
+    while (this.creating) {
+      await this.creating.catch(() => undefined);
+    }
+    const creating = this.createNow(comment);
+    this.creating = creating;
+    try {
+      return await creating;
+    } finally {
+      this.creating = null;
+    }
+  }
+
+  private async createNow(comment: string): Promise<SshKeyDto> {
     if (
       (await this.isFile(this.privateKey)) ||
       (await this.isFile(this.publicKeyPath))
@@ -158,7 +190,9 @@ export class SshKeys {
       comment,
       '-f',
       this.privateKey,
-    ]);
+    ]).catch((error: Error) => {
+      throw new SshKeyCommandError(`ssh-keygen failed: ${error.message}`);
+    });
     return this.status();
   }
 
@@ -170,15 +204,17 @@ export class SshKeys {
   async addToGitHub(): Promise<SshKeyDto> {
     const gh = this.gh;
     if (!gh) {
-      throw new SshKeyGitHubError('GitHub is off');
+      throw new SshKeyGitHubUnavailableError('GitHub is off');
     }
     const publicKey = await this.readPublicKey();
     if (!publicKey) {
-      throw new SshKeyMissingError('There is no SSH key yet');
+      throw new SshKeyMissingError(
+        (await this.isFile(this.privateKey))
+          ? `${this.publicKeyPath} is missing (ssh-keygen -y -f ${this.privateKey} restores it)`
+          : 'There is no SSH key yet',
+      );
     }
-    const keys = await this.gitHubKeys().catch((error: Error) => {
-      throw new SshKeyGitHubError(error.message);
-    });
+    const keys = await this.gitHubKeys();
     if (!keys.includes(keyMaterial(publicKey))) {
       await run(
         gh,
@@ -238,14 +274,15 @@ export class SshKeys {
       );
     } catch (error) {
       const message = (error as Error).message;
-      if (/gh auth login|GH_TOKEN/.test(message)) {
-        throw new Error('GitHub is not logged in');
+      if (NOT_LOGGED_IN.test(message)) {
+        throw new SshKeyGitHubUnavailableError('GitHub is not logged in');
       }
-      throw new Error(
-        /admin:public_key|read:public_key|404|403/.test(message)
-          ? 'the GitHub login lacks the scope admin:public_key; log in to GitHub again'
-          : message,
-      );
+      if (MISSING_KEY_SCOPE.test(message)) {
+        throw new SshKeyGitHubUnavailableError(
+          'the GitHub login lacks the scope admin:public_key; log in to GitHub again',
+        );
+      }
+      throw new SshKeyGitHubError(message);
     }
     return output.stdout
       .split('\n')

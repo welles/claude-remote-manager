@@ -63,7 +63,10 @@
         The app works on GitHub with your own login (<code>gh</code> on the
         server, which sessions use too).
       </p>
-      <app-github-login-flow [prominent]="true" (loggedIn)="loadGitHub(true)" />
+      <app-github-login-flow
+        [prominent]="true"
+        (loggedIn)="loadGitHub(true); ssh.load()"
+      />
       } @else {
       <dl class="fact-grid">
         <dt>Signed in as</dt>
@@ -98,14 +101,14 @@
       <app-github-login-flow
         class="mt-2 block"
         [prominent]="status.missingScopes.length > 0"
-        (loggedIn)="loadGitHub(true)"
+        (loggedIn)="loadGitHub(true); ssh.load()"
       />
       } } @else {
       <mat-progress-bar mode="indeterminate" />
       }
     </mat-card-content>
     <mat-card-actions>
-      <button matButton type="button" (click)="loadGitHub(true)">
+      <button matButton type="button" (click)="loadGitHub(true); ssh.load()">
         Refresh
       </button>
     </mat-card-actions>

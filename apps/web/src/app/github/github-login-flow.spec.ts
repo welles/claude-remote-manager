@@ -102,6 +102,29 @@ describe('GitHubLoginFlow', () => {
     vi.advanceTimersByTime(LOGIN_POLL_MS * 3);
   });
 
+  it('can cancel while the login starts', () => {
+    const { fixture, all, click } = render(login({ status: 'starting' }));
+    expect(all('github-login-starting')).toEqual(['Starting the login …']);
+    click('github-login-cancel');
+    http
+      .expectOne({ method: 'DELETE', url: '/api/github/login' })
+      .flush(login());
+    fixture.detectChanges();
+    expect(all('github-login-start')).toEqual(['Log in to GitHub']);
+    // The poll planned before the cancel does not run.
+    vi.advanceTimersByTime(LOGIN_POLL_MS * 3);
+  });
+
+  it('stops polling when the page is left', () => {
+    const { fixture } = render(waiting);
+    vi.advanceTimersByTime(LOGIN_POLL_MS);
+    const poll = http.expectOne('/api/github/login');
+    fixture.destroy();
+    // The poll on its way is dropped, and none follows.
+    expect(poll.cancelled).toBe(true);
+    vi.advanceTimersByTime(LOGIN_POLL_MS * 3);
+  });
+
   it("shows gh's error", () => {
     const { fixture, all, click, loggedIn } = render();
     click('github-login-start');
