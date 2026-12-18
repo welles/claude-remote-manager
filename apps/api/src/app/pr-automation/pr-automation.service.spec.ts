@@ -4318,6 +4318,42 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
         expect(record(pull).checks?.checks).toMatchObject([
           { name: 'deploy', state: 'success' },
         ]);
+        // Unreadable after autoclose decided: the view gives up.
+        checksView.storeMergeCommit(
+          pull.id,
+          mergeSha,
+          [{ ...passed, status: 'in_progress', conclusion: null }],
+          new Date(),
+        );
+        const reads = () =>
+          harness.github.requests.filter((entry) =>
+            entry.path.includes(mergeSha),
+          ).length;
+        const before = reads();
+        harness.github.intercept = (request) =>
+          request.path.includes(mergeSha)
+            ? new Response(JSON.stringify({ message: 'Forbidden' }), {
+                status: 403,
+                headers: { 'content-type': 'application/json' },
+              })
+            : undefined;
+        await checksView.poll();
+        const failed = reads();
+        expect(failed).toBeGreaterThan(before);
+        await checksView.poll();
+        expect(reads()).toBe(failed);
+        harness.github.intercept = null;
+        expect(record(pull).checks?.checks).toMatchObject([
+          { name: 'deploy', state: 'pending' },
+        ]);
+        harness.github.checkRuns.set(mergeSha, [run('completed', 'success')]);
+        checksView.storeMergeCommit(
+          pull.id,
+          mergeSha,
+          [{ ...passed, status: 'completed' }],
+          new Date(),
+        );
+
         // Settled and decided: no more reads.
         harness.github.checkRuns.set(mergeSha, [run('in_progress')]);
         await checksView.poll();
