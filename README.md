@@ -434,9 +434,9 @@ browser ──REST /api/sessions──▶ SessionsController ─┐
   accounts, in their order) reads them again through a short-lived process of the account when
   they are unknown or older than 5 minutes (the web app asks every 5 minutes), and a later
   answer drops windows it no longer lists. Changes go to all clients as `account.limits` (with
-  the `accountId`). The session list's app bar shows one named pill per account that is not
-  logged out, for each provider whose engine the server has, with its 5-hour window as a meter
-  (outlined in the error colour from 75 %, filled when exhausted; amber is kept for sessions
+  the `accountId`). The app bars of the session list and the new-session page show one named
+  pill per account that is not logged out, for each provider whose engine the server has, with
+  its 5-hour window as a meter (outlined in the error colour from 75 %, filled when exhausted; amber is kept for sessions
   that need the user); the pills are as high as the New session button and scroll sideways
   where they would squeeze out the title; tapping one opens a dialog with
   every window of every account, per-model weekly ones included, with percent, reset time and
@@ -1069,7 +1069,9 @@ notification (`turn_finished`) reads "Usage limit: …" with how long until it c
   threshold too, then any whose limits are not exhausted, then the one that resets first. A
   new session cannot choose an account at the threshold while another account of the
   provider is below it (409; `AccountDto.blockedForNewSessions`, the new-session form shows it
-  as "near limit" and disabled); when every account is at it, any can be chosen.
+  as "near limit" and disabled, and its "Default" or "Environment" choice names the account
+  the session starts with instead, e.g. "Default (Work; Personal near limit)"); when every
+  account is at it, any can be chosen.
 - **When it continues:** at the reset plus a minute. It reads the plan usage first (the probe
   process, as for the limits display): a window of the session still at 100 % (5-hour, weekly,
   or the one that was rejected) means waiting for its new reset; otherwise it continues. A

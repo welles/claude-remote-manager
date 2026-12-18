@@ -496,7 +496,7 @@ describe('NewSessionForm', () => {
     expect(form.accountId).toBe('');
     expect(
       element.querySelector('[data-testid="account"]')?.textContent,
-    ).toContain('Environment (Work, logged out)');
+    ).toContain('Environment (Claude; Work logged out)');
     // Without a preset: the default again.
     form.chooseEnvironment('e0');
     fixture.detectChanges();
@@ -676,6 +676,41 @@ describe('NewSessionForm', () => {
       disabled: true,
     });
     expect(options).toContainEqual({ text: 'Work', disabled: false });
+    // The default choice names the account the server starts with instead.
+    expect(options).toContainEqual({
+      text: 'Default (Work; Claude near limit)',
+      disabled: false,
+    });
+  });
+
+  it("names the account that stands in for the environment's account near its limit", async () => {
+    const { fixture, element } = await render(
+      [],
+      [
+        environment({
+          isDefault: true,
+          presets: enginePresets({ accountId: 'a1' }),
+        }),
+      ],
+      {
+        accounts: [
+          accountDto(),
+          accountDto({
+            id: 'a1',
+            name: 'Work',
+            isDefault: false,
+            position: 1,
+            blockedForNewSessions: true,
+          }),
+        ],
+      },
+    );
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(
+      element.querySelector('[data-testid="account"]')?.textContent,
+    ).toContain('Environment (Claude; Work near limit)');
   });
 
   it('marks the fields whose values differ from their defaults', async () => {
@@ -991,9 +1026,9 @@ describe('NewSessionForm', () => {
       ).toEqual(['c1', 'c2']);
       expect(
         (
-          form as unknown as { defaultAccountName(): string | null }
-        ).defaultAccountName(),
-      ).toBe('Personal');
+          form as unknown as { automaticAccount(): { label: string } }
+        ).automaticAccount().label,
+      ).toBe('Default (Personal)');
 
       form.prompt = 'Refactor';
       form.setMode('scratch');

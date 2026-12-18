@@ -45,6 +45,7 @@ describe('NewSessionPage', () => {
     });
     http.expectOne('/api/environments').flush({ environments: [] });
     http.expectOne('/api/accounts').flush(mainAccountList());
+    http.expectOne('/api/limits').flush({ accounts: [] });
     await fixture.whenStable();
     return fixture;
   };
