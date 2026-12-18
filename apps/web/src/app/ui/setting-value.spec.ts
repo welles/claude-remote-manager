@@ -37,4 +37,13 @@ describe('SettingValue', () => {
       '(Chosen for this session; default: Opus 5.5)',
     );
   });
+
+  it('marks a value of its own also while the default is unknown', () => {
+    const { element, value } = render({ value: 'Haiku', fallback: '' });
+    expect(value.classList).toContain('override-mark');
+    expect(value.getAttribute('title')).toBe('Chosen for this session');
+    expect(element.querySelector('.sr-only')?.textContent).toBe(
+      '(Chosen for this session)',
+    );
+  });
 });

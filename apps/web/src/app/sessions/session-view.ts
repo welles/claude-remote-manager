@@ -67,6 +67,7 @@ import {
   modelLabel,
   modelOptionsWith,
   normalizeModel,
+  readableModelName,
 } from './models-store';
 import { PermissionCard } from './permission-card';
 import { ContextMeter } from './context-meter';
@@ -292,12 +293,21 @@ export class SessionView implements OnInit {
       this.session()?.model ?? null,
     ),
   );
-  /** The default model's name, when the session chose another one. */
-  protected readonly modelOverride = computed(() =>
-    normalizeModel(this.session()?.model ?? null) === null
-      ? null
-      : modelLabel(this.modelOptions(), null),
-  );
+  /**
+   * The default model's name when the session chose another one (`''`
+   * while it is not known).
+   */
+  protected readonly modelOverride = computed(() => {
+    if (normalizeModel(this.session()?.model ?? null) === null) {
+      return null;
+    }
+    const fallback = this.modelOptions().find(
+      (option) => option.value === null,
+    );
+    return fallback?.resolvedModel
+      ? readableModelName(fallback.resolvedModel)
+      : '';
+  });
   /** The provider's default account (for the account choice). */
   protected readonly defaultAccountId = computed(() => {
     this.accountsStore.accounts();
@@ -529,6 +539,7 @@ export class SessionView implements OnInit {
         this.continuing.set(false);
         this.takeMention();
         this.session.set(null);
+        this.settingsOpen.set(false);
         this.items.set([]);
         this.context.set(null);
         this.suggestion.set(null);
