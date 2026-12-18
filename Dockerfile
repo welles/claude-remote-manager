@@ -167,4 +167,6 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --start-interval=2s --retries=3 \
     CMD curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/api/health" || exit 1
 ENTRYPOINT ["tini", "--", "app-entrypoint"]
-CMD ["node", "/app/main.js"]
+# The image's Node, not one the user installed with Nix (the native
+# modules are built for this one).
+CMD ["/usr/local/bin/node", "/app/main.js"]

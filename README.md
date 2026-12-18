@@ -2734,7 +2734,8 @@ With `CHROME_BRIDGE=on` every Claude Code session runs with `--chrome` and finds
 through Anthropic's bridge: one on another machine whose Claude in Chrome extension is signed
 in to the same claude.ai account as the session's account. The app starts no Chrome and has
 no desktop of its own in the container (no Desktop page; `DESKTOP_DISPLAY` and
-`DESKTOP_CHROME` belong to a machine with a desktop and exclude `CHROME_BRIDGE`). Without a
+`DESKTOP_CHROME` belong to a machine with a desktop, and `DESKTOP_CHROME` excludes
+`CHROME_BRIDGE`). Without a
 connected browser the session runs as usual and Claude says that Chrome is not reachable.
 
 ### The sessions' environment

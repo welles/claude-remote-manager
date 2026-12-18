@@ -51,5 +51,6 @@ same repositories at the same time, in their own clones. These rules apply to al
 - Repositories with a `flake.nix`: build, test and run tools inside its dev shell, e.g.
   `nix develop -c npm test`, or enter it with `nix develop` first.
 - Missing tools: get them from Nix, e.g. `nix shell nixpkgs#dotnet-sdk -c dotnet build`, or
-  `nix profile add nixpkgs#<tool>` for good.
+  `nix profile add nixpkgs#<tool>` for good. Not Nix itself: the image keeps its own, and a
+  newer one in your profile can leave the store unusable for it.
 - The image provides git, `gh`, Node.js/npm, curl, ssh, ripgrep, jq, the Docker CLI and Nix.

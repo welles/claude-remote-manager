@@ -11,6 +11,13 @@
 # (docker run --user 1000), it skips the owner fixes.
 set -eu
 
+# The image's PATH (with the user's Nix profile first) is for the command
+# and the sessions; this script runs only the image's own tools, so a tool
+# the user installed with Nix cannot replace them.
+APP_PATH="$PATH"
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
 USER_NAME=claude
 HOME_DIR="/home/$USER_NAME"
 
@@ -51,15 +58,22 @@ $run sh -eu -c '
   nix="$(cat "$seed/profile")"
   profile=/nix/var/nix/profiles/default
   user_profile=/nix/var/nix/profiles/per-user/'"$USER_NAME"'/profile
-  if [ ! -e "$nix" ]; then
-    if [ ! -e /nix/var/nix/db/db.sqlite ]; then
+  # The store path of the Nix last seeded completely; a start interrupted
+  # while seeding (killed, out of memory) seeds again on the next one.
+  marker=/nix/var/nix/image-nix
+  if [ "$(cat "$marker" 2>/dev/null || true)" != "$nix" ]; then
+    if [ ! -e "$marker" ] && [ ! -e /nix/var/nix/db/db.sqlite ]; then
       echo "Seeding empty /nix from the image ..."
+      # Leftovers of an interrupted seed (store paths are read-only).
+      chmod -R u+w /nix 2>/dev/null || true
+      find /nix -mindepth 1 -delete
       zstd -dc "$seed/nix.tar.zst" | tar -C /nix -xf -
     else
       echo "Adding the image'"'"'s Nix to the existing /nix store ..."
       zstd -dc "$seed/nix.tar.zst" | tar -C /nix -xf - --skip-old-files ./store
       "$nix/bin/nix-store" --load-db < "$seed/db.dump"
     fi
+    echo "$nix" > "$marker"
   fi
   # Nix itself: the profile "default" is the image'"'"'s Nix, set again when
   # it is missing or older (a volume from an older image). Only the image
@@ -96,6 +110,7 @@ unset EXTRA_INSTRUCTIONS_FILE
 
 if [ -n "$run" ]; then
   exec setpriv --reuid="$USER_NAME" --regid="$USER_NAME" --init-groups -- \
-    env HOME="$HOME_DIR" USER="$USER_NAME" LOGNAME="$USER_NAME" "$@"
+    env HOME="$HOME_DIR" USER="$USER_NAME" LOGNAME="$USER_NAME" PATH="$APP_PATH" "$@"
 fi
+PATH="$APP_PATH"
 exec "$@"

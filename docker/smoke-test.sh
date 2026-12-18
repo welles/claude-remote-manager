@@ -36,7 +36,7 @@ done
 [ -n "$healthy" ] || fail 'the container did not become healthy'
 
 # The API runs as the user, not as root.
-[ "$(docker exec "$name" ps -eo user=,args= | awk '$2 == "node" { print $1 }' | sort -u)" = claude ] \
+[ "$(docker exec "$name" ps -eo user=,args= | awk '$2 == "/usr/local/bin/node" { print $1 }' | sort -u)" = claude ] \
   || fail 'the API does not run as claude'
 
 # What sessions rely on, as the user with a login shell's environment.
@@ -48,7 +48,7 @@ in_container nix --version >/dev/null || fail 'nix does not run'
 in_container sh -c 'test "$(command -v nix)" = /nix/var/nix/profiles/default/bin/nix' \
   || fail 'nix is not the image'"'"'s profile "default"'
 in_container sh -c 'test "$(readlink ~/.nix-profile)" = /nix/var/nix/profiles/per-user/claude/profile' \
-  || fail '~/.nix-profile does not point to the profile in /nix'
+  || fail '.nix-profile in the home directory does not point to /nix'
 for tool in claude codex gh git docker rg jq; do
   in_container "$tool" --version >/dev/null 2>&1 || fail "$tool does not run"
 done
