@@ -702,7 +702,8 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         }
       }
     }
-    this.sessions.publishUpdate(sessionId);
+    // With the status: autoclose off ends a wait for the CI of a merge.
+    this.sessions.mergeCiChanged(sessionId);
     if (wantsLoop === true) {
       // The first round starts now if the session's turn is over.
       this.hooks.reviewLoopChanged?.(sessionId);
@@ -3177,8 +3178,10 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       pullRequestDto(this.records.pullRequest(pull.id) ?? pull),
       `${detail}. Autoclose keeps the session open; ${told}.`,
     );
-    this.sessions.mergeCiChanged(pull.sessionId);
+    // After telling Claude: a woken session runs, else it waits for a
+    // message now (no second push of the finished turn in between).
     await this.reportMergeCiFailure(pull.sessionId);
+    this.sessions.mergeCiChanged(pull.sessionId);
   }
 
   /**

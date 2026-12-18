@@ -4174,6 +4174,9 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       ]);
       await automation.poll();
       expect(record(pull).mergeCiState).toBe('reported');
+      // No longer waiting for the CI: Claude is told (or it waits for a
+      // message).
+      expect(harness.service.get(session.id).waitingFor).not.toBe('background');
     });
 
     it('closes right away when GitHub names no merge commit', async () => {
@@ -4567,6 +4570,26 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
         status: 'waiting',
         waitingFor: 'message',
         waitingReason: null,
+      });
+    });
+
+    it('shows the wait for the merge CI only once no pull request is open', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { autoclose: true });
+      const merged = mergedPull(session.id, pull.number + 100, new Date(), {
+        mergeCiState: 'waiting',
+      });
+      // Autoclose cannot end the session while #pull is open: ready.
+      expect(harness.service.get(session.id)).toMatchObject({
+        status: 'waiting',
+        waitingFor: 'message',
+      });
+
+      harness.sessions.updatePullRequest(pull.id, { state: 'closed' });
+      expect(harness.service.get(session.id)).toMatchObject({
+        status: 'waiting',
+        waitingFor: 'background',
+        waitingReason: `CI after merging #${merged.number}`,
       });
     });
 
