@@ -11,7 +11,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker run -d --name "$name" -e AUTH_MODE=none -e GITHUB=off "$image" >/dev/null
+# Empty volumes without the image's content (as fresh bind mounts are), so
+# the first-start path runs: ownership, seeding /nix from the tarball.
+docker run -d --name "$name" -e AUTH_MODE=none -e GITHUB=off \
+  --mount type=volume,dst=/data,volume-nocopy=true \
+  --mount type=volume,dst=/home/claude,volume-nocopy=true \
+  --mount type=volume,dst=/nix,volume-nocopy=true \
+  "$image" >/dev/null
 
 fail() {
   echo "FAIL: $1" >&2

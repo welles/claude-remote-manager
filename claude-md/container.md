@@ -41,8 +41,8 @@ same repositories at the same time, in their own clones. These rules apply to al
   directories work. Containers run as root by default and leave root-owned files in bind
   mounts, which the session manager cannot remove: run them with
   `--user "$(id -u):$(id -g)"` where the image allows it, or `sudo chown -R claude:claude`
-  what they wrote. Ports a container publishes are on the daemon's address, not on
-  `localhost`. `/dev/kvm` is available for virtual machines (e.g. an Android emulator).
+  what they wrote. Ports a container publishes are on the daemon's address (the deployment's instructions
+  below name it), not on `localhost`. `/dev/kvm` is available for virtual machines (e.g. an Android emulator).
 
 ## Tools
 

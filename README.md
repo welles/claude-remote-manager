@@ -136,6 +136,7 @@ session's `CLAUDE_*`/`ANTHROPIC_*` variables and passes them on to the sessions 
 | `LISTEN_ADDRESS`               | all interfaces                                                                                   | Address the server listens on                                                                                                                                                     |
 | `INTERNAL_API_URL`             | `http://127.0.0.1:$PORT`                                                                         | How processes on this machine reach the API; its port is never exposed as a preview                                                                                               |
 | `SESSION_INSTRUCTIONS_FILE`    | none                                                                                             | Markdown appended to Claude Code's system prompt in every session (the image's instructions)                                                                                      |
+| `EXTRA_INSTRUCTIONS_FILE`      | none                                                                                             | Container only: Markdown the entrypoint appends to the image's session instructions (the deployment's part)                                                                       |
 | `API_GIT_CONFIG_GLOBAL`        | none (the environment's `GIT_CONFIG_GLOBAL`)                                                     | `GIT_CONFIG_GLOBAL` of the API's own git commands on mirrors only                                                                                                                 |
 | `WEB_ROOT`                     | `public` next to the bundle                                                                      | Built web app served by the API                                                                                                                                                   |
 | `ALLOWED_HOSTS`                | none (loopback names are always allowed)                                                         | Comma-separated host names the server answers to                                                                                                                                  |
@@ -2743,7 +2744,13 @@ rewrites or signing settings do not change them.
 Session instructions: `claude-md/container.md` (this container: paths, sudo, Docker, what a
 session may do) followed by `claude-md/core.md` (the shared part), in
 `/etc/claude-remote-manager/CLAUDE.md` and appended to Claude Code's system prompt of every
-session (`SESSION_INSTRUCTIONS_FILE`), on top of the user's own `CLAUDE.md` files.
+session (`SESSION_INSTRUCTIONS_FILE`), on top of the user's own `CLAUDE.md` files. A
+deployment adds its own part (the server, its network, where published Docker ports are) with
+`EXTRA_INSTRUCTIONS_FILE`: the entrypoint appends that file to the image's and points
+`SESSION_INSTRUCTIONS_FILE` at the result, `/tmp/claude-remote-manager-instructions.md`.
+
+Run `docker exec` as `-u claude`: as root, `nix`, `claude`, `gh` or `ssh-keygen` leave
+root-owned files in `/nix` or the home volume that the app's user cannot change.
 
 Requests from processes the API started (sessions, their tools and dev servers) are refused
 by the API (see [Authentication](#authentication)), also inside the container. There is no
