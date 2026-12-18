@@ -424,6 +424,12 @@ describe('Claude in Chrome browsers', () => {
       chromeBrowser: { accountId: 'main', deviceId: DEVBOX },
     });
     run.emit(resultMessage(1, 0.001));
+    // Without a process no account of a process (the web app then takes
+    // the session's own).
+    await fetch(`${url}/api/sessions/${created.id}/end`, { method: 'POST' });
+    await waitFor(
+      async () => (await session(created.id)).chromeAccountId === null,
+    );
 
     const changed = await fetch(`${url}/api/sessions/${created.id}`, {
       method: 'PATCH',
@@ -431,6 +437,7 @@ describe('Claude in Chrome browsers', () => {
       body: JSON.stringify({ accountId: work.id }),
     });
     expect(changed.status).toBe(200);
+    expect((await session(created.id)).chromeAccountId).toBeNull();
     const runs = runner.runs.length;
     await fetch(`${url}/api/sessions/${created.id}/messages`, {
       method: 'POST',
