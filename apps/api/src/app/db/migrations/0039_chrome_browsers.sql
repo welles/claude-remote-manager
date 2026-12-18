@@ -1,7 +1,8 @@
 CREATE TABLE `chrome_browser_lists` (
 	`account_id` text PRIMARY KEY NOT NULL,
 	`browsers` text NOT NULL,
-	`seen_at` integer NOT NULL
+	`seen_at` integer NOT NULL,
+	FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
 CREATE TABLE `session_chrome_browsers` (

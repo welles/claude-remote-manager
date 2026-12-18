@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e7c762c8-4763-4526-a5ed-7c83ebd7ac01",
+  "id": "c3004ee9-3d25-474f-a356-dfea843d2acb",
   "prevId": "3b259870-6ac7-4346-baa1-dc78c1704f15",
   "tables": {
     "accounts": {
@@ -256,7 +256,21 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "chrome_browser_lists_account_id_accounts_id_fk": {
+          "name": "chrome_browser_lists_account_id_accounts_id_fk",
+          "tableFrom": "chrome_browser_lists",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}

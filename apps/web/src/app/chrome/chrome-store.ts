@@ -8,14 +8,18 @@ import { SessionSocket } from '../sessions/session-socket';
 
 /**
  * Claude in Chrome's browsers per account, for the whole app: loaded on
- * the first use and on every (re)connect of the socket, then updated
- * through `chrome.browsers` frames.
+ * the first use and again after a reconnect of the socket (frames may
+ * have been missed), updated through `chrome.browsers` frames.
  */
 @Injectable({ providedIn: 'root' })
 export class ChromeStore {
   private readonly http = inject(HttpClient);
   private readonly socket = inject(SessionSocket);
   private started = false;
+  /** Counts loads and frames, to tell which of them is newer. */
+  private clock = 0;
+  /** When each account's last frame came (see {@link clock}). */
+  private readonly frames = new Map<string, number>();
 
   /** Whether sessions run with Claude in Chrome; `false` until loaded. */
   readonly enabled = signal(false);
@@ -30,11 +34,18 @@ export class ChromeStore {
     }
     this.started = true;
     this.socket.connect();
-    this.socket.messages$.subscribe((message) => {
-      if (message.type === 'hello') {
+    // The first connection comes with the first load.
+    let reconnect = this.socket.connected();
+    this.socket.connectedChanges$.subscribe((connected) => {
+      if (connected && reconnect) {
         // Changes may have been missed while disconnected.
         this.load();
-      } else if (message.type === 'chrome.browsers') {
+      }
+      reconnect ||= connected;
+    });
+    this.socket.messages$.subscribe((message) => {
+      if (message.type === 'chrome.browsers') {
+        this.frames.set(message.account.accountId, ++this.clock);
         this.accounts.update((accounts) =>
           new Map(accounts).set(message.account.accountId, message.account),
         );
@@ -44,12 +55,20 @@ export class ChromeStore {
   }
 
   private load(): void {
+    const requested = ++this.clock;
     this.http.get<ChromeBrowsersResponse>('/api/chrome').subscribe({
       next: (response) => {
         this.enabled.set(response.enabled);
+        const current = this.accounts();
         this.accounts.set(
           new Map(
-            response.accounts.map((account) => [account.accountId, account]),
+            response.accounts.map((account) => [
+              account.accountId,
+              // A frame that came during the request is newer.
+              (this.frames.get(account.accountId) ?? 0) > requested
+                ? (current.get(account.accountId) ?? account)
+                : account,
+            ]),
           ),
         );
       },

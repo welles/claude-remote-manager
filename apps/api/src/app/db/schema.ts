@@ -864,10 +864,12 @@ export const searchSessions = sqliteTable('search_sessions', {
 /**
  * Claude in Chrome: the latest list of connected browsers a session of
  * the account got from `list_connected_browsers` (JSON array of
- * `ChromeBrowserDto`). No foreign key: the main account has no row.
+ * `ChromeBrowserDto`); it goes with its account.
  */
 export const chromeBrowserLists = sqliteTable('chrome_browser_lists', {
-  accountId: text('account_id').primaryKey(),
+  accountId: text('account_id')
+    .primaryKey()
+    .references(() => accounts.id, { onDelete: 'cascade' }),
   browsers: text('browsers', { mode: 'json' })
     .$type<ChromeBrowserDto[]>()
     .notNull(),

@@ -1,9 +1,16 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { WebSocket } from 'ws';
 import type {
+  AccountDto,
+  AccountListResponse,
   ChromeBrowsersResponse,
+  ServerMessage,
   SessionDto,
 } from '@claude-remote-manager/shared-types';
+import { DATABASE, type AppDatabase } from '../db/database';
+import { SESSIONS_WS_PATH } from '../sessions/sessions.gateway';
+import { ChromeBrowserRepository } from './chrome-browser.repository';
 import { startTestApp, type TestApp } from '../testing/test-app';
 import {
   flush,
@@ -117,7 +124,7 @@ describe('Claude in Chrome browsers', () => {
   afterEach(() => testApp.close());
 
   let projects = 0;
-  const createSession = async (): Promise<SessionDto> => {
+  const createSession = async (accountId?: string): Promise<SessionDto> => {
     const runs = runner.runs.length;
     const response = await fetch(`${url}/api/sessions`, {
       method: 'POST',
@@ -125,6 +132,7 @@ describe('Claude in Chrome browsers', () => {
       body: JSON.stringify({
         prompt: 'Open a page',
         newProject: { name: `project-${++projects}` },
+        ...(accountId ? { accountId } : {}),
       }),
     });
     expect(response.status).toBe(201);
@@ -197,7 +205,7 @@ describe('Claude in Chrome browsers', () => {
       name: 'Devbox Chrome',
     });
     const [account] = (await chrome()).accounts.filter((a) => a.list);
-    expect(account.accountId).toBe(first.accountId ?? account.accountId);
+    expect(account.accountId).toBe('main');
     expect(account.list?.browsers.map((b) => b.name)).toEqual([
       'Work laptop',
       'Devbox Chrome',
@@ -282,5 +290,123 @@ describe('Claude in Chrome browsers', () => {
       deviceId: LAPTOP,
       name: 'Work laptop',
     });
+  });
+
+  /** Adds a logged-in Claude account (as in the UI). */
+  const addAccount = async (name: string): Promise<AccountDto> => {
+    const post = (path: string, body: unknown) =>
+      fetch(`${url}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const accounts = async () =>
+      (
+        (await (
+          await fetch(`${url}/api/accounts`)
+        ).json()) as AccountListResponse
+      ).accounts;
+    const created = (await (
+      await post('/api/accounts', { name })
+    ).json()) as AccountDto;
+    const login = testApp.claudeCli.logins.at(-1);
+    if (!login) {
+      throw new Error('no login started');
+    }
+    login.showUrl('https://claude.com/cai/oauth/authorize?code=true');
+    await waitFor(
+      async () =>
+        (await accounts()).find((a) => a.id === created.id)?.login?.status ===
+        'waiting',
+    );
+    await post(`/api/accounts/${created.id}/login/code`, { code: 'a#b' });
+    testApp.claudeCli.statuses.set(login.account.configDir, {
+      loggedIn: true,
+      email: 'work@example.test',
+      organization: null,
+      subscriptionType: 'max',
+      loginExpiresAt: null,
+    });
+    login.finish();
+    await waitFor(
+      async () =>
+        (await accounts()).find((a) => a.id === created.id)?.login?.status ===
+        'done',
+    );
+    return created;
+  };
+
+  it('keeps the lists of the accounts apart, across restarts, until an account goes', async () => {
+    const work = await addAccount('Work');
+    const main = await createSession('main');
+    const mainRun = runner.last;
+    const other = await createSession(work.id);
+    const workRun = runner.last;
+
+    call(mainRun, 't1', 'list_connected_browsers', {}, listResult(DEVBOX));
+    call(workRun, 't2', 'list_connected_browsers', {}, '[]');
+    const lists = async () =>
+      new Map(
+        (await chrome()).accounts.map((a) => [
+          a.accountId,
+          a.list?.browsers.map((b) => b.name) ?? null,
+        ]),
+      );
+    await waitFor(async () => (await lists()).get(work.id) != null);
+    await waitFor(async () => (await lists()).get('main') != null);
+    expect(await lists()).toEqual(
+      new Map([
+        ['main', ['Work laptop', 'Devbox Chrome']],
+        [work.id, []],
+      ]),
+    );
+    expect((await session(main.id)).chromeBrowser?.deviceId).toBe(DEVBOX);
+    expect((await session(other.id)).chromeBrowser).toBeNull();
+
+    // A new repository (as after a restart) reads the same.
+    const restarted = new ChromeBrowserRepository(
+      testApp.app.get<AppDatabase>(DATABASE),
+    );
+    expect(restarted.list('main')?.browsers).toHaveLength(2);
+    expect(restarted.list(work.id)?.browsers).toEqual([]);
+    expect(restarted.forSession(main.id)?.deviceId).toBe(DEVBOX);
+
+    // A removed account's list goes with it.
+    await fetch(`${url}/api/sessions/${other.id}/end`, { method: 'POST' });
+    const removed = await fetch(`${url}/api/accounts/${work.id}`, {
+      method: 'DELETE',
+    });
+    expect(removed.status).toBe(204);
+    expect([...(await lists()).keys()]).toEqual(['main']);
+    expect(
+      new ChromeBrowserRepository(testApp.app.get<AppDatabase>(DATABASE)).list(
+        work.id,
+      ),
+    ).toBeNull();
+  });
+
+  it('tells the clients about a new list', async () => {
+    const received: ServerMessage[] = [];
+    const socket = new WebSocket(`ws://${testApp.host}${SESSIONS_WS_PATH}`);
+    socket.on('message', (data) =>
+      received.push(JSON.parse(data.toString()) as ServerMessage),
+    );
+    await new Promise((resolve) => socket.once('open', resolve));
+    try {
+      await createSession();
+      call(runner.last, 't1', 'list_connected_browsers', {}, listResult(null));
+      await waitFor(() =>
+        received.some((message) => message.type === 'chrome.browsers'),
+      );
+      const frame = received.find(
+        (message) => message.type === 'chrome.browsers',
+      );
+      expect(frame).toMatchObject({
+        type: 'chrome.browsers',
+        account: { accountId: 'main', list: { browsers: [{}, {}] } },
+      });
+    } finally {
+      socket.close();
+    }
   });
 });
