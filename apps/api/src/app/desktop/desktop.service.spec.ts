@@ -70,6 +70,23 @@ function machine({
   return { state, service };
 }
 
+describe('DesktopService with CHROME_BRIDGE', () => {
+  it('turns Chrome on without a desktop and starts nothing', async () => {
+    const service = new DesktopService(
+      testAppConfig('/tmp/unused', { chromeBridge: true }),
+    );
+    expect(service.chromeEnabled).toBe(true);
+    expect(await service.ensureChrome()).toBeNull();
+    expect(service.status().configured).toBe(false);
+  });
+
+  it('is off without the bridge or a desktop', async () => {
+    const service = new DesktopService(testAppConfig('/tmp/unused'));
+    expect(service.chromeEnabled).toBe(false);
+    expect(await service.ensureChrome()).toMatch(/off on this server/);
+  });
+});
+
 describe('DesktopService.ensureChrome', () => {
   it('starts Chrome once for concurrent sessions', async () => {
     const { state, service } = machine();

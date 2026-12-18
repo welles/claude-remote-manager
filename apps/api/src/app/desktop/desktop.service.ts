@@ -67,6 +67,8 @@ export const NO_DESKTOP = 'This server has no desktop (DESKTOP_DISPLAY)';
 export class DesktopService implements OnModuleDestroy {
   private readonly logger = new Logger(DesktopService.name);
   private readonly config: DesktopConfig | null;
+  /** Claude in Chrome through the bridge (`CHROME_BRIDGE=on`). */
+  private readonly chromeBridge: boolean;
   private readonly vnc: VncServer | null;
   private chromeStart: Promise<string | null> | null = null;
   private chromeFailure: { at: number; reason: string } | null = null;
@@ -78,6 +80,7 @@ export class DesktopService implements OnModuleDestroy {
     @Optional() @Inject(DESKTOP_SYSTEM) system?: DesktopSystem,
   ) {
     this.config = config.desktop;
+    this.chromeBridge = config.chromeBridge;
     this.system = system ?? SYSTEM;
     this.vnc = config.desktop ? new VncServer(config.desktop) : null;
   }
@@ -99,7 +102,7 @@ export class DesktopService implements OnModuleDestroy {
 
   /** Whether Claude Code sessions get Claude in Chrome (`--chrome`). */
   get chromeEnabled(): boolean {
-    return this.config?.chrome != null;
+    return this.chromeBridge || this.config?.chrome != null;
   }
 
   status(): DesktopStatusDto {
@@ -180,6 +183,10 @@ export class DesktopService implements OnModuleDestroy {
    * page's button (`retry`) always tries.
    */
   async ensureChrome(retry = false): Promise<string | null> {
+    if (this.chromeBridge) {
+      // Chrome runs elsewhere; Claude Code finds it through the bridge.
+      return null;
+    }
     const config = this.config;
     if (!config?.chrome) {
       return 'Claude in Chrome is off on this server';

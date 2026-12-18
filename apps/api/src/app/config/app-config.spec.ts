@@ -6,6 +6,21 @@ import { DEV_ORIGINS, loadAppConfig } from './app-config';
 const DEV = { AUTH_MODE: 'none' };
 
 describe('loadAppConfig', () => {
+  it('reads the Chrome bridge, not together with a desktop Chrome', () => {
+    expect(loadAppConfig(DEV).chromeBridge).toBe(false);
+    expect(loadAppConfig({ ...DEV, CHROME_BRIDGE: 'on' }).chromeBridge).toBe(
+      true,
+    );
+    expect(() =>
+      loadAppConfig({
+        ...DEV,
+        CHROME_BRIDGE: 'on',
+        DESKTOP_DISPLAY: ':10',
+        DESKTOP_CHROME: 'on',
+      }),
+    ).toThrow(/exclude each other/);
+  });
+
   it('has no default for the auth mode', () => {
     expect(() => loadAppConfig({})).toThrow('AUTH_MODE must be set');
     expect(() =>
@@ -98,6 +113,7 @@ describe('loadAppConfig', () => {
       },
       previews: null,
       desktop: null,
+      chromeBridge: false,
     });
   });
 
@@ -176,6 +192,7 @@ describe('loadAppConfig', () => {
       },
       previews: null,
       desktop: null,
+      chromeBridge: false,
     });
   });
 

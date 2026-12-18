@@ -71,8 +71,9 @@ export const PROC: ProcReader = {
  * user's other programs (a browser on the same machine).
  *
  * A process counts when it descends from the API's process, or, when the
- * API runs in a cgroup of its own (a systemd service, `*.service`), when it
- * is in that cgroup or below: processes that detached from the API
+ * API runs in a cgroup of its own (a systemd service, `*.service`; not in
+ * the container, where only the process tree counts), when it is in that
+ * cgroup or below: processes that detached from the API
  * (double fork, `setsid`) stay in the service's cgroup. A shell scope of a
  * terminal is not used that way (in development the API shares it with
  * the Angular dev server, which proxies the web app's requests). The API's

@@ -40,7 +40,24 @@ export const DESKTOP_CONFIG_VARIABLES = [
   'DESKTOP_CHROME',
   'CHROME_EXECUTABLE',
   'CHROME_USER_DATA_DIR',
+  'CHROME_BRIDGE',
 ] as const;
+
+/**
+ * `CHROME_BRIDGE` (`on` or `off`, default `off`): Claude in Chrome for every
+ * Claude Code session through Anthropic's bridge, with a Chrome of the same
+ * claude.ai account on another machine (e.g. in a container without a
+ * desktop of its own).
+ */
+export function loadChromeBridge(
+  value: (name: string) => string | undefined,
+): boolean {
+  const setting = value('CHROME_BRIDGE') ?? 'off';
+  if (setting !== 'on' && setting !== 'off') {
+    throw new Error('CHROME_BRIDGE must be on or off');
+  }
+  return setting === 'on';
+}
 
 /** `:10` or `:10.0` (local displays only); the display number, else `null`. */
 export function parseDisplay(display: string): number | null {

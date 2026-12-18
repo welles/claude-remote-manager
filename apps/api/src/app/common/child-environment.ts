@@ -57,7 +57,7 @@ export function childEnvironment(
 
 /**
  * The API's own configuration (see `loadAppConfig`, `main.ts` and the
- * NixOS module). Session processes running as the API's user do not get
+ * Dockerfile). Session processes running as the API's user do not get
  * it: a session's `npm ci` would skip devDependencies under
  * `NODE_ENV=production`, its dev servers would take the API's `PORT`, and
  * a development API started in a session would open the production
@@ -79,6 +79,7 @@ export const APP_CONFIG_VARIABLES: ReadonlySet<string> = new Set([
   'SESSION_INSTRUCTIONS_FILE',
   'SETUP_SCRIPT_TIMEOUT_MINUTES',
   'PR_POLL_INTERVAL_SECONDS',
+  'PR_TRUSTED_BOTS',
   'AUTH_MODE',
   'CF_ACCESS_AUD',
   'CF_ACCESS_TEAM_DOMAIN',
@@ -102,7 +103,7 @@ export const APP_CONFIG_VARIABLES: ReadonlySet<string> = new Set([
   // Pointers to the app's secrets (the secrets themselves are filtered).
   'VAPID_PRIVATE_KEY_FILE',
   'ENVIRONMENT_KEY_FILE',
-  // Set by the package's wrapper.
+  // Set by the image.
   'WEB_ROOT',
   'APP_VERSION',
   'APP_COMMIT',

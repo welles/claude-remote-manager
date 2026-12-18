@@ -5,7 +5,11 @@ import type { ProcessIsolation } from '../common/process-isolation';
 import { join, resolve } from 'node:path';
 import { resolveCodexExecutable } from '../agent/codex/codex-home';
 import type { GitIdentity } from '../git/git-auth';
-import { loadDesktop, type DesktopConfig } from '../desktop/desktop-config';
+import {
+  loadChromeBridge,
+  loadDesktop,
+  type DesktopConfig,
+} from '../desktop/desktop-config';
 
 /** Settings of the API, read from the environment once at startup. */
 export interface AppConfig {
@@ -57,8 +61,8 @@ export interface AppConfig {
   internalApiUrl: string;
   /**
    * File whose text is appended to Claude Code's system prompt in every
-   * session (`SESSION_INSTRUCTIONS_FILE`, the NixOS module's description of
-   * the machine); `null` for none.
+   * session (`SESSION_INSTRUCTIONS_FILE`, the image's description of the
+   * container); `null` for none.
    */
   sessionInstructionsFile: string | null;
   /**
@@ -109,6 +113,12 @@ export interface AppConfig {
    * `DESKTOP_DISPLAY` is not set.
    */
   desktop: DesktopConfig | null;
+  /**
+   * Claude in Chrome through Anthropic's bridge (`CHROME_BRIDGE=on`): every
+   * Claude Code session runs with `--chrome` and uses a Chrome of the same
+   * claude.ai account on another machine; the app starts no Chrome itself.
+   */
+  chromeBridge: boolean;
 }
 
 /**
@@ -204,8 +214,8 @@ export const APP_CONFIG = Symbol('APP_CONFIG');
 type Env = Record<string, string | undefined>;
 
 /**
- * Reads the configuration. The NixOS module sets the directories through
- * the environment. For local development the defaults keep the
+ * Reads the configuration. The image sets the directories through the
+ * environment. For local development the defaults keep the
  * database in the gitignored `data/` directory of this repository and the
  * session workspace (mirrors, session clones, scratch directories) outside
  * of it, so Claude never works inside this repository.
@@ -231,6 +241,13 @@ export function loadAppConfig(env: Env = process.env): AppConfig {
   }
   const dbDir = resolve(value('DB_DIR') ?? 'data/db');
   const auth = loadAuth(value);
+  const desktop = loadDesktop(value);
+  const chromeBridge = loadChromeBridge(value);
+  if (chromeBridge && desktop?.chrome) {
+    throw new Error(
+      'CHROME_BRIDGE=on and DESKTOP_CHROME=on exclude each other',
+    );
+  }
   return {
     dbDir,
     filesDir: resolve(value('FILES_DIR') ?? join(dbDir, 'files')),
@@ -287,7 +304,8 @@ export function loadAppConfig(env: Env = process.env): AppConfig {
     notifications: loadNotifications(value, minutes),
     prAutomation: loadPrAutomation(value),
     previews: loadPreviews(value, auth),
-    desktop: loadDesktop(value),
+    desktop,
+    chromeBridge,
   };
 }
 
@@ -579,6 +597,7 @@ export function testAppConfig(
     },
     previews: null,
     desktop: null,
+    chromeBridge: false,
     ...overrides,
   };
 }

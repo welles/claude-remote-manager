@@ -342,15 +342,16 @@ export function gateHooks(
 
 /**
  * Turns on Claude in Chrome (`--chrome`): Claude Code drives the user's
- * Chrome through the extension's native host. Exported for tests.
+ * Chrome through the extension's native host on this machine, or through
+ * Anthropic's bridge (`CHROME_BRIDGE=on`) on another one. Exported for tests.
  */
 export function withChrome(options: Sdk.Options): Sdk.Options {
   return { ...options, extraArgs: { ...options.extraArgs, chrome: null } };
 }
 
 /**
- * Whether a session gets Claude in Chrome: when it is on and Chrome runs
- * on the desktop (started if needed); without Chrome the session starts
+ * Whether a session gets Claude in Chrome: with the bridge always; else
+ * when it is on and Chrome runs on the desktop (started if needed); without Chrome the session starts
  * without it (see DesktopService.ensureChrome). Exported for tests.
  */
 export async function claudeInChrome(

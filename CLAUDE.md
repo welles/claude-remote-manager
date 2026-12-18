@@ -22,9 +22,8 @@ Instructions for Claude sessions working on this repository. What the app is and
   its findings, reply on the thread with what changed, resolve it.
 - Merge (squash) only when the owner said so and review and all checks are green.
 - Before a PR: `npx nx run-many -t lint test build -p api web shared-types`; for changes to
-  `nix/` also `nix flake check` with the VM test (`nix build .#checks.x86_64-linux.vm-install`,
-  needs KVM). Changed npm dependencies need
-  `nix/update-npm-deps-hash.sh`.
+  the image (`Dockerfile`, `docker/`, `claude-md/`) also `docker build` and
+  `docker/smoke-test.sh <image>`.
 
 ## Rules
 
@@ -41,15 +40,18 @@ Instructions for Claude sessions working on this repository. What the app is and
 
 ## Deployment
 
-- Runs as the NixOS service (`nix/module.nix`) on the owner's devbox, as the owner's own user
-  (no service user, no sandbox), behind a Cloudflare Tunnel and Access. The host configuration
-  is the private repository `welles/nixos-config`; the owner deploys with the next switch.
-  Breaking changes to the module's options or the API's environment need a matching
-  nixos-config PR merged together.
-- Since 2026-12-14 there is no container any more (no Dockerfile, no image, no separate session
-  user); the Docker Compose stack on the home server is being taken down.
+- Runs as the container image (`Dockerfile`, `ghcr.io/welles/claude-remote-manager`) in the
+  Docker Compose stack `claude_remote_manager` on the owner's home server, next to a `docker:dind`
+  daemon for sessions, behind a Cloudflare Tunnel and Access. One user `claude` runs the API and
+  the sessions, with `sudo` inside the container; the container keeps sessions away from the
+  server but is no security boundary (privileged dind). The stack is
+  in the private repository `welles/nixos-config` (`modules/stacks/`); after a green CI run on
+  `main` its workflow sets the new image tag, and the owner deploys. Changes to the API's
+  environment or the volumes need a matching nixos-config PR merged together.
+- Since 2026-12-17 there is no NixOS module or Nix package any more (back from the devbox to
+  a container); see the specification's "Container auf dem Heimserver".
 
-## State (2026-12-15)
+## State (2026-12-17)
 
 - Specification steps 1–11 are done and deployed; since then: `auto` and `bypassPermissions`
   modes, sessions without sandbox, `/` autocomplete for slash commands, the file browser;
@@ -66,10 +68,12 @@ Instructions for Claude sessions working on this repository. What the app is and
   comments carry a marker, the owner's comments during a turn do not count); no
   Claude/Codex attribution in commits and PRs; looser session rules in `claude-md/`.
 - Since 2026-12-15: notifications only over Web Push (the second channel is removed).
-- Since 2026-12-17: the Desktop page (the devbox's xrdp desktop over VNC, window list) and
-  Claude in Chrome for every Claude Code session (`desktop.*` options of the module).
+- Since 2026-12-17: the Desktop page (an X desktop over VNC, window list) and Claude in
+  Chrome for every Claude Code session; the same day the app moved into a container on the
+  home server (one user with `sudo`, a `docker:dind` daemon for sessions, Claude in Chrome
+  through the bridge with `CHROME_BRIDGE=on`, no Desktop page there).
 - Deferred by the owner: **Rewind** (undo a turn with its file changes).
-- Open: previews of dev servers are built but off on the devbox (no preview domain yet; a
+- Open: previews of dev servers are built but off (no preview domain yet; a
   wildcard two labels below the app's domain needs Cloudflare's Advanced Certificate, or a
   separate domain); `/` autocomplete in the new-session form; whether a failed setup script of
   an added repository should notify; a real test with ChatGPT accounts; Codex threads started
