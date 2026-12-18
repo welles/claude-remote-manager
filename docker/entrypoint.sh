@@ -60,12 +60,16 @@ $run sh -eu -c '
       "$nix/bin/nix-store" --load-db < "$seed/db.dump"
     fi
   fi
-  # A profile without nix (empty volume, or removed by hand) gets the
-  # image'"'"'s Nix again; tools the user installed stay.
-  if [ ! -x "$profile/bin/nix" ]; then
-    mkdir -p "$(dirname "$profile")"
-    "$nix/bin/nix-env" --profile "$profile" -i "$nix" >/dev/null
-  fi
+  # The profile gets the image'"'"'s Nix when it has none (empty volume, or
+  # removed by hand) or an older one (a volume from an older image); tools
+  # the user installed stay.
+  case "$(readlink -f "$profile/bin/nix" 2>/dev/null || true)" in
+    "$nix"/*) ;;
+    *)
+      mkdir -p "$(dirname "$profile")"
+      "$nix/bin/nix-env" --profile "$profile" -i "$nix" >/dev/null
+      ;;
+  esac
   ln -sfn "$profile" "$HOME/.nix-profile"
 '
 
@@ -80,7 +84,7 @@ $run sh -eu -c '
 # --- Session instructions ----------------------------------------------------
 # The image's instructions, followed by the deployment's own (e.g. what the
 # server and its network are), when EXTRA_INSTRUCTIONS_FILE names a file.
-instructions=/etc/claude-remote-manager/CLAUDE.md
+instructions="${SESSION_INSTRUCTIONS_FILE:-/etc/claude-remote-manager/CLAUDE.md}"
 if [ -n "${EXTRA_INSTRUCTIONS_FILE:-}" ]; then
   [ -r "$EXTRA_INSTRUCTIONS_FILE" ] || fail "EXTRA_INSTRUCTIONS_FILE $EXTRA_INSTRUCTIONS_FILE is not readable"
   combined=/tmp/claude-remote-manager-instructions.md

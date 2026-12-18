@@ -21,7 +21,7 @@ async function bootstrap() {
   // to stop sessions and dev servers when the service stops.
   app.enableShutdownHooks();
   const port = process.env.PORT || 3000;
-  // All interfaces unless LISTEN_ADDRESS names one (the NixOS module sets it).
+  // All interfaces unless LISTEN_ADDRESS names one (the image sets 0.0.0.0).
   const address = process.env.LISTEN_ADDRESS?.trim();
   await (address ? app.listen(port, address) : app.listen(port));
   // Set when Nx waits for this server to be ready

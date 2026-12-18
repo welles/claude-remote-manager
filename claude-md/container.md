@@ -34,10 +34,15 @@ same repositories at the same time, in their own clones. These rules apply to al
   session's environment as files; their paths are in environment variables the environment
   names.
 - Docker: `docker`, `docker buildx` and `docker compose` talk to a Docker daemon of this
-  container's own (`DOCKER_HOST`), not the server's: the server's containers are out of reach.
-  `/data` and `/home/claude` have the same paths there, so bind mounts of your directories
-  work. Ports a container publishes are on the daemon's host name (`docker`), not on
-  `localhost`.
+  container's own (`DOCKER_HOST`, a Unix socket), not the server's, so the server's containers
+  are not in `docker ps`. That daemon is privileged: a container started with `--privileged`
+  or host mounts there can reach the server's disks and kernel. Never do that unless the user
+  asks for it. `/data` and `/home/claude` have the same paths there, so bind mounts of your
+  directories work. Containers run as root by default and leave root-owned files in bind
+  mounts, which the session manager cannot remove: run them with
+  `--user "$(id -u):$(id -g)"` where the image allows it, or `sudo chown -R claude:claude`
+  what they wrote. Ports a container publishes are on the daemon's address, not on
+  `localhost`. `/dev/kvm` is available for virtual machines (e.g. an Android emulator).
 
 ## Tools
 

@@ -61,8 +61,8 @@ export interface AppConfig {
   internalApiUrl: string;
   /**
    * File whose text is appended to Claude Code's system prompt in every
-   * session (`SESSION_INSTRUCTIONS_FILE`, the NixOS module's description of
-   * the machine); `null` for none.
+   * session (`SESSION_INSTRUCTIONS_FILE`, the image's description of the
+   * container); `null` for none.
    */
   sessionInstructionsFile: string | null;
   /**
@@ -214,8 +214,8 @@ export const APP_CONFIG = Symbol('APP_CONFIG');
 type Env = Record<string, string | undefined>;
 
 /**
- * Reads the configuration. The NixOS module sets the directories through
- * the environment. For local development the defaults keep the
+ * Reads the configuration. The image sets the directories through the
+ * environment. For local development the defaults keep the
  * database in the gitignored `data/` directory of this repository and the
  * session workspace (mirrors, session clones, scratch directories) outside
  * of it, so Claude never works inside this repository.

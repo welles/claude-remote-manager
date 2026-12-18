@@ -57,7 +57,8 @@ RUN apt-get update \
 # sudo without a password, as the owner's user has on a machine of their own.
 RUN groupmod -n "${USER_NAME}" -g "${USER_GID}" node \
     && usermod -l "${USER_NAME}" -u "${USER_UID}" -g "${USER_GID}" -d "/home/${USER_NAME}" -m -s /bin/bash node \
-    && echo "${USER_NAME} ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/${USER_NAME} \
+    && { echo "${USER_NAME} ALL=(ALL:ALL) NOPASSWD: ALL"; \
+         echo 'Defaults env_keep += "DOCKER_HOST"'; } > /etc/sudoers.d/${USER_NAME} \
     && chmod 0440 /etc/sudoers.d/${USER_NAME}
 
 # Nix, single-user, owned by the user, with flakes enabled. Its profile lives
@@ -65,16 +66,18 @@ RUN groupmod -n "${USER_NAME}" -g "${USER_GID}" node \
 # either can start empty: ~/.nix-profile is linked by the entrypoint.
 COPY docker/nix.conf /etc/nix/nix.conf
 RUN mkdir -m 0755 /nix && chown "${USER_UID}:${USER_GID}" /nix
+# HOME and USER only for this step, not as ENV of the image: a root
+# `docker exec` must get root's home, not write into the user's.
 USER ${USER_NAME}
-ENV USER=${USER_NAME} \
-    HOME=/home/${USER_NAME}
 WORKDIR /home/${USER_NAME}
-RUN curl -fsSL "https://releases.nixos.org/nix/nix-${NIX_VERSION}/install" -o /tmp/nix-install \
+RUN export HOME=/home/${USER_NAME} USER=${USER_NAME} \
+    && curl -fsSL "https://releases.nixos.org/nix/nix-${NIX_VERSION}/install" -o /tmp/nix-install \
     && sh /tmp/nix-install --no-daemon --no-channel-add --no-modify-profile \
     && rm /tmp/nix-install \
-    && nix="$(readlink -f "${HOME}/.nix-profile")" \
+    # The Nix package itself (not the installer's user environment).
+    && nix="$(dirname "$(dirname "$(readlink -f "${HOME}/.nix-profile/bin/nix")")")" \
     && mkdir -p /nix/var/nix/profiles/per-user/${USER_NAME} \
-    && "${nix}/bin/nix-env" --profile /nix/var/nix/profiles/per-user/${USER_NAME}/profile --set "${nix}" \
+    && "${nix}/bin/nix-env" --profile /nix/var/nix/profiles/per-user/${USER_NAME}/profile -i "${nix}" \
     && rm -rf "${HOME}/.nix-profile" "${HOME}/.local/state/nix" "${HOME}/.nix-defexpr" "${HOME}/.nix-channels" \
     && ln -s /nix/var/nix/profiles/per-user/${USER_NAME}/profile "${HOME}/.nix-profile" \
     && "${HOME}/.nix-profile/bin/nix" --version \
@@ -124,7 +127,6 @@ ENV NODE_ENV=production \
     PORT=8080 \
     LISTEN_ADDRESS=0.0.0.0 \
     WEB_ROOT=/app/public \
-    DATA_DIR=/data \
     DB_DIR=/data/db \
     WORKSPACE_DIR=/data/workspace \
     MEMORY_DIR=/data/memory \

@@ -8,7 +8,7 @@ import {
 
 /**
  * How the API starts processes. The API and everything a session runs
- * share the OS user (the NixOS service's user, or the developer), so
+ * share the OS user (the container's user `claude`, or the developer), so
  * sessions can do what that user can do in a terminal. Child processes
  * inherit the API's environment without the app's secrets; session
  * processes also without the API's own configuration, and with

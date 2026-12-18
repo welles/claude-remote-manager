@@ -1761,7 +1761,7 @@ its branches and tags, and points the existing session clones' `origin` there (s
 ### Adding repositories to a running session
 
 A session can get a further repository while it runs, so that Claude continues in the same
-conversation with both (e.g. a change to an app that also needs one in the machine's NixOS
+conversation with both (e.g. a change to an app that also needs one in the server's NixOS
 configuration). Two ways in:
 
 - **By the user**: "Add repository" in the session details (Repositories and pull requests),
@@ -2618,8 +2618,11 @@ The app runs as one container image (`Dockerfile`, published as
 `ghcr.io/welles/claude-remote-manager` by CI), next to a Docker daemon of its own (`docker:dind`).
 It is not a sandbox for the owner: sessions run as the container's user `claude`, the same
 user as the API, with passwordless `sudo` inside the container, the owner's `gh` login, the
-container's own SSH keys and the home network. The container is the boundary towards the
-server: the server's files, its Docker daemon and its containers are out of reach. The app
+container's own SSH keys and the home network. The container keeps sessions away from the
+server by default (its files, its Docker daemon and containers are not mounted), but it is
+no security boundary: the Docker daemon for sessions is privileged, and a container started
+there with `--privileged` or host mounts reaches the server's disks and kernel. The session
+instructions tell Claude not to do that unasked. The app
 adds the session management, per-session clones, PR automation, notifications, previews and
 the mobile UI.
 
@@ -2639,10 +2642,13 @@ services:
       CRM_GIT_AUTHOR_NAME: Jane Doe
       CRM_GIT_AUTHOR_EMAIL: jane@example.com
       CHROME_BRIDGE: 'on'
-      DOCKER_HOST: tcp://docker:2375
+      DOCKER_HOST: unix:///run/dind/docker.sock
     extra_hosts:
       # The server itself, e.g. for SSH from a session
       - host.docker.internal:host-gateway
+    devices:
+      # Optional: virtual machines in sessions (e.g. an Android emulator)
+      - /dev/kvm
     ports:
       # Loopback only: the tunnel (cloudflared on the host) reaches it here
       - 127.0.0.1:8080:8080/tcp
@@ -2650,6 +2656,7 @@ services:
       - ./data:/data:rw
       - ./home:/home/claude:rw
       - ./nix:/nix:rw
+      - dind-run:/run/dind:rw
     depends_on:
       docker:
         condition: service_healthy
@@ -2660,20 +2667,32 @@ services:
     privileged: true
     environment:
       DOCKER_TLS_CERTDIR: ''
-    command: ['--host=tcp://0.0.0.0:2375', '--tls=false']
+    # A Unix socket for the app's user (GID 1000) only, no TCP: containers
+    # this daemon runs cannot reach it. `dockerd` named explicitly: given
+    # only options, the image's entrypoint adds tcp://0.0.0.0:2375
+    command: ['dockerd', '--host=unix:///run/dind/docker.sock', '--group=1000']
     healthcheck:
-      test: ['CMD', 'docker', '-H', 'tcp://127.0.0.1:2375', 'info']
+      test: ['CMD', 'docker', '-H', 'unix:///run/dind/docker.sock', 'info']
     volumes:
       - ./docker:/var/lib/docker:rw
+      - dind-run:/run/dind:rw
       # The same paths as in the app's container, so that bind mounts of
       # session directories work
       - ./data:/data:rw
       - ./home:/home/claude:rw
+
+volumes:
+  dind-run:
 ```
 
-The daemon listens without TLS on the stack's own network: only the app's container (and the
-containers it starts) can reach it. Give the stack a network of its own and do not publish
-port 2375.
+The daemon listens only on a Unix socket in a volume the two containers share, owned by the
+app's group: not on TCP, where every container it runs could reach it over its bridge. Put
+`/var/lib/docker` on a file system that suits overlay2 and is not snapshotted (image layers
+churn); `docker info` in the app's container shows the storage driver.
+
+Containers on that daemon run as root by default; files they write into bind-mounted session
+directories belong to root, and the API (as `claude`) cannot remove them when a session
+ends. Sessions are told to run containers with `--user` or to `sudo chown` what they wrote.
 
 ### Volumes
 
@@ -2727,7 +2746,9 @@ session may do) followed by `claude-md/core.md` (the shared part), in
 session (`SESSION_INSTRUCTIONS_FILE`), on top of the user's own `CLAUDE.md` files.
 
 Requests from processes the API started (sessions, their tools and dev servers) are refused
-by the API (see [Authentication](#authentication)), also inside the container. Containers
+by the API (see [Authentication](#authentication)), also inside the container. There is no
+systemd cgroup: only the process tree counts, so a process that left it (a double fork that
+ends up under `tini`) is not recognised. Containers
 sessions start on the Docker daemon are other machines to the API: they need an Access token
 like any client.
 
@@ -2745,4 +2766,5 @@ no migration from the earlier NixOS service: start with empty volumes (the owner
 the health check, that the API runs as `claude`, passwordless `sudo`, the Nix profile in
 `/nix`, the tools (`claude`, `codex`, `gh`, `git`, `ssh`, `docker` with Buildx and Compose,
 `rg`, `jq`) and a writable workspace. Not covered: a real Claude login and turn, Cloudflare
-Access in front, the Docker daemon, Claude in Chrome, GitHub.
+Access in front, the Docker daemon (tested by hand with the example above), Claude in Chrome,
+GitHub.

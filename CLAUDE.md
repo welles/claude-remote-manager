@@ -50,7 +50,7 @@ Instructions for Claude sessions working on this repository. What the app is and
 - Since 2026-12-17 there is no NixOS module or Nix package any more (back from the devbox to
   a container); see the specification's "Container auf dem Heimserver".
 
-## State (2026-12-15)
+## State (2026-12-17)
 
 - Specification steps 1–11 are done and deployed; since then: `auto` and `bypassPermissions`
   modes, sessions without sandbox, `/` autocomplete for slash commands, the file browser;
@@ -67,8 +67,10 @@ Instructions for Claude sessions working on this repository. What the app is and
   comments carry a marker, the owner's comments during a turn do not count); no
   Claude/Codex attribution in commits and PRs; looser session rules in `claude-md/`.
 - Since 2026-12-15: notifications only over Web Push (the second channel is removed).
-- Since 2026-12-17: the Desktop page (the devbox's xrdp desktop over VNC, window list) and
-  Claude in Chrome for every Claude Code session (`desktop.*` options of the module).
+- Since 2026-12-17: the Desktop page (an X desktop over VNC, window list) and Claude in
+  Chrome for every Claude Code session; the same day the app moved into a container on the
+  home server (one user with `sudo`, a `docker:dind` daemon for sessions, Claude in Chrome
+  through the bridge with `CHROME_BRIDGE=on`, no Desktop page there).
 - Deferred by the owner: **Rewind** (undo a turn with its file changes).
 - Open: previews of dev servers are built but off on the devbox (no preview domain yet; a
   wildcard two labels below the app's domain needs Cloudflare's Advanced Certificate, or a
