@@ -109,7 +109,7 @@ describe('SessionView', () => {
     });
     await harness.fixture.whenStable();
     expect(text('status')).toBe('Running');
-    expect(text('usage')).toBe('1.5k tokens · $0.01 theoretical API cost');
+    expect(text('usage')).toBe('1.5k tokens · $0.01');
     expect(text('context')).toBe('1.5k / 200k · 0.8%');
     expect(element.querySelector('.user-message')?.textContent).toBe(
       'Reply with pong',
@@ -854,6 +854,10 @@ describe('SessionView', () => {
     );
     await harness.fixture.whenStable();
     expect(text('status')).toBe('Needs you');
+    expect(text('session-model')).toBe('Haiku 5');
+    // The model only resolves in the dialog.
+    expect(text('resolved-model')).toBeUndefined();
+    await openSettings(harness, element);
     expect(text('resolved-model')).toBe('claude-haiku-5');
     // The row says it waits; the card in the dock is the only other place.
     expect(text('permission-line')).toBeUndefined();
@@ -1585,6 +1589,7 @@ describe('SessionView', () => {
       expect(text('strip-engine')).toBe('Codex');
       expect(text('strip-settings')).toContain('Untrusted');
       expect(text('session-engine')).toContain('Codex');
+      await openSettings(harness, element);
       expect(text('mode-hint')).toContain('Codex asks');
       // Codex takes a new mode with its next turn.
       expect(text('mode-next-turn')).toContain('from the next turn');
@@ -1646,6 +1651,8 @@ describe('SessionView', () => {
     );
     await harness.fixture.whenStable();
     expect(text('strip-settings')).toContain('Ask (auto unavailable)');
+    expect(text('session-mode')).toBe('Ask (auto unavailable)');
+    await openSettings(harness, element);
     expect(text('mode-override')).toContain('In effect: Ask.');
     expect(text('mode-override')).toContain('not available');
 
@@ -1678,6 +1685,10 @@ describe('SessionView', () => {
       element.querySelector('[data-testid="strip-settings"]') as HTMLElement;
     expect(text('strip-settings')).toContain('Bypass (dangerous)');
     expect(chip().classList).toContain('tone-attention');
+    expect(
+      element.querySelector('[data-testid="session-mode"]')?.classList,
+    ).toContain('text-tertiary');
+    await openSettings(harness, element);
     const hint = element.querySelector('[data-testid="mode-hint"]');
     expect(hint?.classList).toContain('text-tertiary');
     expect(hint?.textContent).toContain('without asking');
@@ -1715,4 +1726,15 @@ function permissionResolvedEvent(): SessionEvent {
     mode: null,
     sessionAllow: { rules: ['Bash(rm:*)'], directories: [], mode: null },
   };
+}
+
+/** Opens the dialog with the session's settings (model, permissions, account). */
+async function openSettings(
+  harness: { fixture: { whenStable(): Promise<unknown> } },
+  element: HTMLElement,
+): Promise<void> {
+  element
+    .querySelector<HTMLButtonElement>('[data-testid="settings-edit"]')
+    ?.click();
+  await harness.fixture.whenStable();
 }

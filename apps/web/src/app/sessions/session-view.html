@@ -307,10 +307,7 @@
     </section>
     } @if (s.runningTasks?.length) {
     <section class="panel-section" id="details-background">
-      <app-background-tasks-panel
-        [sessionId]="s.id"
-        [tasks]="s.runningTasks"
-      />
+      <app-background-tasks-panel [sessionId]="s.id" [tasks]="s.runningTasks" />
     </section>
     }
     <section class="panel-section" id="details-git">
@@ -333,123 +330,79 @@
       />
     </section>
     }
-    <!-- Room for the floating labels and between field and hint. -->
-    <section
-      class="panel-section app-compact gap-4 [&>.app-section-label]:-mb-1!"
-      id="details-settings"
-    >
-      <h3 class="app-section-label">Settings</h3>
-      @if (engineLabel(); as label) {
-      <p
-        class="mt-1 mb-0 flex flex-wrap items-baseline gap-2"
-        data-testid="session-engine"
-      >
-        <span class="hint-text">Engine</span>{{ label }}
-      </p>
-      }
-      <mat-form-field appearance="outline" subscriptSizing="dynamic">
-        <mat-label>Model</mat-label>
-        <mat-select
-          [value]="normalizeModel(s.model) ?? ''"
-          (selectionChange)="configure({ model: $event.value })"
+    <section class="panel-section" id="details-settings">
+      <div class="-my-2 flex items-center gap-2">
+        <h3 class="app-section-label m-0! flex-1">Settings</h3>
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label="Change the session's settings"
+          title="Change the session's settings"
+          (click)="openSettings()"
           [disabled]="!connected() || s.status === 'preparing'"
-          data-testid="model-select"
+          data-testid="settings-edit"
         >
-          @for (option of modelOptions(); track option.value) {
-          <mat-option [value]="option.value ?? ''" [title]="option.description"
-            >{{ option.label }}</mat-option
+          <app-icon name="edit" />
+        </button>
+      </div>
+      <dl class="setting-rows" data-testid="session-settings">
+        @if (engineLabel(); as label) {
+        <dt>Engine</dt>
+        <dd data-testid="session-engine">{{ label }}</dd>
+        }
+        <dt>Model</dt>
+        <dd data-testid="session-model" [title]="resolvedModel() ?? ''">
+          <span
+            [class.override-mark]="!!modelOverride()"
+            [title]="modelOverride() ? 'Chosen for this session; default: ' + modelOverride() : ''"
+            data-testid="model-override"
+            >{{ modelName() }}</span
+          >
+        </dd>
+        <dt>Permissions</dt>
+        <dd
+          [class.text-tertiary]="dangerousModes.includes(s.permissionModeOverride?.mode ?? s.permissionMode) || !!s.permissionModeOverride"
+          [title]="s.permissionModeOverride ? overrideInfo[s.permissionModeOverride.reason].description : modeInfo[s.permissionMode].description"
+          data-testid="session-mode"
+        >
+          {{ modeName() }}
+        </dd>
+        @if (accounts().length > 1) {
+        <dt>Account</dt>
+        <dd data-testid="session-account">
+          <span
+            [class.override-mark]="!!accountOverride()"
+            [title]="accountOverride() ? 'Chosen for this session; default: ' + accountOverride() : ''"
+            data-testid="account-override"
+            >{{ sessionAccount()?.name }}</span
+          >@if (sessionAccount()?.loggedIn === false) {<span class="text-error">
+            (logged out)</span
+          >}
+        </dd>
+        } @if (s.environment; as environment) {
+        <dt>Environment</dt>
+        <dd data-testid="session-environment">
+          <a
+            routerLink="/environments"
+            [queryParams]="{ id: environment.id }"
+            data-testid="session-environment-link"
+            >{{ environment.name }}</a
+          >
+          @if (environment.setupStatus && environment.setupStatus !== 'none' &&
+          environment.setupStatus !== 'succeeded') {
+          <span
+            class="badge ml-1"
+            [class.tone-error]="environment.setupStatus === 'failed' || environment.setupStatus === 'timed_out'"
+            data-testid="session-environment-setup"
+            >setup {{ environment.setupStatus.replace('_', ' ') }}</span
           >
           }
-        </mat-select>
-        @if (resolvedModel(); as resolved) {
-        <mat-hint data-testid="resolved-model">{{ resolved }}</mat-hint>
+        </dd>
         }
-      </mat-form-field>
-      <mat-form-field appearance="outline" subscriptSizing="dynamic">
-        <mat-label>Permissions</mat-label>
-        <mat-select
-          [value]="s.permissionMode"
-          (selectionChange)="configure({ permissionMode: $event.value })"
-          [disabled]="!connected() || s.status === 'preparing'"
-          data-testid="mode-select"
-        >
-          @for (mode of modes(); track mode) {
-          <mat-option
-            [value]="mode"
-            [title]="modeInfo[mode].description"
-            [style.--mat-option-label-text-color]="
-              dangerousModes.includes(mode) ? 'var(--mat-sys-tertiary)' : null
-            "
-            >{{ modeInfo[mode].label }}</mat-option
-          >
-          }
-        </mat-select>
-        @if (s.permissionModeOverride; as override) {
-        <mat-hint class="text-tertiary" data-testid="mode-override"
-          >In effect: {{ modeInfo[override.mode].label }}. {{
-          overrideInfo[override.reason].description }}</mat-hint
-        >
-        } @else {
-        <mat-hint
-          [class.text-tertiary]="dangerousModes.includes(s.permissionMode)"
-          data-testid="mode-hint"
-          >{{ modeInfo[s.permissionMode].description }}@if (s.engine ===
-          'codex') {
-          <span data-testid="mode-next-turn">
-            A change applies from the next turn.</span
-          >
-          }</mat-hint
-        >
-        }
-      </mat-form-field>
-      @if (accounts().length > 1) {
-      <mat-form-field appearance="outline" subscriptSizing="dynamic">
-        <mat-label>Account</mat-label>
-        <mat-select
-          [value]="sessionAccount()?.id ?? ''"
-          (selectionChange)="configure({ accountId: $event.value })"
-          [disabled]="!connected() || s.status === 'preparing'"
-          data-testid="account-select"
-        >
-          @for (account of accounts(); track account.id) {
-          <mat-option [value]="account.id"
-            >{{ account.name }}{{ account.loggedIn === false ? ' (logged out)' :
-            '' }}</mat-option
-          >
-          }
-        </mat-select>
-        <mat-hint data-testid="account-hint"
-          >A switch takes effect after the running turn; the conversation
-          continues.</mat-hint
-        >
-      </mat-form-field>
-      } @if (s.environment; as environment) {
-      <p
-        class="mt-1 mb-0 flex flex-wrap items-baseline gap-2 wrap-anywhere"
-        data-testid="session-environment"
-      >
-        <span class="hint-text">Environment</span>
-        <a
-          routerLink="/environments"
-          [queryParams]="{ id: environment.id }"
-          data-testid="session-environment-link"
-          >{{ environment.name }}</a
-        >
-        @if (environment.setupStatus && environment.setupStatus !== 'none' &&
-        environment.setupStatus !== 'succeeded') {
-        <span
-          class="badge"
-          [class.tone-error]="environment.setupStatus === 'failed' || environment.setupStatus === 'timed_out'"
-          data-testid="session-environment-setup"
-          >setup {{ environment.setupStatus.replace('_', ' ') }}</span
-        >
-        }
-      </p>
-      }
+      </dl>
     </section>
     @if (hasRepositories()) {
-    <section class="panel-section app-compact" id="details-review">
-      <h3 class="app-section-label">Independent review</h3>
+    <section class="panel-section" id="details-review">
       <app-session-review-panel
         [session]="s"
         [enabled]="connected()"
@@ -462,16 +415,10 @@
       <p
         class="m-0 type-body-medium"
         data-testid="usage"
-        title="Input {{ s.usage.inputTokens }} · Output {{ s.usage.outputTokens }} · Cache write {{ s.usage.cacheCreationInputTokens }} · Cache read {{ s.usage.cacheReadInputTokens }}"
+        title="In {{ formatTokens(s.usage.inputTokens) }} · Out {{ formatTokens(s.usage.outputTokens) }} · Cache write {{ formatTokens(s.usage.cacheCreationInputTokens) }} · Cache read {{ formatTokens(s.usage.cacheReadInputTokens) }}. The cost is theoretical: what the tokens would cost at API prices."
       >
         {{ formatTokens(totalTokens(s.usage)) }} tokens · {{
-        formatCost(s.usage.costUsd) }} theoretical API cost
-      </p>
-      <p class="hint-text">
-        In {{ formatTokens(s.usage.inputTokens) }} · Out {{
-        formatTokens(s.usage.outputTokens) }} · Cache write {{
-        formatTokens(s.usage.cacheCreationInputTokens) }} · Cache read {{
-        formatTokens(s.usage.cacheReadInputTokens) }}
+        formatCost(s.usage.costUsd) }}
       </p>
     </section>
     @if (panelOpen() || docked()) {
@@ -550,6 +497,104 @@
   [engine]="engine()"
   (deleted)="toList()"
 />
+<app-dialog
+  heading="Session settings"
+  testId="settings-dialog"
+  (closed)="settingsOpen.set(false)"
+>
+  @if (settingsOpen()) {
+  <!-- Room for the floating labels and between field and hint. -->
+  <div class="app-compact flex flex-col gap-4 pt-2">
+    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+      <mat-label>Model</mat-label>
+      <mat-select
+        [value]="normalizeModel(s.model) ?? ''"
+        (selectionChange)="configure({ model: $event.value })"
+        [disabled]="!connected() || s.status === 'preparing'"
+        data-testid="model-select"
+      >
+        @for (option of modelOptions(); track option.value) {
+        <mat-option [value]="option.value ?? ''" [title]="option.description"
+          >{{ option.label }}</mat-option
+        >
+        }
+      </mat-select>
+      @if (resolvedModel(); as resolved) {
+      <mat-hint data-testid="resolved-model">{{ resolved }}</mat-hint>
+      }
+    </mat-form-field>
+    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+      <mat-label>Permissions</mat-label>
+      <mat-select
+        [value]="s.permissionMode"
+        (selectionChange)="configure({ permissionMode: $event.value })"
+        [disabled]="!connected() || s.status === 'preparing'"
+        data-testid="mode-select"
+      >
+        @for (mode of modes(); track mode) {
+        <mat-option
+          [value]="mode"
+          [title]="modeInfo[mode].description"
+          [style.--mat-option-label-text-color]="
+            dangerousModes.includes(mode) ? 'var(--mat-sys-tertiary)' : null
+          "
+          >{{ modeInfo[mode].label }}</mat-option
+        >
+        }
+      </mat-select>
+      @if (s.permissionModeOverride; as override) {
+      <mat-hint class="text-tertiary" data-testid="mode-override"
+        >In effect: {{ modeInfo[override.mode].label }}. {{
+        overrideInfo[override.reason].description }}</mat-hint
+      >
+      } @else {
+      <mat-hint
+        [class.text-tertiary]="dangerousModes.includes(s.permissionMode)"
+        data-testid="mode-hint"
+        >{{ modeInfo[s.permissionMode].description }}@if (s.engine === 'codex')
+        {
+        <span data-testid="mode-next-turn">
+          A change applies from the next turn.</span
+        >
+        }</mat-hint
+      >
+      }
+    </mat-form-field>
+    @if (accounts().length > 1) {
+    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+      <mat-label>Account</mat-label>
+      <mat-select
+        [value]="sessionAccount()?.id ?? ''"
+        (selectionChange)="configure({ accountId: $event.value })"
+        [disabled]="!connected() || s.status === 'preparing'"
+        data-testid="account-select"
+      >
+        @for (account of accounts(); track account.id) {
+        <mat-option [value]="account.id"
+          >{{ account.name }}{{ account.isDefault ? ' (default)' : '' }}{{
+          account.loggedIn === false ? ' (logged out)' : '' }}</mat-option
+        >
+        }
+      </mat-select>
+      <mat-hint data-testid="account-hint"
+        >A switch takes effect after the running turn; the conversation
+        continues.</mat-hint
+      >
+    </mat-form-field>
+    }
+  </div>
+  }
+  <div dialog-actions>
+    <button
+      matButton="filled"
+      type="button"
+      (click)="settingsDialog()?.close()"
+      data-testid="settings-done"
+    >
+      Done
+    </button>
+  </div>
+</app-dialog>
 } @if (viewing(); as file) {
 <app-file-viewer [file]="file" (closed)="viewing.set(null)" />
 } @if (embedded(); as preview) {

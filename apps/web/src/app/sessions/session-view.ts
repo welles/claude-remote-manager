@@ -1,6 +1,7 @@
 import { SessionReviewPanel } from '../reviews/session-review-panel';
 import { AppDatePipe, formatClock } from '../ui/dates';
 import { AppBanner } from '../ui/banner';
+import { AppDialog } from '../ui/dialog';
 import { AppIcon } from '../ui/icon';
 import { AppPageBar } from '../ui/page-bar';
 import { StatusBadge } from '../ui/status-badge';
@@ -102,6 +103,7 @@ const MENTION_TOKEN = /^@(?:"[^"\n]{1,4096}"|[^\s"]{1,4096})$/;
   imports: [
     AddRepository,
     AdditionBanners,
+    AppDialog,
     AppSidePanel,
     PaneResizer,
     SessionConversation,
@@ -210,6 +212,9 @@ export class SessionView implements OnInit {
   private readonly panel = viewChild(AppSidePanel);
   protected readonly cleanupDialog = viewChild(CleanupDialog);
   protected readonly deleteDialog = viewChild(DeleteSessionDialog);
+  protected readonly settingsDialog = viewChild(AppDialog);
+  /** The settings dialog is open (its fields render only then). */
+  protected readonly settingsOpen = signal(false);
 
   protected readonly sessionId = signal('');
   protected readonly session = signal<SessionDto | null>(null);
@@ -285,6 +290,21 @@ export class SessionView implements OnInit {
       this.session()?.model ?? null,
     ),
   );
+  /** The default model's name, when the session chose another one. */
+  protected readonly modelOverride = computed(() =>
+    normalizeModel(this.session()?.model ?? null) === null
+      ? null
+      : modelLabel(this.modelOptions(), null),
+  );
+  /** The default account's name, when the session uses another one. */
+  protected readonly accountOverride = computed(() => {
+    this.accountsStore.accounts();
+    const fallback = this.accountsStore.defaultOf(this.provider());
+    const account = this.sessionAccount();
+    return fallback && account && account.id !== fallback.id
+      ? fallback.name
+      : null;
+  });
   /** Model the session's choice currently resolves to, when known. */
   protected readonly resolvedModel = computed(() => {
     const model = normalizeModel(this.session()?.model ?? null);
@@ -653,6 +673,11 @@ export class SessionView implements OnInit {
     afterNextRender(() => this.composer()?.focus(), {
       injector: this.injector,
     });
+  }
+
+  protected openSettings(): void {
+    this.settingsOpen.set(true);
+    this.settingsDialog()?.open();
   }
 
   /**
