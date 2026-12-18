@@ -351,13 +351,13 @@
         <dd data-testid="session-engine">{{ label }}</dd>
         }
         <dt>Model</dt>
-        <dd data-testid="session-model" [title]="resolvedModel() ?? ''">
-          <span
-            [class.override-mark]="!!modelOverride()"
-            [title]="modelOverride() ? 'Chosen for this session; default: ' + modelOverride() : ''"
+        <dd data-testid="session-model">
+          <app-setting-value
+            [value]="modelName()"
+            [fallback]="modelOverride()"
+            [hint]="resolvedModel()"
             data-testid="model-override"
-            >{{ modelName() }}</span
-          >
+          />
         </dd>
         <dt>Permissions</dt>
         <dd
@@ -370,12 +370,13 @@
         @if (accounts().length > 1) {
         <dt>Account</dt>
         <dd data-testid="session-account">
-          <span
-            [class.override-mark]="!!accountOverride()"
-            [title]="accountOverride() ? 'Chosen for this session; default: ' + accountOverride() : ''"
+          <app-setting-value
+            [value]="sessionAccount()?.name ?? ''"
+            [fallback]="accountOverride()"
             data-testid="account-override"
-            >{{ sessionAccount()?.name }}</span
-          >@if (sessionAccount()?.loggedIn === false) {<span class="text-error">
+          />@if (sessionAccount()?.loggedIn === false) {<span
+            class="text-error"
+          >
             (logged out)</span
           >}
         </dd>
@@ -571,8 +572,9 @@
       >
         @for (account of accounts(); track account.id) {
         <mat-option [value]="account.id"
-          >{{ account.name }}{{ account.isDefault ? ' (default)' : '' }}{{
-          account.loggedIn === false ? ' (logged out)' : '' }}</mat-option
+          >{{ account.name }}{{ account.id === defaultAccountId() ? ' (default)'
+          : '' }}{{ account.loggedIn === false ? ' (logged out)' : ''
+          }}</mat-option
         >
         }
       </mat-select>
