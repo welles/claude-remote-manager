@@ -830,7 +830,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     return {
       chromeAccountId:
         this.providerOf(record) === 'claude'
-          ? this.live.get(record.id)?.accountId || null
+          ? this.processAccountOf(record.id)
           : null,
       chromeBrowser: this.chromeBrowsers?.forSession(record.id) ?? null,
     };
@@ -846,9 +846,16 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     if (!record || this.providerOf(record) !== 'claude') {
       return null;
     }
-    return (
-      this.live.get(sessionId)?.accountId || this.accountOf(record) || null
-    );
+    return this.processAccountOf(sessionId) ?? (this.accountOf(record) || null);
+  }
+
+  /**
+   * The account of the session's process while one runs or starts
+   * (`live.accountId` keeps the last one's after it ended).
+   */
+  private processAccountOf(sessionId: string): string | null {
+    const live = this.live.get(sessionId);
+    return live && (live.run || live.launching) ? live.accountId || null : null;
   }
 
   /**
