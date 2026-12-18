@@ -683,6 +683,70 @@ describe('NewSessionForm', () => {
     });
   });
 
+  describe('the choice without an account of its own', () => {
+    const exhausted = (id: string) => ({
+      accountId: id,
+      windows: [
+        {
+          type: 'five_hour',
+          label: null,
+          status: null,
+          utilization: 100,
+          resetsAt: new Date(Date.now() + 3_600_000).toISOString(),
+          source: 'usage' as const,
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+      subscriptionType: null,
+      updatedAt: null,
+    });
+    const label = async (accounts: AccountDto[]) => {
+      const { form } = await render([], [], { accounts });
+      return (
+        form as unknown as { automaticAccount(): { label: string } }
+      ).automaticAccount().label;
+    };
+    const work = (overrides: Partial<AccountDto> = {}) =>
+      accountDto({
+        id: 'a1',
+        name: 'Work',
+        isDefault: false,
+        position: 1,
+        ...overrides,
+      });
+
+    it('names the next account while the default is logged out', async () => {
+      expect(await label([accountDto({ loggedIn: false }), work()])).toBe(
+        'Default (Work; Claude logged out)',
+      );
+    });
+
+    it('names the next account whose limit is not used up when all are at the threshold', async () => {
+      // Nobody is blocked while no account is below the threshold.
+      expect(
+        await label([
+          accountDto({ limits: exhausted('main') }),
+          work({ limits: exhausted('a1') }),
+          accountDto({
+            id: 'a2',
+            name: 'Spare',
+            isDefault: false,
+            position: 2,
+          }),
+        ]),
+      ).toBe('Default (Spare; Claude limit reached)');
+    });
+
+    it('keeps the default when no other account can stand in', async () => {
+      expect(
+        await label([
+          accountDto({ limits: exhausted('main') }),
+          work({ loggedIn: false }),
+        ]),
+      ).toBe('Default (Claude)');
+    });
+  });
+
   it("names the account that stands in for the environment's account near its limit", async () => {
     const { fixture, element } = await render(
       [],
