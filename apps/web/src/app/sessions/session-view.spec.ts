@@ -854,7 +854,15 @@ describe('SessionView', () => {
     );
     await harness.fixture.whenStable();
     expect(text('status')).toBe('Needs you');
-    expect(text('session-model')).toBe('Haiku 5');
+    // The session chose Haiku: a dot names the default.
+    const model = element.querySelector(
+      '[data-testid="session-model"] [data-setting-value]',
+    );
+    expect(model?.textContent?.trim()).toBe('Haiku 5');
+    expect(model?.classList).toContain('override-mark');
+    expect(model?.getAttribute('title')).toBe(
+      'claude-haiku-5\nChosen for this session; default: Default',
+    );
     // The model only resolves in the dialog.
     expect(text('resolved-model')).toBeUndefined();
     await openSettings(harness, element);
@@ -1627,6 +1635,12 @@ describe('SessionView', () => {
         'a1',
       ]);
       expect(view.sessionAccount()?.id).toBe('a1');
+      // Not the default account: a dot names it.
+      const account = element.querySelector(
+        '[data-testid="session-account"] [data-setting-value]',
+      );
+      expect(account?.classList).toContain('override-mark');
+      expect(account?.getAttribute('title')).toContain('default: ');
     });
 
     it('names Claude Code when the server has several engines', async () => {

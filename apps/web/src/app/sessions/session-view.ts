@@ -2,6 +2,7 @@ import { SessionReviewPanel } from '../reviews/session-review-panel';
 import { AppDatePipe, formatClock } from '../ui/dates';
 import { AppBanner } from '../ui/banner';
 import { AppDialog } from '../ui/dialog';
+import { SettingValue } from '../ui/setting-value';
 import { AppIcon } from '../ui/icon';
 import { AppPageBar } from '../ui/page-bar';
 import { StatusBadge } from '../ui/status-badge';
@@ -104,6 +105,7 @@ const MENTION_TOKEN = /^@(?:"[^"\n]{1,4096}"|[^\s"]{1,4096})$/;
     AddRepository,
     AdditionBanners,
     AppDialog,
+    SettingValue,
     AppSidePanel,
     PaneResizer,
     SessionConversation,
@@ -296,6 +298,11 @@ export class SessionView implements OnInit {
       ? null
       : modelLabel(this.modelOptions(), null),
   );
+  /** The provider's default account (for the account choice). */
+  protected readonly defaultAccountId = computed(() => {
+    this.accountsStore.accounts();
+    return this.accountsStore.defaultOf(this.provider())?.id ?? null;
+  });
   /** The default account's name, when the session uses another one. */
   protected readonly accountOverride = computed(() => {
     this.accountsStore.accounts();

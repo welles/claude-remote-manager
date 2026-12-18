@@ -18,7 +18,7 @@ import { AppIcon } from './icon';
  * scrolling: full screen on phones, a drawer on desktops, or, when
  * `docked`, a permanent column of the page (no close button). Its content
  * stays in the page while closed (hidden), so it keeps its state. Esc
- * closes it; opening moves the focus to its title. Actions for the header
+ * closes it (not when it closes a dialog in the panel); opening moves the focus to its title. Actions for the header
  * go into an element with `panel-actions`; an element with `panel-edge`
  * (a resize handle) is placed outside the scrolling body.
  */
@@ -32,7 +32,7 @@ import { AppIcon } from './icon';
     '[attr.role]': 'docked() ? "complementary" : "dialog"',
     '[attr.aria-modal]': 'open() && !docked() ? "true" : null',
     '[attr.aria-labelledby]': 'titleId',
-    '(keydown.escape)': 'close()',
+    '(keydown.escape)': 'escape($event)',
   },
   template: `
     <header
@@ -98,6 +98,13 @@ export class AppSidePanel {
         });
       }
     });
+  }
+
+  /** Esc closes the panel, unless it closes a dialog opened in it. */
+  protected escape(event: Event): void {
+    if (!(event.target as Element | null)?.closest?.('dialog[open]')) {
+      this.close();
+    }
   }
 
   close(): void {

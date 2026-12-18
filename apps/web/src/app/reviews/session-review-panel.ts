@@ -31,6 +31,7 @@ import { ModelsStore } from '../sessions/models-store';
 import { agentName, engineOf, EnginesStore } from '../engines/engines-store';
 import { AppDialog } from '../ui/dialog';
 import { AppIcon } from '../ui/icon';
+import { SettingValue } from '../ui/setting-value';
 import { Toasts } from '../ui/toasts';
 import {
   EFFORT_LABELS,
@@ -55,6 +56,7 @@ import { ReviewDefaultsState, ReviewsApi } from './reviews-api';
   imports: [
     AppDialog,
     AppIcon,
+    SettingValue,
     MatButtonModule,
     MatFormFieldModule,
     MatSelectModule,
@@ -79,24 +81,18 @@ import { ReviewDefaultsState, ReviewsApi } from './reviews-api';
     <dl class="setting-rows" data-testid="review-settings">
       <dt>Starts</dt>
       <dd data-testid="review-mode">
-        <span
-          [class.override-mark]="modeOverridden()"
-          [title]="
-            modeOverridden() ? overrideText(modeLabels[defaultMode].label) : ''
-          "
-          >{{ modeLabels[review?.mode ?? defaultMode].label }}</span
-        >
+        <app-setting-value
+          [value]="modeLabels[review?.mode ?? defaultMode].label"
+          [fallback]="modeOverridden() ? modeLabels[defaultMode].label : null"
+        />
       </dd>
       <dt>Reviewer</dt>
       <dd data-testid="review-reviewer">
-        <span
-          [class.override-mark]="!!reviewerOverride()"
-          [title]="
-            reviewerOverride() ? overrideText(reviewerOverride() ?? '') : ''
-          "
+        <app-setting-value
+          [value]="reviewer()"
+          [fallback]="reviewerOverride()"
           data-testid="reviewer-override"
-          >{{ reviewer() }}</span
-        >
+        />
       </dd>
     </dl>
     @if (fallback(); as text) {
@@ -305,19 +301,16 @@ export class SessionReviewPanel implements OnInit {
       effort ? reviewEffortFor(this.engine(), effort) : this.defaultEffort(),
     );
   });
-  /** The app's default reviewer, when the session chose another one. */
+  /** The app's default reviewer, when the session's differs from it. */
   protected readonly reviewerOverride = computed(() => {
-    const review = this.session().review;
-    if (!review?.engine && !this.sessionModel() && !review?.effort) {
-      return null;
-    }
     const engine = this.defaultEngine();
     const defaults = this.defaults();
-    return this.describe(
+    const fallback = this.describe(
       engine,
       defaults ? reviewDefaultModel(defaults, engine) : null,
       reviewEffortFor(engine, defaults?.effort ?? 'high'),
     );
+    return fallback === this.reviewer() ? null : fallback;
   });
 
   private describe(
@@ -325,9 +318,17 @@ export class SessionReviewPanel implements OnInit {
     model: string | null,
     effort: ReviewEffort,
   ): string {
+    // The model in the terms of its own engine.
+    const label =
+      engine === this.engine()
+        ? this.modelLabel(model)
+        : reviewModelLabel(
+            reviewModelOptions(this.models.models(engine), model, engine),
+            model,
+          );
     return [
       ...(this.several() ? [this.engineLabels[engine]] : []),
-      this.modelLabel(model),
+      label,
       this.effortLabels[effort],
     ].join(' · ');
   }
@@ -337,10 +338,6 @@ export class SessionReviewPanel implements OnInit {
     const mode = this.session().review?.mode;
     return !!mode && mode !== DEFAULT_REVIEW_MODE;
   });
-
-  protected overrideText(fallback: string): string {
-    return `Chosen for this session; default: ${fallback}`;
-  }
 
   protected openSettings(): void {
     this.settingsOpen.set(true);
@@ -411,6 +408,8 @@ export class SessionReviewPanel implements OnInit {
   constructor() {
     // The models of the reviewer's engine (each list loads once).
     effect(() => this.models.load(this.engine()));
+    // And those of the default reviewer's engine, for its name.
+    effect(() => this.models.load(this.defaultEngine()));
   }
 
   protected readonly reviewable = computed(() => {
