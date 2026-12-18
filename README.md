@@ -360,8 +360,10 @@ browser ──REST /api/sessions──▶ SessionsController ─┐
   task ended meanwhile). Claude Code reports the stopped task to Claude, which may go on by
   itself. Descriptions are masked like the log; a task's own tasks follow it; the list is
   empty while the process closes. The strip's chip is left out while the state chip already
-  names the tasks ("2 background tasks"), which then leads to them. Codex reports no
-  background tasks.
+  names the tasks ("2 background tasks"), which then leads to them. Each task takes one
+  monospace line (the description truncated, its age beside it); a tap expands it to the full
+  description with kind, "watcher" and "since", and a tooltip shows the same on hover. Codex
+  reports no background tasks.
 - Approvals: see [Approval requests](#approval-requests).
 - Model and permission mode: chosen when the session is created and switchable at any time
   (`PATCH /api/sessions/:id` or the `session.update` frame): a running process switches right
