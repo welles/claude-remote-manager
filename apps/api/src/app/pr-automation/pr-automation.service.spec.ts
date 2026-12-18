@@ -4305,10 +4305,34 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
           pullRequestDto({ ...record(pull), state: 'closed' }).mergeCi,
         ).toBeNull();
 
+        // Decided while checks still ran: re-read until they settled.
+        harness.sessions.updatePullRequest(pull.id, { mergeCiState: 'none' });
+        checksView.storeMergeCommit(
+          pull.id,
+          mergeSha,
+          [{ ...passed, status: 'in_progress', conclusion: null }],
+          new Date(),
+        );
+        harness.github.checkRuns.set(mergeSha, [run('completed', 'success')]);
+        await checksView.poll();
+        expect(record(pull).checks?.checks).toMatchObject([
+          { name: 'deploy', state: 'success' },
+        ]);
+        // Settled and decided: no more reads.
+        harness.github.checkRuns.set(mergeSha, [run('in_progress')]);
+        await checksView.poll();
+        const settled = record(pull).checks;
+        expect(settled?.checks).toMatchObject([
+          { name: 'deploy', state: 'success' },
+        ]);
+
         // Autoclose off: no longer watched, nothing stored any more.
+        harness.sessions.updatePullRequest(pull.id, {
+          mergeCiState: 'waiting',
+        });
         automation.updateAutoclose(session.id, { autoclose: false });
         checksView.storeMergeCommit(pull.id, mergeSha, [passed], new Date());
-        expect(record(pull).checks).toEqual(stored);
+        expect(record(pull).checks).toEqual(settled);
         expect(pullRequestDto(record(pull)).mergeCi).toBeNull();
       } finally {
         checksView.onModuleDestroy();
