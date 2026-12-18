@@ -2650,6 +2650,10 @@ services:
     devices:
       # Optional: virtual machines in sessions (e.g. an Android emulator)
       - /dev/kvm
+    security_opt:
+      # User namespaces for Codex's sandbox (the Codex reviewer); Docker's
+      # default seccomp profile forbids them
+      - seccomp=unconfined
     ports:
       # Loopback only: the tunnel (cloudflared on the host) reaches it here
       - 127.0.0.1:8080:8080/tcp
@@ -2701,7 +2705,8 @@ ends. Sessions are told to run containers with `--user` or to `sudo chown` what 
   `memory/`, `workspace/` (`repos/` mirrors, `sessions/` clones, `scratch/`; one file system).
 - `/home/claude`: the user's home: `~/.claude` (Claude Code's login, further accounts in
   `crm-accounts/`), `~/.codex`, `~/.ssh`, `~/.config/gh` (gh's login), `~/.gitconfig`.
-- `/nix`: the Nix store and the user's profile (`~/.nix-profile` points there).
+- `/nix`: the Nix store, the image's Nix (profile `default`, set by the entrypoint) and the
+  user's own profile (`~/.nix-profile` points there; `nix profile add` installs into it).
 
 The entrypoint starts as root, gives the three volumes to `claude` where their top directory
 has another owner (first start on empty bind mounts), seeds an empty `/nix` from the image
@@ -2717,7 +2722,8 @@ All as `claude` in the container (`docker exec -it -u claude <container> bash`):
    Settings → Accounts). Further accounts are added in the web app. Claude in Chrome needs
    these subscription logins; a `claude setup-token` token keeps it off.
 2. **GitHub**: `gh auth login --insecure-storage` (there is no keyring) with the `repo`,
-   `workflow` and `read:org` scopes; the Settings page names missing ones.
+   `workflow` and `read:org` scopes; the Settings page names missing ones. `gh auth setup-git`
+   lets git in sessions use that login for HTTPS.
 3. **SSH**: `ssh-keygen -t ed25519`, then add `~/.ssh/id_ed25519.pub` to GitHub and the devices
    sessions should reach. Keys only some sessions need (e.g. for the server itself) go into an
    [environment](#environments) as secret files instead.
@@ -2735,7 +2741,7 @@ connected browser the session runs as usual and Claude says that Chrome is not r
 
 Sessions get the container's environment without the app's own configuration (`NODE_ENV`,
 `PORT`, the data directories, `GH_EXECUTABLE`, `WEB_ROOT`, the app's secrets `CRM_SECRET_*`,
-…): `HOME=/home/claude`, `PATH` with `~/.nix-profile/bin` first, `LANG`, `TZ`, the CA bundle
+…): `HOME=/home/claude`, `PATH` with `~/.nix-profile/bin` and the image's Nix first, `LANG`, `TZ`, the CA bundle
 (`SSL_CERT_FILE`, `NIX_SSL_CERT_FILE`), `DISABLE_AUTOUPDATER` and `DOCKER_HOST`. Claude Code
 and git use `~/.claude` and `~/.gitconfig`; the API's own git commands on mirrors use the
 owner's GitHub token (from `gh auth token`) and `/data/git/gitconfig`, so the user's URL
@@ -2750,7 +2756,9 @@ deployment adds its own part (the server, its network, where published Docker po
 `SESSION_INSTRUCTIONS_FILE` at the result, `/tmp/claude-remote-manager-instructions.md`.
 
 Run `docker exec` as `-u claude`: as root, `nix`, `claude`, `gh` or `ssh-keygen` leave
-root-owned files in `/nix` or the home volume that the app's user cannot change.
+root-owned files in `/nix` or the home volume that the app's user cannot change. A
+`docker exec` shell has the app's environment, not a session's (`NODE_ENV=production`, so
+`npm ci` there skips devDependencies).
 
 Requests from processes the API started (sessions, their tools and dev servers) are refused
 by the API (see [Authentication](#authentication)), also inside the container. There is no

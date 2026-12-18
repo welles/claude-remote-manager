@@ -45,6 +45,8 @@ in_container() {
 }
 in_container sudo -n true || fail 'sudo needs a password'
 in_container nix --version >/dev/null || fail 'nix does not run'
+in_container sh -c 'test "$(command -v nix)" = /nix/var/nix/profiles/default/bin/nix' \
+  || fail 'nix is not the image'"'"'s profile "default"'
 in_container sh -c 'test "$(readlink ~/.nix-profile)" = /nix/var/nix/profiles/per-user/claude/profile' \
   || fail '~/.nix-profile does not point to the profile in /nix'
 for tool in claude codex gh git docker rg jq; do

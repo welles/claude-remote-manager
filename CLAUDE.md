@@ -43,7 +43,8 @@ Instructions for Claude sessions working on this repository. What the app is and
 - Runs as the container image (`Dockerfile`, `ghcr.io/welles/claude-remote-manager`) in the
   Docker Compose stack `claude_remote_manager` on the owner's home server, next to a `docker:dind`
   daemon for sessions, behind a Cloudflare Tunnel and Access. One user `claude` runs the API and
-  the sessions, with `sudo` inside the container; the container is the boundary. The stack is
+  the sessions, with `sudo` inside the container; the container keeps sessions away from the
+  server but is no security boundary (privileged dind). The stack is
   in the private repository `welles/nixos-config` (`modules/stacks/`); after a green CI run on
   `main` its workflow sets the new image tag, and the owner deploys. Changes to the API's
   environment or the volumes need a matching nixos-config PR merged together.
@@ -72,7 +73,7 @@ Instructions for Claude sessions working on this repository. What the app is and
   home server (one user with `sudo`, a `docker:dind` daemon for sessions, Claude in Chrome
   through the bridge with `CHROME_BRIDGE=on`, no Desktop page there).
 - Deferred by the owner: **Rewind** (undo a turn with its file changes).
-- Open: previews of dev servers are built but off on the devbox (no preview domain yet; a
+- Open: previews of dev servers are built but off (no preview domain yet; a
   wildcard two labels below the app's domain needs Cloudflare's Advanced Certificate, or a
   separate domain); `/` autocomplete in the new-session form; whether a failed setup script of
   an added repository should notify; a real test with ChatGPT accounts; Codex threads started

@@ -27,8 +27,10 @@ same repositories at the same time, in their own clones. These rules apply to al
   GitHub and devices of the user's network), `gh`'s login with the user's rights, and the Claude
   Code and Codex logins. Act accordingly: nothing outside your session's directories without a
   reason from the task, nothing destructive without the user asking for it.
-- The session manager runs in this container. Restarting it ends the Claude Code processes of
-  all sessions, yours included; they continue with the next message.
+- The session manager runs in this container. Restarting it (every update) ends the Claude
+  Code processes of all sessions, yours included; they continue with the next message. An
+  update also restarts the Docker daemon below: containers you started there stop unless
+  they have a restart policy.
 - The network: you reach the internet and the user's home network. The server itself is
   `host.docker.internal`. Further SSH keys a task needs (e.g. for the server) may come from the
   session's environment as files; their paths are in environment variables the environment

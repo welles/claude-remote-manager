@@ -30,7 +30,8 @@ RUN npm ci --omit=dev --no-audit --no-fund
 # Runtime: one user, "claude", who runs the API and every session, with
 # passwordless sudo inside the container, git, gh, ssh, the Docker CLI
 # (the daemon is a dind container next to this one, see README.md) and
-# single-user Nix. The container is the boundary, not the user.
+# single-user Nix. The container keeps sessions away from the server; it is
+# no security boundary (see README.md).
 # ---------------------------------------------------------------------------
 FROM node:24-trixie-slim
 
@@ -41,16 +42,21 @@ ARG USER_GID=1000
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash-completion ca-certificates curl gh git gnupg jq less locales openssh-client \
+        bash-completion ca-certificates curl git gnupg jq less locales openssh-client \
         procps ripgrep sudo tini unzip xz-utils zstd \
     && sed -i 's/^# *\(en_US.UTF-8\)/\1/' /etc/locale.gen && locale-gen \
-    # Docker's CLI, Buildx and Compose from Docker's repository (no daemon).
     && install -m 0755 -d /etc/apt/keyrings \
+    # gh from GitHub's repository (Debian's is two years behind).
+    && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+        -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+    && echo "deb [signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+        > /etc/apt/sources.list.d/github-cli.list \
+    # Docker's CLI, Buildx and Compose from Docker's repository (no daemon).
     && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
     && echo "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian trixie stable" \
         > /etc/apt/sources.list.d/docker.list \
     && apt-get update \
-    && apt-get install -y --no-install-recommends docker-ce-cli docker-buildx-plugin docker-compose-plugin \
+    && apt-get install -y --no-install-recommends gh docker-ce-cli docker-buildx-plugin docker-compose-plugin \
     && rm -rf /var/lib/apt/lists/*
 
 # The base image's "node" user (UID/GID 1000) becomes the session user, with
@@ -61,9 +67,12 @@ RUN groupmod -n "${USER_NAME}" -g "${USER_GID}" node \
          echo 'Defaults env_keep += "DOCKER_HOST"'; } > /etc/sudoers.d/${USER_NAME} \
     && chmod 0440 /etc/sudoers.d/${USER_NAME}
 
-# Nix, single-user, owned by the user, with flakes enabled. Its profile lives
-# in /nix (a volume), not in the home directory (another volume), so that
-# either can start empty: ~/.nix-profile is linked by the entrypoint.
+# Nix, single-user, owned by the user, with flakes enabled. Nix itself is in
+# the profile /nix/var/nix/profiles/default, which only the image changes;
+# the user's own profile (~/.nix-profile, for `nix profile add`) starts
+# empty, so its format is the user's choice. Both live in /nix (a volume),
+# not in the home directory (another volume), so that either can start
+# empty: ~/.nix-profile is linked by the entrypoint.
 COPY docker/nix.conf /etc/nix/nix.conf
 RUN mkdir -m 0755 /nix && chown "${USER_UID}:${USER_GID}" /nix
 # HOME and USER only for this step, not as ENV of the image: a root
@@ -76,11 +85,11 @@ RUN export HOME=/home/${USER_NAME} USER=${USER_NAME} \
     && rm /tmp/nix-install \
     # The Nix package itself (not the installer's user environment).
     && nix="$(dirname "$(dirname "$(readlink -f "${HOME}/.nix-profile/bin/nix")")")" \
-    && mkdir -p /nix/var/nix/profiles/per-user/${USER_NAME} \
-    && "${nix}/bin/nix-env" --profile /nix/var/nix/profiles/per-user/${USER_NAME}/profile -i "${nix}" \
+    && "${nix}/bin/nix-env" --profile /nix/var/nix/profiles/default --set "${nix}" \
     && rm -rf "${HOME}/.nix-profile" "${HOME}/.local/state/nix" "${HOME}/.nix-defexpr" "${HOME}/.nix-channels" \
-    && ln -s /nix/var/nix/profiles/per-user/${USER_NAME}/profile "${HOME}/.nix-profile" \
-    && "${HOME}/.nix-profile/bin/nix" --version \
+    # The installer's user environment is garbage now.
+    && rm -f /nix/var/nix/profiles/per-user/${USER_NAME}/profile* \
+    && /nix/var/nix/profiles/default/bin/nix --version \
     # Seed for an empty or outdated /nix volume, see docker/entrypoint.sh.
     && mkdir -p /tmp/nix-seed \
     && echo "${nix}" > /tmp/nix-seed/profile \
@@ -137,7 +146,7 @@ ENV NODE_ENV=production \
     LANG=en_US.UTF-8 \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
-    PATH=/home/${USER_NAME}/.nix-profile/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    PATH=/home/${USER_NAME}/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN mkdir -p /data/workspace /data/db /data/git /data/memory \
     && chown -R "${USER_UID}:${USER_GID}" /data
 

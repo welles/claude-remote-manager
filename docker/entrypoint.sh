@@ -49,7 +49,8 @@ fi
 $run sh -eu -c '
   seed=/opt/nix-seed
   nix="$(cat "$seed/profile")"
-  profile=/nix/var/nix/profiles/per-user/'"$USER_NAME"'/profile
+  profile=/nix/var/nix/profiles/default
+  user_profile=/nix/var/nix/profiles/per-user/'"$USER_NAME"'/profile
   if [ ! -e "$nix" ]; then
     if [ ! -e /nix/var/nix/db/db.sqlite ]; then
       echo "Seeding empty /nix from the image ..."
@@ -60,17 +61,15 @@ $run sh -eu -c '
       "$nix/bin/nix-store" --load-db < "$seed/db.dump"
     fi
   fi
-  # The profile gets the image'"'"'s Nix when it has none (empty volume, or
-  # removed by hand) or an older one (a volume from an older image); tools
-  # the user installed stay.
-  case "$(readlink -f "$profile/bin/nix" 2>/dev/null || true)" in
-    "$nix"/*) ;;
-    *)
-      mkdir -p "$(dirname "$profile")"
-      "$nix/bin/nix-env" --profile "$profile" -i "$nix" >/dev/null
-      ;;
-  esac
-  ln -sfn "$profile" "$HOME/.nix-profile"
+  # Nix itself: the profile "default" is the image'"'"'s Nix, set again when
+  # it is missing or older (a volume from an older image). Only the image
+  # changes it; the user'"'"'s tools are in their own profile, which may not
+  # exist yet (Nix creates it at the link'"'"'s target).
+  if [ "$(readlink -f "$profile" 2>/dev/null || true)" != "$nix" ]; then
+    "$nix/bin/nix-env" --profile "$profile" --set "$nix" >/dev/null
+  fi
+  mkdir -p "$(dirname "$user_profile")"
+  ln -sfn "$user_profile" "$HOME/.nix-profile"
 '
 
 # --- Home and data -----------------------------------------------------------
