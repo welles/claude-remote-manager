@@ -174,18 +174,30 @@ export class PullRequestChecks {
   );
 }
 
-/** The state of merge CI before its checks were read. */
-const MERGE_CI_LABELS: Record<MergeCiState, string> = {
-  waiting: 'waiting for checks',
-  failed: 'failed',
-  passed: 'passed',
-  none: 'no checks',
+/**
+ * What the summary of merge CI starts with, by the state autoclose decided
+ * (the checks themselves may still run after it stopped waiting).
+ */
+const MERGE_CI_LABELS: Record<MergeCiState, (base: string) => string> = {
+  waiting: (base) => `${base}, autoclose waits`,
+  failed: (base) => `${base} failed`,
+  passed: (base) => `${base} passed`,
+  none: (base) => `${base}, autoclose no longer waits`,
+};
+
+/** The state of merge CI while none of its checks were read. */
+const MERGE_CI_TEXTS: Record<MergeCiState, (base: string) => string> = {
+  waiting: (base) => `${base}: waiting for checks`,
+  failed: (base) => `${base} failed`,
+  passed: (base) => `${base} passed`,
+  none: (base) => `${base}: no checks`,
 };
 
 /**
  * The CI of the merge commit autoclose watches after a merge
  * (`PullRequestDto.mergeCi`): its checks like those of an open pull
- * request, or its state until they were read. Empty when not watched.
+ * request, led by what autoclose decided, or only that while no check was
+ * read. Empty when not watched.
  */
 @Component({
   selector: 'app-merge-ci',
@@ -198,8 +210,9 @@ const MERGE_CI_LABELS: Record<MergeCiState, string> = {
       } @else {
         <span
           class="inline-flex min-h-7 max-w-full items-center type-body-small text-on-surface-variant pointer-coarse:min-h-9"
+          [class.text-error]="mergeCi.state === 'failed'"
           data-testid="merge-ci-state"
-          >{{ label() }}: {{ stateLabels[mergeCi.state] }}</span
+          >{{ text() }}</span
         >
       }
     }
@@ -208,17 +221,24 @@ const MERGE_CI_LABELS: Record<MergeCiState, string> = {
 export class MergeCi {
   readonly pull = input.required<PullRequestDto>();
 
-  protected readonly stateLabels = MERGE_CI_LABELS;
-  protected readonly label = computed(() => {
-    const commit = this.pull().mergeCi?.commit;
-    return commit
-      ? `CI of the merge (${commit.slice(0, 7)})`
-      : 'CI of the merge';
+  private readonly base = computed(() => {
+    const commit = this.pull().mergeCi?.commit ?? '';
+    return `CI of the merge (${commit.slice(0, 7)})`;
   });
-  /** The stored checks, if they are the merge commit's. */
+  protected readonly label = computed(() => {
+    const state = this.pull().mergeCi?.state ?? 'none';
+    return MERGE_CI_LABELS[state](this.base());
+  });
+  protected readonly text = computed(() => {
+    const state = this.pull().mergeCi?.state ?? 'none';
+    return MERGE_CI_TEXTS[state](this.base());
+  });
+  /** The stored checks, if any were read for the merge commit. */
   protected readonly checks = computed(() => {
     const pull = this.pull();
-    return pull.mergeCi && pull.checks?.headSha === pull.mergeCi.commit
+    return pull.mergeCi &&
+      pull.checks?.headSha === pull.mergeCi.commit &&
+      pull.checks.checks.length > 0
       ? pull.checks
       : null;
   });

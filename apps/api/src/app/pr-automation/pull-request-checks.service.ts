@@ -12,7 +12,7 @@ import type {
   PullRequestChecksDto,
   PullRequestCheckState,
 } from '@claude-remote-manager/shared-types';
-import { GitHubRateLimitError } from '../github/github-errors';
+import { GitHubApiError, GitHubRateLimitError } from '../github/github-errors';
 import { GitHubService } from '../github/github.service';
 import { isGitHubRepository } from '../repositories/repository-credentials';
 import { RepositoryRepository } from '../repositories/repository.repository';
@@ -447,6 +447,17 @@ export class PullRequestChecksService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       if (error instanceof GitHubRateLimitError) {
         this.pausedUntil = error.resetAt.getTime();
+        this.logger.warn(
+          `GitHub's rate limit pauses reading checks until ${error.resetAt.toISOString()}`,
+        );
+        return;
+      }
+      if (
+        error instanceof GitHubApiError &&
+        (error.githubStatus === 404 || error.githubStatus === 422)
+      ) {
+        // Not there yet (right after the merge) or gone: the PR
+        // automation decides on that.
         return;
       }
       this.logger.warn(

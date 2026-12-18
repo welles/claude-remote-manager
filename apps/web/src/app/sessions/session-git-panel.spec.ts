@@ -255,10 +255,72 @@ describe('SessionGitPanel', () => {
       }),
     );
     expect(all('pr-checks-summary')).toEqual([
-      'CI of the merge (ccccccc): 1 running, 1 passed',
+      'CI of the merge (ccccccc), autoclose waits: 1 running, 1 passed',
     ]);
     expect(all('merge-ci-state')).toEqual([
       'CI of the merge (ddddddd): waiting for checks',
+    ]);
+  });
+
+  it('leads the checks of the merge commit with what autoclose decided', async () => {
+    const merge = 'c'.repeat(40);
+    const checks = (
+      list: NonNullable<PullRequestDto['checks']>['checks'],
+    ): PullRequestDto['checks'] => ({
+      headSha: merge,
+      readAt: '2026-01-01T10:00:00.000Z',
+      checks: list,
+    });
+    const { all } = await render(
+      githubSession({
+        pullRequests: [
+          pull({
+            state: 'merged',
+            mergeCi: { commit: merge, state: 'failed' },
+            checks: checks([
+              { name: 'deploy', state: 'failure', url: null },
+              { name: 'build', state: 'success', url: null },
+            ]),
+          }),
+          // Unreadable after a first read: no longer waited for.
+          pull({
+            id: 2,
+            number: 8,
+            state: 'merged',
+            mergeCi: { commit: merge, state: 'none' },
+            checks: checks([{ name: 'deploy', state: 'pending', url: null }]),
+          }),
+          // Read before any check showed up.
+          pull({
+            id: 3,
+            number: 9,
+            state: 'merged',
+            mergeCi: { commit: merge, state: 'waiting' },
+            checks: checks([]),
+          }),
+          pull({
+            id: 4,
+            number: 10,
+            state: 'merged',
+            mergeCi: { commit: merge, state: 'none' },
+          }),
+          pull({
+            id: 5,
+            number: 11,
+            state: 'merged',
+            mergeCi: { commit: merge, state: 'passed' },
+          }),
+        ],
+      }),
+    );
+    expect(all('pr-checks-summary')).toEqual([
+      'CI of the merge (ccccccc) failed: 1 failed, 1 passed',
+      'CI of the merge (ccccccc), autoclose no longer waits: 1 running',
+    ]);
+    expect(all('merge-ci-state')).toEqual([
+      'CI of the merge (ccccccc): waiting for checks',
+      'CI of the merge (ccccccc): no checks',
+      'CI of the merge (ccccccc) passed',
     ]);
   });
 
