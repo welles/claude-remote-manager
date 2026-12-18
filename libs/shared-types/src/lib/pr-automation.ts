@@ -1,5 +1,5 @@
 /**
- * PR automation per pull request of a session (both switches off by
+ * PR automation per pull request of a session (all switches off by
  * default):
  * - autofix: a failed CI check of the pull request's head commit, or new
  *   review feedback from someone with write access to the repository,
@@ -10,9 +10,6 @@
  *   GitHub reports merge conflicts with the base branch, the session is
  *   asked to rebase onto it and may push the session branch with
  *   `--force-with-lease` without asking (the app pushes it, with a lease);
- * - autoclose: when the pull request is merged or closed and the session
- *   has no open pull request left, the session ends and its clones are
- *   removed, except clones with work that is not on GitHub;
  * - automerge (only with autofix): the app merges the pull request itself
  *   once its head commit passed all checks, is approved and no review
  *   thread is unresolved (rebase, else squash, else a merge commit; where
@@ -23,6 +20,9 @@
  *   repeat, each round's findings going to Claude, until a review finds
  *   nothing above `nit`; Claude then fixes the fitting nits without a
  *   further review, and automerge merges only once the loop is satisfied.
+ *
+ * Autoclose is a switch of the session, not of a pull request (see
+ * `SessionDto.autoclose`).
  */
 
 /**
@@ -56,7 +56,6 @@ export interface MergeQueueDto {
 
 export interface PullRequestAutomationDto {
   autofix: boolean;
-  autoclose: boolean;
   automerge: AutomergeStateDto;
   reviewLoop: ReviewLoopStateDto;
   /** An autofix run is going on in the session. */
@@ -103,7 +102,6 @@ export interface ReviewLoopStateDto {
  */
 export interface UpdatePullRequestAutomationRequest {
   autofix?: boolean;
-  autoclose?: boolean;
   /**
    * Turning it on turns autofix on too; turning autofix off turns it off.
    * Turning it on (again) lifts a hold and retries a refused merge.
@@ -114,6 +112,11 @@ export interface UpdatePullRequestAutomationRequest {
    * from round 1; turning automerge or autofix off turns it off.
    */
   reviewLoop?: boolean;
+}
+
+/** Body of `PUT /api/sessions/:id/autoclose`. */
+export interface UpdateSessionAutocloseRequest {
+  autoclose: boolean;
 }
 
 /**

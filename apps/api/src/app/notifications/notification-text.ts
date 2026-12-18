@@ -223,6 +223,9 @@ function automationSwitches(call: {
 }): string {
   const parts = (['autofix', 'automerge', 'autoclose'] as const)
     .filter((name) => call[name] !== null)
-    .map((name) => `${name} ${call[name] ? 'on' : 'off'}`);
+    .map(
+      (name) =>
+        `${name === 'autoclose' ? 'autoclose of the session' : name} ${call[name] ? 'on' : 'off'}`,
+    );
   return parts.join(', ') || 'nothing';
 }

@@ -207,7 +207,7 @@ describe('notification texts', () => {
       ),
     ).toEqual({
       action: 'Switch the automation of a pull request',
-      detail: 'acme/app#4: automerge on, autoclose off',
+      detail: 'acme/app#4: automerge on, autoclose of the session off',
     });
     expect(
       approvalSummary(

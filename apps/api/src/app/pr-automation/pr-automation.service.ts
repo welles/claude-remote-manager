@@ -23,6 +23,7 @@ import {
   type GitPushAnalysis,
   type SessionDto,
   type UpdatePullRequestAutomationRequest,
+  type UpdateSessionAutocloseRequest,
 } from '@claude-remote-manager/shared-types';
 import { requireObject } from '../common/validation';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
@@ -418,6 +419,18 @@ function mergeCiHoldNow(
  * pushes the session branch for Claude during autofix, and closes sessions
  * whose pull requests were merged or closed.
  */
+/**
+ * Whether autoclose of the session counts for the close of `pull`: it is
+ * on, and the pull request was still open (as the app knew it) when it was
+ * turned on (turning it on ends nothing by itself).
+ */
+function autocloseCounts(
+  session: SessionRecord,
+  pull: PullRequestRecord,
+): boolean {
+  return session.autoclose && !pull.autocloseIgnored;
+}
+
 @Injectable()
 export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('PrAutomation');
@@ -573,8 +586,8 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
   // --- Switches ------------------------------------------------------------
 
   /**
-   * Turns autofix, autoclose, automerge or the review loop of an open pull
-   * request on or off. Automerge needs autofix and the review loop needs
+   * Turns autofix, automerge or the review loop of an open pull request on
+   * or off. Automerge needs autofix and the review loop needs
    * automerge: turning one on turns what it needs on, turning that off
    * turns it off. Turning the review loop on starts it from round 1.
    */
@@ -585,9 +598,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
   ): SessionDto {
     const body = requireObject(request);
     const pull = this.requirePull(sessionId, pullRequestId);
-    const flag = (
-      name: 'autofix' | 'autoclose' | 'automerge' | 'reviewLoop',
-    ) => {
+    const flag = (name: 'autofix' | 'automerge' | 'reviewLoop') => {
       const value = body[name];
       if (value !== undefined && typeof value !== 'boolean') {
         throw new BadRequestException(`${name} must be a boolean`);
@@ -595,7 +606,6 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       return value as boolean | undefined;
     };
     const autofix = flag('autofix');
-    const autoclose = flag('autoclose');
     const automerge = flag('automerge');
     const reviewLoop = flag('reviewLoop');
     if (automerge === true && autofix === false) {
@@ -606,10 +616,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     }
     if (
       pull.state !== 'open' &&
-      (autofix === true ||
-        autoclose === true ||
-        automerge === true ||
-        reviewLoop === true)
+      (autofix === true || automerge === true || reviewLoop === true)
     ) {
       throw new ConflictException(
         `${pull.repositoryName}#${pull.number} is ${pull.state}; the automation works on open pull requests`,
@@ -635,7 +642,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     }
     const repository = this.repositories.get(pull.repositoryId);
     if (
-      (autofix || autoclose || automerge || reviewLoop) &&
+      (autofix || automerge || reviewLoop) &&
       (!repository || !isGitHubRepository(repository))
     ) {
       throw new ConflictException(
@@ -668,9 +675,6 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       patch.automergeFailure = null;
       patch.automergeWaiting = null;
     }
-    if (autoclose !== undefined) {
-      patch.autoclose = autoclose;
-    }
     const wantsLoop = wantsAutomerge === false ? false : reviewLoop;
     if (wantsLoop === true) {
       // From round 1, also when it was on (a stuck loop starts again).
@@ -702,16 +706,85 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         }
       }
     }
-    // With the status: autoclose off ends a wait for the CI of a merge.
     this.sessions.publishUpdate(sessionId);
     if (wantsLoop === true) {
       // The first round starts now if the session's turn is over.
       this.hooks.reviewLoopChanged?.(sessionId);
     }
-    const updated = this.records.pullRequest(pull.id);
-    if (updated?.autofix || updated?.autoclose) {
+    if (this.records.pullRequest(pull.id)?.autofix) {
       this.schedule(pull.id, Math.min(1000, this.timing.debounceMs));
     }
+    return this.sessions.get(sessionId);
+  }
+
+  /**
+   * Turns autoclose of the session on or off: once a pull request of the
+   * session is merged or closed and none is open any more, the session
+   * ends (after the CI of the merge commit passed) and its clones are
+   * removed. Turning it off ends a wait for the CI of a merge.
+   */
+  updateAutoclose(
+    sessionId: string,
+    request: UpdateSessionAutocloseRequest,
+  ): SessionDto {
+    const body = requireObject(request);
+    const autoclose = body['autoclose'];
+    if (typeof autoclose !== 'boolean') {
+      throw new BadRequestException('autoclose must be a boolean');
+    }
+    const session = this.requireSession(sessionId);
+    if (autoclose && !session.autoclose) {
+      // As the session view offers it.
+      if (session.archivedAt || session.autoclosedAt) {
+        throw new ConflictException(
+          'The session is archived or was autoclosed already',
+        );
+      }
+      const github = session.directories.some((directory) => {
+        const repository = directory.repositoryId
+          ? this.repositories.get(directory.repositoryId)
+          : undefined;
+        return !!repository && isGitHubRepository(repository);
+      });
+      if (!github) {
+        throw new ConflictException(
+          'The session has no GitHub repository the app can read',
+        );
+      }
+    }
+    if (session.autoclose !== autoclose) {
+      if (autoclose) {
+        // Closes the app knows of already do not count (also one whose
+        // handling waits): turning it on ends nothing.
+        for (const pull of session.pullRequests) {
+          if (pull.state !== 'open' && !pull.autocloseIgnored) {
+            // Merge CI left from an earlier time autoclose was on (passed,
+            // reported) neither ends the session nor holds it.
+            this.records.updatePullRequest(pull.id, {
+              autocloseIgnored: true,
+              mergeCiState: null,
+              mergeCiFailedAt: null,
+              mergeCiSettledAt: null,
+            });
+            this.mergeCiSeen.delete(pull.id);
+            this.mergeCiReadFailures.delete(pull.id);
+          }
+        }
+      }
+      this.records.update(sessionId, { autoclose });
+      if (autoclose) {
+        // Followed from now on, also without autofix.
+        for (const pull of session.pullRequests) {
+          if (pull.state === 'open') {
+            this.schedule(pull.id, Math.min(1000, this.timing.debounceMs));
+          }
+        }
+      } else {
+        this.dropMergeCiWithoutAutoclose(sessionId);
+      }
+    }
+    // With the status: autoclose off ends a wait for the CI of a merge.
+    this.sessions.publishUpdate(sessionId);
     return this.sessions.get(sessionId);
   }
 
@@ -788,8 +861,11 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       );
     }
     const name = `${pull.repositoryName}#${pull.number}`;
-    const names = ['autofix', 'automerge', 'autoclose'] as const;
-    if (names.every((key) => switches[key] === undefined)) {
+    const names = ['autofix', 'automerge'] as const;
+    if (
+      names.every((key) => switches[key] === undefined) &&
+      switches.autoclose === undefined
+    ) {
       throw new BadRequestException(
         'Name at least one of autofix, automerge, autoclose',
       );
@@ -797,14 +873,24 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     if (switches.automerge === true && switches.autofix === false) {
       throw new BadRequestException('Automerge needs autofix');
     }
-    const changes: PullRequestAutomationSwitches = {};
+    const changes: Pick<
+      PullRequestAutomationSwitches,
+      'autofix' | 'automerge'
+    > = {};
     for (const key of names) {
       const value = switches[key];
       if (value !== undefined && value !== pull[key]) {
         changes[key] = value;
       }
     }
-    const turnsOn = names.some((key) => changes[key] === true);
+    // Autoclose is the session's (whichever pull request is named).
+    const autoclose =
+      switches.autoclose !== undefined &&
+      switches.autoclose !== session.autoclose
+        ? switches.autoclose
+        : undefined;
+    const turnsOn =
+      names.some((key) => changes[key] === true) || autoclose === true;
     if (
       turnsOn &&
       (this.sessions.inAutofixRun(sessionId) ||
@@ -824,12 +910,21 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     }
     const state = (on: boolean) => (on ? 'on' : 'off');
     const describe = (current: PullRequestRecord) =>
-      names.map((key) => `${key} ${state(current[key])}`).join(', ');
-    if (Object.keys(changes).length === 0) {
+      [
+        ...names.map((key) => `${key} ${state(current[key])}`),
+        `autoclose of the session ${state(this.records.get(sessionId)?.autoclose ?? false)}`,
+      ].join(', ');
+    if (Object.keys(changes).length === 0 && autoclose === undefined) {
       return `Nothing changed. ${name}: ${describe(pull)}.`;
     }
-    this.update(sessionId, pull.id, changes);
-    if (pull.automergeHeldAt !== null) {
+    if (Object.keys(changes).length > 0) {
+      // First: it refuses what it cannot do before anything changed.
+      this.update(sessionId, pull.id, changes);
+    }
+    if (autoclose !== undefined) {
+      this.updateAutoclose(sessionId, { autoclose });
+    }
+    if (Object.keys(changes).length > 0 && pull.automergeHeldAt !== null) {
       // Turning automerge off must not end the wait for the owner (only
       // their next message does): a hold kept on would refuse turning it
       // on again.
@@ -1638,15 +1733,14 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
    * Handles merged or closed pull requests of a session whose close was
    * not handled yet (it waited for the end of a turn): all of them, as
    * `handleClosed` waits for any pull request once autoclose of the session
-   * is due. Only in sessions with autoclose on a pull request and not
-   * autoclosed yet: earlier versions left other closes unrecorded.
+   * is due. Only in sessions with autoclose on and not autoclosed yet: earlier versions left other closes unrecorded.
    */
   private handleUnhandledCloses(sessionId: string): void {
     const session = this.records.get(sessionId);
     if (
       !session ||
       session.autoclosedAt ||
-      (!session.pullRequests.some((pull) => pull.autoclose) &&
+      (!session.autoclose &&
         !session.pullRequests.some((pull) => extraCloneOf(session, pull)))
     ) {
       return;
@@ -2721,7 +2815,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     const ownClone = owner ? extraCloneOf(owner, pull) : null;
     const autocloseDue =
       !!owner &&
-      owner.pullRequests.some((entry) => entry.autoclose) &&
+      autocloseCounts(owner, pull) &&
       owner.pullRequests.every(
         (entry) => entry.id === pull.id || entry.state !== 'open',
       );
@@ -2783,9 +2877,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     if (!before) {
       return;
     }
-    const autocloseOn =
-      !before.autoclosedAt &&
-      before.pullRequests.some((entry) => entry.autoclose);
+    const autocloseOn = !before.autoclosedAt && autocloseCounts(before, pull);
     const merged = this.records.pullRequest(pull.id) ?? pull;
     if (
       autocloseOn &&
@@ -2831,7 +2923,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         await this.removeExtraClone(session, pull, extra);
       }
     } else {
-      if (pull.autoclose && open.length > 0) {
+      if (autocloseOn && open.length > 0) {
         this.sessions.recordEvent(session.id, {
           type: 'notice',
           level: 'info',
@@ -3185,13 +3277,13 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * The owner turned autoclose off on every pull request of the session
-   * after a merge: nothing waits for the CI of merge commits any more, and
-   * a failure is no longer reported. Returns whether it dropped the watch.
+   * The owner turned autoclose of the session off after a merge: nothing
+   * waits for the CI of merge commits any more, and a failure is no longer
+   * reported. Returns whether it dropped the watch.
    */
   private dropMergeCiWithoutAutoclose(sessionId: string): boolean {
     const session = this.records.get(sessionId);
-    if (!session || session.pullRequests.some((entry) => entry.autoclose)) {
+    if (!session || session.autoclose) {
       return false;
     }
     let dropped = false;
@@ -3250,7 +3342,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     if (
       !settled ||
       mergeCiHoldNow(session, null) ||
-      !session.pullRequests.some((entry) => entry.autoclose) ||
+      !session.autoclose ||
       session.pullRequests.some(
         (entry) => entry.state === 'open' || !entry.closeHandledAt,
       ) ||

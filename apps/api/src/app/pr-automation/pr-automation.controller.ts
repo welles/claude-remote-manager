@@ -7,6 +7,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import type {
@@ -14,6 +15,7 @@ import type {
   DiscardCloneRequest,
   SessionDto,
   UpdatePullRequestAutomationRequest,
+  UpdateSessionAutocloseRequest,
 } from '@claude-remote-manager/shared-types';
 import { branchParam } from '../sessions/session-clones';
 import { PrAutomationService } from './pr-automation.service';
@@ -27,7 +29,7 @@ import { PrAutomationService } from './pr-automation.service';
 export class PrAutomationController {
   constructor(private readonly automation: PrAutomationService) {}
 
-  /** Switches autofix, autoclose or automerge. */
+  /** Switches autofix, automerge or the review loop of a pull request. */
   @Patch('pull-requests/:pullRequestId/automation')
   update(
     @Param('id') id: string,
@@ -35,6 +37,15 @@ export class PrAutomationController {
     @Body() body: UpdatePullRequestAutomationRequest,
   ): SessionDto {
     return this.automation.update(id, pullRequestId, body ?? {});
+  }
+
+  /** Switches autoclose of the session. */
+  @Put('autoclose')
+  updateAutoclose(
+    @Param('id') id: string,
+    @Body() body: UpdateSessionAutocloseRequest,
+  ): SessionDto {
+    return this.automation.updateAutoclose(id, body);
   }
 
   /** Stops the running autofix run and turns autofix off for its PR. */

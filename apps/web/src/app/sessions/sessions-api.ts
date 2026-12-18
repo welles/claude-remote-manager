@@ -23,6 +23,7 @@ import type {
   SessionListResponse,
   SlashCommandsResponse,
   UpdatePullRequestAutomationRequest,
+  UpdateSessionAutocloseRequest,
 } from '@claude-remote-manager/shared-types';
 
 const sessionPath = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
@@ -260,7 +261,18 @@ export class SessionsApi {
     );
   }
 
-  /** Autofix and autoclose of a pull request, its limit, a reset. */
+  /** Switches autoclose of the session. */
+  updateAutoclose(
+    sessionId: string,
+    request: UpdateSessionAutocloseRequest,
+  ): Observable<SessionDto> {
+    return this.http.put<SessionDto>(
+      `${sessionPath(sessionId)}/autoclose`,
+      request,
+    );
+  }
+
+  /** Autofix, automerge and the review loop of a pull request. */
   updateAutomation(
     sessionId: string,
     pullRequestId: number,

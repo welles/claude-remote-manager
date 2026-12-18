@@ -508,6 +508,13 @@ export interface SessionDto {
   /** Pull requests of the session's clones, oldest first. */
   pullRequests: PullRequestDto[];
   /**
+   * Autoclose (off by default): once a pull request of the session is
+   * merged or closed and none is open any more, the session ends (after
+   * the CI of the merge commit passed) and its clones are removed, except
+   * clones with work that is not on GitHub.
+   */
+  autoclose: boolean;
+  /**
    * When autoclose ended the session after its pull requests were merged
    * or closed. Clones still `ready` afterwards were kept because they hold
    * work that is not on GitHub (see `CloneLossReport`).

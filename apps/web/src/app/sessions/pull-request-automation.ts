@@ -1,10 +1,5 @@
 import { AppDatePipe } from '../ui/dates';
 import { Component, computed, inject, input, signal } from '@angular/core';
-import { MatButtonModule } from '@angular/material/button';
-import {
-  MatSlideToggleModule,
-  type MatSlideToggleChange,
-} from '@angular/material/slide-toggle';
 import {
   type AutofixTrigger,
   type PullRequestDto,
@@ -23,93 +18,84 @@ export const TRIGGER_LABELS: Record<AutofixTrigger, string> = {
 };
 
 /**
- * Autofix, autoclose, automerge and the review loop of one open pull
- * request: the switches, what started the last run, Stop while a run goes
- * on, where the review loop stands and what automerge waits for. Changes arrive back as session updates
- * over the WebSocket.
+ * Autofix, automerge and the review loop of one open pull request: the
+ * switches as one segmented bar, and below it only where things stand
+ * (loop round, autofix run with Stop, what automerge waits for). Changes
+ * arrive back as session updates over the WebSocket.
  */
 @Component({
   selector: 'app-pull-request-automation',
-  imports: [AppDatePipe, MatButtonModule, MatSlideToggleModule],
+  imports: [AppDatePipe],
   template: `
     @let automation = pull().automation;
     <div
-      class="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1"
+      class="mt-1 grid grid-cols-3 overflow-hidden rounded-full border border-outline-variant"
+      role="group"
+      aria-label="Automation of the pull request"
       data-testid="pr-automation"
     >
-      <mat-slide-toggle
-        [checked]="automation.autofix"
-        [disabled]="busy()"
-        (change)="toggle('autofix', $event)"
-        data-testid="autofix-toggle"
-        >Autofix</mat-slide-toggle
-      >
-      <mat-slide-toggle
-        [checked]="automation.autoclose"
-        [disabled]="busy()"
-        (change)="toggle('autoclose', $event)"
-        data-testid="autoclose-toggle"
-        >Autoclose</mat-slide-toggle
-      >
-      <mat-slide-toggle
-        [checked]="automation.automerge.enabled"
-        [disabled]="busy()"
-        (change)="toggle('automerge', $event)"
-        title="Merge by itself once all checks pass, the head commit is approved and no review thread is unresolved (turns autofix on)"
-        data-testid="automerge-toggle"
-        >Automerge</mat-slide-toggle
-      >
-      <mat-slide-toggle
-        [checked]="automation.reviewLoop.enabled"
-        [disabled]="busy()"
-        (change)="toggle('reviewLoop', $event)"
-        title="Repeat independent reviews and fixes until a review finds nothing above nits, then merge once CI is green (turns automerge on)"
-        data-testid="review-loop-toggle"
-        >Review loop</mat-slide-toggle
-      >
-    </div>
-    @if (automation.reviewLoop.enabled) {
-      @let loop = automation.reviewLoop;
-      @if (loop.paused) {
-        <p
-          class="my-0.5 type-body-small text-error"
-          data-testid="review-loop-paused"
-        >
-          Review loop paused: {{ loop.paused }}. Your next message lets it go
-          on.
-        </p>
-      } @else {
-        <p
-          class="my-0.5 type-body-small text-on-surface-variant"
-          data-testid="review-loop-state"
-        >
-          {{ loopState() }}
-        </p>
-      }
-    }
-    @if (automation.running) {
-      <p
-        class="my-0.5 type-body-small text-primary"
-        data-testid="autofix-running"
-      >
-        Autofix run going on{{ trigger() ? ' for ' + trigger() : '' }}.
+      @for (item of switches(); track item.name) {
         <button
-          matButton
           type="button"
+          class="flex h-8 min-w-0 cursor-pointer appearance-none items-center justify-center border-0 border-l border-solid border-outline-variant px-1.5 type-label-medium first:border-l-0 focus-visible:outline-offset-[-2px] disabled:cursor-default disabled:opacity-60"
+          [class.bg-secondary-container]="item.on"
+          [class.bg-transparent]="!item.on"
+          [class.text-on-secondary-container]="item.on"
+          [class.text-on-surface-variant]="!item.on"
+          [attr.aria-pressed]="item.on"
           [disabled]="busy()"
-          (click)="stop()"
-          data-testid="autofix-stop"
+          (click)="toggle(item.name, !item.on)"
+          [attr.data-testid]="item.testId"
         >
-          Stop autofix
+          <span class="truncate">{{ item.label }}</span>
         </button>
-      </p>
-    } @else if (automation.lastRunAt) {
-      <p
-        class="my-0.5 type-body-small text-on-surface-variant"
-        data-testid="autofix-last-run"
+      }
+    </div>
+    @if (
+      (automation.reviewLoop.enabled && !automation.reviewLoop.paused) ||
+      automation.running ||
+      automation.lastRunAt
+    ) {
+      <div
+        class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 type-body-small text-on-surface-variant"
       >
-        Last autofix run {{ automation.lastRunAt | appDate }} for
-        {{ trigger() }}.
+        @if (automation.reviewLoop.enabled && !automation.reviewLoop.paused) {
+          @let loop = automation.reviewLoop;
+          <span
+            class="badge"
+            [class.tone-ready]="loop.phase === 'done'"
+            [class.tone-attention]="loop.phase === 'fix'"
+            data-testid="review-loop-state"
+            >{{ loopState() }}</span
+          >
+        }
+        @if (automation.running) {
+          <span class="badge tone-attention" data-testid="autofix-running"
+            >Autofix running{{ trigger() ? ' · ' + trigger() : '' }}</span
+          >
+          <button
+            type="button"
+            class="type-label-medium text-primary hover:underline disabled:opacity-60"
+            [disabled]="busy()"
+            (click)="stop()"
+            data-testid="autofix-stop"
+          >
+            Stop
+          </button>
+        } @else if (automation.lastRunAt) {
+          <span data-testid="autofix-last-run"
+            >Autofix {{ automation.lastRunAt | appDate: 'relative'
+            }}{{ trigger() ? ' · ' + trigger() : '' }}</span
+          >
+        }
+      </div>
+    }
+    @if (automation.reviewLoop.enabled && automation.reviewLoop.paused) {
+      <p
+        class="my-0.5 type-body-small text-error"
+        data-testid="review-loop-paused"
+      >
+        Loop paused: {{ automation.reviewLoop.paused }}
       </p>
     }
     @if (automation.automerge.enabled) {
@@ -119,33 +105,21 @@ export const TRIGGER_LABELS: Record<AutofixTrigger, string> = {
           class="my-0.5 type-body-small text-error"
           data-testid="automerge-held"
         >
-          Automerge paused: {{ agent() }} asks for your decision ({{
-            held.reason
-          }}). Your next message lets it continue.
+          Automerge paused: {{ held.reason }}
         </p>
       } @else if (automerge.failure) {
         <p
           class="my-0.5 type-body-small text-error"
           data-testid="automerge-failure"
         >
-          GitHub refused the merge: {{ automerge.failure }}. Automerge tries
-          again with the next commit, or turn it off and on.
+          Merge refused: {{ automerge.failure }}
         </p>
       } @else if (automerge.waiting) {
         <p
           class="my-0.5 type-body-small text-on-surface-variant"
           data-testid="automerge-waiting"
         >
-          Automerge waits: {{ automerge.waiting }}.
-        </p>
-      } @else {
-        <p
-          class="my-0.5 type-body-small text-on-surface-variant"
-          data-testid="automerge-info"
-        >
-          Automerge merges (rebase, else squash, else merge commit; through the
-          merge queue where the base branch requires one) once all checks pass,
-          nobody requests changes and no review thread is unresolved.
+          Automerge waits: {{ automerge.waiting }}
         </p>
       }
     }
@@ -164,15 +138,38 @@ export class PullRequestAutomation {
 
   protected readonly busy = signal(false);
   protected readonly error = signal<string | null>(null);
+  protected readonly switches = computed(() => {
+    const automation = this.pull().automation;
+    return [
+      {
+        name: 'autofix',
+        label: 'Autofix',
+        on: automation.autofix,
+        testId: 'autofix-toggle',
+      },
+      {
+        name: 'automerge',
+        label: 'Automerge',
+        on: automation.automerge.enabled,
+        testId: 'automerge-toggle',
+      },
+      {
+        name: 'reviewLoop',
+        label: 'Review loop',
+        on: automation.reviewLoop.enabled,
+        testId: 'review-loop-toggle',
+      },
+    ] as const;
+  });
   protected readonly loopState = computed(() => {
     const loop = this.pull().automation.reviewLoop;
     switch (loop.phase) {
       case 'done':
-        return `Review loop satisfied after round ${loop.round}: no further review; automerge merges once all checks pass.`;
+        return `Loop satisfied · round ${loop.round}`;
       case 'fix':
-        return `Review loop round ${loop.round}: ${this.agent()} fixes the findings; the next round follows its turn.`;
+        return `Loop round ${loop.round} · ${this.agent()} fixes`;
       default:
-        return `Review loop round ${loop.round + 1}: the review runs, or starts once ${this.agent()}'s turn is over.`;
+        return `Loop round ${loop.round + 1} · review`;
     }
   });
   protected readonly trigger = computed(() => {
@@ -181,23 +178,13 @@ export class PullRequestAutomation {
   });
 
   protected toggle(
-    name: 'autofix' | 'autoclose' | 'automerge' | 'reviewLoop',
-    event: MatSlideToggleChange,
+    name: 'autofix' | 'automerge' | 'reviewLoop',
+    on: boolean,
   ): void {
-    this.save({ [name]: event.checked }, () => {
-      // Not changed: show the switch as it is.
-      event.source.checked = !event.checked;
-    });
-  }
-
-  protected save(
-    request: UpdatePullRequestAutomationRequest,
-    failed?: () => void,
-  ): void {
+    const request: UpdatePullRequestAutomationRequest = { [name]: on };
     this.run(
       this.api.updateAutomation(this.sessionId(), this.pull().id, request),
       'The automation could not be changed.',
-      failed,
     );
   }
 
@@ -211,7 +198,6 @@ export class PullRequestAutomation {
   private run(
     request: ReturnType<SessionsApi['stopAutofix']>,
     fallback: string,
-    failed?: () => void,
   ): void {
     this.busy.set(true);
     this.error.set(null);
@@ -219,7 +205,6 @@ export class PullRequestAutomation {
       next: () => this.busy.set(false),
       error: (error: unknown) => {
         this.busy.set(false);
-        failed?.();
         this.error.set(errorMessage(error, fallback));
       },
     });

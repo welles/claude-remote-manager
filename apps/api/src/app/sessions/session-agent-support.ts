@@ -858,8 +858,8 @@ export class SessionAgentSupportService extends SessionAgentSupport {
   }
 
   /**
-   * The tool `set_pr_automation`: switches autofix, automerge or autoclose
-   * of one of the session's open pull requests, like the switches of the
+   * The tool `set_pr_automation`: switches autofix or automerge of one of
+   * the session's open pull requests, or autoclose of the session, like the switches of the
    * session view. Asks as the permission mode says; during an Autofix run
    * it can only turn switches off (see `PrAutomationService`).
    */
@@ -867,13 +867,14 @@ export class SessionAgentSupportService extends SessionAgentSupport {
     return {
       name: SET_PR_AUTOMATION_TOOL,
       description:
-        "Turn autofix, automerge or autoclose of one of this session's open pull requests on " +
-        'or off, like the switches the user has in the session view. Turn them on only when ' +
-        'the user asked you to. Autofix continues the session when CI fails or reviewers ' +
-        'comment; automerge (needs autofix, turns it on) merges the pull request once all ' +
-        'checks passed, nobody requests changes and no review thread is open; autoclose ends ' +
-        'the session when its last open pull request is merged or closed. Omitted switches ' +
-        'stay as they are. During an Autofix run switches can only be turned off.',
+        "Turn autofix or automerge of one of this session's open pull requests, or autoclose " +
+        'of the session, on or off, like the switches the user has in the session view. Turn ' +
+        'them on only when the user asked you to. Autofix continues the session when CI fails ' +
+        'or reviewers comment; automerge (needs autofix, turns it on) merges the pull request ' +
+        'once all checks passed, nobody requests changes and no review thread is open; ' +
+        'autoclose is a switch of the whole session (whichever pull request you name): it ends ' +
+        'the session once none of its pull requests is open any more. Omitted switches stay as ' +
+        'they are. During an Autofix run switches can only be turned off.',
       inputSchema: (z) => ({
         repository: z
           .string()
@@ -892,7 +893,10 @@ export class SessionAgentSupportService extends SessionAgentSupport {
           .boolean()
           .optional()
           .describe('Turn automerge on (turns autofix on too) or off'),
-        autoclose: z.boolean().optional().describe('Turn autoclose on or off'),
+        autoclose: z
+          .boolean()
+          .optional()
+          .describe('Turn autoclose of the whole session on or off'),
       }),
       handler: async (input) => {
         const set = this.automation?.setAutomation;

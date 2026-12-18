@@ -20,7 +20,7 @@ import {
   permissionResolved,
 } from './testing/permission-events';
 import { pullRequestDto } from './testing/pull-request';
-import { sessionDto } from './testing/session-dto';
+import { sessionDirectory, sessionDto } from './testing/session-dto';
 import { EditorDriver } from '../testing/editor';
 import { preview } from '../previews/testing/preview';
 import { accountDto } from '../accounts/testing/accounts';
@@ -1192,6 +1192,63 @@ describe('SessionView', () => {
     // Unarchived to continue it: the input, not the archive offer.
     expect(text('archive-offer')).toBeUndefined();
     expect(element.querySelector('app-message-composer')).not.toBeNull();
+  });
+
+  it('switches autoclose of the session, only with a GitHub repository', async () => {
+    const { harness, socket, element } = await open();
+    history(socket, sessionDto());
+    await harness.fixture.whenStable();
+    expect(
+      element.querySelector('[data-testid="autoclose-toggle"]'),
+    ).toBeNull();
+
+    const github = sessionDto({
+      directories: [
+        sessionDirectory({
+          repository: {
+            id: 'r1',
+            fullName: 'acme/app',
+            local: false,
+            github: true,
+          },
+        }),
+      ],
+    });
+    socket.receive({ type: 'session.updated', session: github });
+    await harness.fixture.whenStable();
+    (
+      element.querySelector(
+        '[data-testid="autoclose-toggle"] button',
+      ) as HTMLButtonElement
+    ).click();
+    const request = TestBed.inject(HttpTestingController).expectOne({
+      method: 'PUT',
+      url: '/api/sessions/s1/autoclose',
+    });
+    expect(request.request.body).toEqual({ autoclose: true });
+    request.flush({ ...github, autoclose: true });
+    await harness.fixture.whenStable();
+    expect(
+      element
+        .querySelector('[data-testid="autoclose-toggle"] button')
+        ?.getAttribute('aria-checked'),
+    ).toBe('true');
+
+    // Refused: the switch shows it as it is.
+    (
+      element.querySelector(
+        '[data-testid="autoclose-toggle"] button',
+      ) as HTMLButtonElement
+    ).click();
+    TestBed.inject(HttpTestingController)
+      .expectOne({ method: 'PUT', url: '/api/sessions/s1/autoclose' })
+      .flush({ message: 'nope' }, { status: 500, statusText: 'Error' });
+    await harness.fixture.whenStable();
+    expect(
+      element
+        .querySelector('[data-testid="autoclose-toggle"] button')
+        ?.getAttribute('aria-checked'),
+    ).toBe('true');
   });
 
   it('makes no offer for failed sessions', async () => {

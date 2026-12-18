@@ -248,6 +248,47 @@ describe('openDatabase', () => {
     db.$client.close();
   });
 
+  it('turns autoclose on for sessions with autoclose on a pull request (migration 0040)', () => {
+    const old = openDatabase(dir, migrationsUpTo(39));
+    const run = (sql: string) => old.$client.prepare(sql).run();
+    run(
+      "INSERT INTO repositories (id, owner, name, local_path, updated_at) VALUES ('r', 'acme', 'app', '/repos/acme/app', 1)",
+    );
+    run(
+      "INSERT INTO sessions (id, status, updated_at) VALUES ('a', 'waiting', 1), ('b', 'waiting', 1), ('c', 'waiting', 1)",
+    );
+    const pull = (id: number, session: string, state: string, on: number) =>
+      run(
+        `INSERT INTO pull_requests (id, session_id, repository_id, number, url, title, state, head_branch, base_branch, created_by, opened_at, synced_at, autoclose) VALUES (${id}, '${session}', 'r', ${id}, 'u', 't', '${state}', 'h${id}', 'main', 'user', 1, 1, ${on})`,
+      );
+    // a: on for one of two; b: on for a merged one; c: off.
+    pull(1, 'a', 'open', 0);
+    pull(2, 'a', 'open', 1);
+    pull(3, 'b', 'merged', 1);
+    pull(4, 'c', 'open', 0);
+    old.$client.close();
+
+    const db = openDatabase(dir);
+    const autoclose = Object.fromEntries(
+      (
+        db.$client.prepare('SELECT id, autoclose FROM sessions').all() as {
+          id: string;
+          autoclose: number;
+        }[]
+      ).map((row) => [row.id, row.autoclose]),
+    );
+    expect(autoclose).toEqual({ a: 1, b: 1, c: 0 });
+    // Closes count as with the old switch.
+    expect(
+      db.$client
+        .prepare(
+          'SELECT count(*) AS n FROM pull_requests WHERE autoclose_ignored = 1',
+        )
+        .get(),
+    ).toEqual({ n: 0 });
+    db.$client.close();
+  });
+
   it('keeps the full-text index in step with the search documents', () => {
     const db = openDatabase(dir);
     const run = (sql: string) => db.$client.prepare(sql).run();
