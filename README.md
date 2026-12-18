@@ -833,7 +833,7 @@ transcripts hold the secrets, which are masked only while the environment exists
 
 All of it is in the session view (Rename in the app bar; Clean up…, Archive…, Unarchive,
 Delete… in the session details), the
-session list (search, the Archived filter) and the Workspace cleanup page (under Settings ›
+session list (search, the "Archived sessions" button) and the Workspace cleanup page (under Settings ›
 Maintenance, also linked from Repositories). Every route is a management route: Access token required, refused to
 session processes (see [Authentication](#authentication)).
 
@@ -1606,8 +1606,8 @@ web build runs it first):
   and a back arrow in their app bar. From 840 px the destinations are a rail on the left. The
   start page lists the sessions grouped by their main repository (`Scratch` for scratch
   directories; the group with the newest change first), in each a card of the sessions waiting
-  for the user (needs you, ready, failed, finished) above a card of those in progress (running,
-  background, CI, usage limit), each newest change first; further repositories of a session
+  for the user (needs you, ready, failed, finished) above a card of those in progress (preparing,
+  running, background, CI, usage limit), each newest change first; further repositories of a session
   stand in its row (`+ acme/lib`). Search above, a button to the archive below; each row
   says what the session needs ("Approve command", "Approve repository", "2 questions", "Plan
   ready", from `SessionDto.pendingRequests`: kind and count only). "New session" (a floating

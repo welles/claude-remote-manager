@@ -21,6 +21,8 @@ import {
 import {
   canResume,
   isActiveDirectory,
+  workingDirectoryOf,
+  type SessionDirectoryDto,
   type SessionDto,
 } from '@claude-remote-manager/shared-types';
 import { LimitsIndicator } from '../limits/limits-indicator';
@@ -52,6 +54,8 @@ interface SessionStateGroup {
 interface RepositoryGroup {
   key: string;
   label: string;
+  /** A repository, or a folder (scratch directories, plain directories). */
+  icon: 'repo' | 'folder';
   count: number;
   states: SessionStateGroup[];
 }
@@ -67,17 +71,16 @@ function inProgress(session: SessionDto): boolean {
   return statusKind(session) === 'running';
 }
 
-/** The session's main repository, `Scratch`, or `null` (a plain directory). */
-function mainRepository(session: SessionDto): string | null {
-  const main =
-    session.directories.find((directory) => directory.role === 'main') ??
-    session.directories[0];
-  if (!main) {
-    return null;
+/** What names a directory: its repository, `Scratch`, else its folder. */
+function directoryLabel(directory: SessionDirectoryDto): string {
+  if (directory.kind === 'scratch') {
+    return SCRATCH;
   }
-  return main.kind === 'scratch'
-    ? SCRATCH
-    : (main.repository?.fullName ?? null);
+  return (
+    directory.repository?.fullName ??
+    directory.path.split('/').filter(Boolean).pop() ??
+    directory.path
+  );
 }
 
 /**
@@ -146,6 +149,10 @@ export class SessionList implements OnInit {
       b.updatedAt.localeCompare(a.updatedAt),
     ),
   );
+  /** Groups are h2 on the page, h3 below "Archived sessions" or the pane's h2. */
+  protected readonly headingLevel = computed(() =>
+    this.pane() || this.archived() ? 3 : 2,
+  );
   /**
    * By main repository, the group with the newest change first; in each,
    * ready above in progress, each newest change first (as `sessions`).
@@ -153,12 +160,14 @@ export class SessionList implements OnInit {
   protected readonly groups = computed<RepositoryGroup[]>(() => {
     const groups = new Map<string, RepositoryGroup>();
     for (const session of this.sessions()) {
-      const label = mainRepository(session) ?? 'Other';
+      const main = workingDirectoryOf(session);
+      const label = main ? directoryLabel(main) : SCRATCH;
       let group = groups.get(label);
       if (!group) {
         group = {
           key: label,
           label,
+          icon: main?.repository ? 'repo' : 'folder',
           count: 0,
           states: [
             { key: 'ready', label: 'Ready', sessions: [] },
@@ -170,6 +179,7 @@ export class SessionList implements OnInit {
       group.count++;
       group.states[inProgress(session) ? 1 : 0].sessions.push(session);
     }
+    // The archive has no session in progress (archived ones are done).
     // Sessions come newest first, so the groups are in order of their newest.
     return [...groups.values()].map((group) => ({
       ...group,
@@ -215,6 +225,13 @@ export class SessionList implements OnInit {
       return;
     }
     this.archived.set(params.has('archived'));
+    // The URL leads (the tab "Sessions" or Back leave the archive while the
+    // list stays the same component); beside a session the pane decides.
+    if (!this.pane()) {
+      this.route.queryParamMap
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe((query) => this.switchTo(query.has('archived')));
+    }
     this.modelsStore.load();
     this.enginesStore.load();
     const timer = setInterval(() => this.now.set(Date.now()), 30_000);
@@ -301,19 +318,23 @@ export class SessionList implements OnInit {
   /** The list was switched (current/archived): do not merge the old one. */
   private switched = false;
 
-  /** Switches between the current sessions and the archive. */
+  /** Shows the archive or the current sessions (through the URL on the page). */
   protected showArchive(archived: boolean): void {
+    if (this.pane()) {
+      this.switchTo(archived);
+    } else {
+      void this.router.navigate([], {
+        queryParams: archived ? { archived: 1 } : {},
+        replaceUrl: true,
+      });
+    }
+  }
+
+  private switchTo(archived: boolean): void {
     if (archived === this.archived()) {
       return;
     }
     this.archived.set(archived);
-    if (!this.pane()) {
-      void this.router.navigate([], {
-        queryParams: { archived: archived ? 1 : null },
-        queryParamsHandling: 'merge',
-        replaceUrl: true,
-      });
-    }
     this.switched = true;
     this.sessionMap.set(new Map());
     this.load();
@@ -334,17 +355,10 @@ export class SessionList implements OnInit {
    * its group), e.g. `+ acme/lib`; empty for a single one.
    */
   protected extraLabel(session: SessionDto): string {
-    const main = session.directories.find(
-      (directory) => directory.role === 'main',
-    );
+    const main = workingDirectoryOf(session);
     const others = session.directories
       .filter((directory) => directory !== main && isActiveDirectory(directory))
-      .map((directory) =>
-        directory.kind === 'scratch'
-          ? SCRATCH
-          : (directory.repository?.fullName ?? null),
-      )
-      .filter((name): name is string => name !== null);
+      .map(directoryLabel);
     return others.length > 0 ? `+ ${others.join(' + ')}` : '';
   }
 
