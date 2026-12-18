@@ -112,6 +112,21 @@ export interface RepositoryChoice {
 
 let nextChoiceKey = 0;
 
+/**
+ * The account's 5-hour or weekly limit is known to be used up until a
+ * reset still ahead (as the server's `LimitsService.exhaustedUntil`).
+ */
+export function limitExhausted(account: AccountDto, now: number): boolean {
+  return account.limits.windows.some(
+    (window) =>
+      (window.type === 'five_hour' || window.type === 'seven_day') &&
+      window.resetsAt !== null &&
+      Date.parse(window.resetsAt) > now &&
+      ((window.utilization !== null && window.utilization >= 100) ||
+        (window.source === 'stream' && window.status === 'rejected')),
+  );
+}
+
 const emptyChoice = (): RepositoryChoice => ({
   repositoryId: '',
   baseBranch: '',
@@ -190,34 +205,53 @@ export class NewSessionForm implements OnInit {
   });
   /**
    * The choice without an account of its own: the environment's account
-   * or the default one, and, while the server passes that one over (logged
-   * out, or near its limit while another is below it), the one it starts
-   * with instead: the first one in order that is neither (as
-   * `AccountsService.forNewSession` picks).
+   * or the default one, and the one the server starts with instead while
+   * it passes that one over, as `AccountsService.forNewSession` picks:
+   * of the logged-in accounts, the preferred one first, then in order, the
+   * first one below the switch threshold (while one is, those at it are
+   * `blockedForNewSessions`), else the first one whose limit is not
+   * exhausted. When all are exhausted the server takes the one that resets
+   * first; the label keeps the preferred one then.
    */
   protected readonly automaticAccount = computed(() => {
     const environment = this.environmentAccount();
     const preferred =
       environment ?? this.accountsStore.defaultOf(this.provider());
-    const passedOver = (account: AccountDto) =>
-      account.loggedIn === false || account.blockedForNewSessions;
-    const reason = (account: AccountDto) =>
-      account.loggedIn === false ? 'logged out' : 'near limit';
-    const instead =
-      preferred && passedOver(preferred)
-        ? (this.accounts().find((account) => !passedOver(account)) ?? null)
-        : null;
-    const name = !preferred
-      ? null
-      : instead
-        ? `${instead.name}; ${preferred.name} ${reason(preferred)}`
-        : passedOver(preferred)
-          ? `${preferred.name}, ${reason(preferred)}`
+    const kind = environment ? 'Environment' : 'Default';
+    if (!preferred) {
+      return { environment: false, label: kind };
+    }
+    const now = Date.now();
+    const candidates = [
+      preferred,
+      ...this.accounts().filter((account) => account.id !== preferred.id),
+    ].filter((account) => account.loggedIn !== false);
+    const chosen =
+      candidates.find(
+        (account) =>
+          !account.blockedForNewSessions && !limitExhausted(account, now),
+      ) ??
+      candidates.find((account) => !limitExhausted(account, now)) ??
+      // A logged-out preset gives way to the default, as without one.
+      (environment && preferred.loggedIn === false
+        ? this.accountsStore.defaultOf(this.provider())
+        : null) ??
+      preferred;
+    const reason =
+      preferred.loggedIn === false
+        ? 'logged out'
+        : preferred.blockedForNewSessions
+          ? 'near limit'
+          : limitExhausted(preferred, now)
+            ? 'limit reached'
+            : null;
+    const name =
+      chosen.id !== preferred.id
+        ? `${chosen.name}; ${preferred.name} ${reason ?? 'passed over'}`
+        : preferred.loggedIn === false
+          ? `${preferred.name}, logged out`
           : preferred.name;
-    return {
-      environment: environment !== null,
-      label: `${environment ? 'Environment' : 'Default'}${name ? ` (${name})` : ''}`,
-    };
+    return { environment: environment !== null, label: `${kind} (${name})` };
   });
   private readonly environmentsApi = inject(EnvironmentsApi);
 

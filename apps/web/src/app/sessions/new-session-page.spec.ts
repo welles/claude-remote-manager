@@ -64,6 +64,15 @@ describe('NewSessionPage', () => {
     expect(navigate).toHaveBeenCalledWith(['/sessions', 'new']);
   });
 
+  it("shows the accounts' limit pills in the app bar", async () => {
+    const fixture = await render();
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(
+      element.querySelectorAll('app-page-bar [data-testid="limits"]').length,
+    ).toBe(1);
+  });
+
   it('fills the form with content shared to the app', async () => {
     const store = new Map<string, Response>();
     const cache = {

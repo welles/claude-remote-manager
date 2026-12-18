@@ -33,14 +33,13 @@ interface Headline {
 /**
  * The plan limits in the app bar of the start and new-session pages: one
  * pill per account that is not logged out, named, for each provider whose
- * engine the server has
- * (grouped by provider in the engines' order, then in the accounts'
- * order), with its 5-hour window as a small meter, neutral until 75 %,
- * then outlined in the error colour, filled when exhausted (amber stays
- * reserved for sessions that need the user). The pills are as high as the
- * filled button next to them and scroll sideways when they would squeeze
- * out the page title. All windows of every account with their reset
- * times in a dialog.
+ * engine the server has (grouped by provider in the engines' order, then
+ * in the accounts' order), with its 5-hour window as a small meter,
+ * neutral until 75 %, then outlined in the error colour, filled when
+ * exhausted (amber stays reserved for sessions that need the user). The
+ * pills are as high as the filled button next to them and scroll sideways
+ * when they would squeeze out the page title. All windows of every
+ * account with their reset times in a dialog.
  */
 @Component({
   selector: 'app-limits-indicator',

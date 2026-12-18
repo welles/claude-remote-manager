@@ -255,7 +255,6 @@
               ? 'The environment\'s account, or the next one in order while it is logged out or near its limit'
               : 'The default account, or the next one in order while it is logged out or near its limit'
           "
-          data-testid="account-automatic"
           >{{ automaticAccount().label }}</mat-option
         >
         @for (account of accounts(); track account.id) {
