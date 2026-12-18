@@ -2754,7 +2754,7 @@ session may do) followed by `claude-md/core.md` (the shared part), in
 session (`SESSION_INSTRUCTIONS_FILE`), on top of the user's own `CLAUDE.md` files. A
 deployment adds its own part (the server, its network, where published Docker ports are) with
 `EXTRA_INSTRUCTIONS_FILE`: the entrypoint appends that file to the image's and points
-`SESSION_INSTRUCTIONS_FILE` at the result, `/tmp/claude-remote-manager-instructions.md`.
+`SESSION_INSTRUCTIONS_FILE` at the result, `/var/lib/claude-remote-manager/instructions.md`.
 
 Run `docker exec` as `-u claude`: as root, `nix`, `claude`, `gh` or `ssh-keygen` leave
 root-owned files in `/nix` or the home volume that the app's user cannot change. A

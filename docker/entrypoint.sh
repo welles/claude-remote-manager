@@ -100,7 +100,8 @@ $run sh -eu -c '
 instructions="${SESSION_INSTRUCTIONS_FILE:-/etc/claude-remote-manager/CLAUDE.md}"
 if [ -n "${EXTRA_INSTRUCTIONS_FILE:-}" ]; then
   [ -r "$EXTRA_INSTRUCTIONS_FILE" ] || fail "EXTRA_INSTRUCTIONS_FILE $EXTRA_INSTRUCTIONS_FILE is not readable"
-  combined=/tmp/claude-remote-manager-instructions.md
+  # Not in /tmp, where a cleanup would take every session's instructions.
+  combined=/var/lib/claude-remote-manager/instructions.md
   { cat "$instructions"; echo; cat "$EXTRA_INSTRUCTIONS_FILE"; } > "$combined"
   chmod 0644 "$combined"
   instructions="$combined"

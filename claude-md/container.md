@@ -39,7 +39,8 @@ same repositories at the same time, in their own clones. These rules apply to al
   container's own (`DOCKER_HOST`, a Unix socket), not the server's, so the server's containers
   are not in `docker ps`. That daemon is privileged: a container started with `--privileged`
   or host mounts there can reach the server's disks and kernel. Never do that unless the user
-  asks for it. `/data` and `/home/claude` have the same paths there, so bind mounts of your
+  asks for it. `/data` and `/home/claude` have the same paths there (nothing else: `/tmp` or `/nix` mount
+  an empty directory of the daemon), so bind mounts of your
   directories work. Containers run as root by default and leave root-owned files in bind
   mounts, which the session manager cannot remove: run them with
   `--user "$(id -u):$(id -g)"` where the image allows it, or `sudo chown -R claude:claude`

@@ -105,6 +105,8 @@ RUN mv /tmp/nix-seed /opt/nix-seed && chown -R root:root /opt/nix-seed
 # the user's own.
 COPY claude-md/container.md claude-md/core.md /tmp/claude-md/
 RUN mkdir -p /etc/claude-remote-manager \
+    # The combined instructions with a deployment's part (docker/entrypoint.sh)
+    && install -d -o ${USER_NAME} -g ${USER_NAME} /var/lib/claude-remote-manager \
     && { cat /tmp/claude-md/container.md; echo; cat /tmp/claude-md/core.md; } \
         > /etc/claude-remote-manager/CLAUDE.md \
     && rm -rf /tmp/claude-md
