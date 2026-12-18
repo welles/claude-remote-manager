@@ -100,7 +100,7 @@ export function browserRows(
                     <span
                       class="badge tone-ready ml-1.5"
                       data-testid="chrome-in-use"
-                      >in use</span
+                      >{{ inUseLabel() }}</span
                     >
                   }
                 </div>
@@ -142,7 +142,7 @@ export function browserRows(
       @if (inUse() || pairedShown()) {
         <dl class="setting-rows">
           @if (inUse(); as browser) {
-            <dt>In use</dt>
+            <dt>{{ inUseLabel() === 'in use' ? 'In use' : 'Used last' }}</dt>
             <dd data-testid="chrome-in-use-only">
               {{ browser.name }}
               @if (browser.deviceId; as deviceId) {
@@ -219,6 +219,10 @@ export class SessionChromePanel {
       ? paired
       : null;
   });
+  /** `used last` for a browser a process before this one used. */
+  protected readonly inUseLabel = computed(() =>
+    this.inUse()?.current === false ? 'used last' : 'in use',
+  );
   protected readonly short = shortDeviceId;
   protected readonly now = signal(Date.now());
 

@@ -348,6 +348,8 @@ export interface SessionSnapshot extends LogSnapshot {
 interface LiveSession {
   id: string;
   run: AgentRun | null;
+  /** When the current (or last) process started to launch. */
+  launchedAt: number;
   /** Set while the session is prepared or a process is being started. */
   starting: Promise<void> | null;
   /** Stops a running preparation (the session was ended). */
@@ -822,17 +824,27 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   /**
    * The browser a session used and the account of its running process,
    * from memory (no reads for every DTO): without a process the web app
-   * takes the session's effective account.
+   * takes the session's effective account. The browser is `current` when
+   * the running process reported it.
    */
   private chromeOf(
     record: SessionRecord,
   ): Pick<SessionDto, 'chromeBrowser' | 'chromeAccountId'> {
+    const chromeAccountId =
+      this.providerOf(record) === 'claude'
+        ? this.processAccountOf(record.id)
+        : null;
+    const browser = this.chromeBrowsers?.forSession(record.id) ?? null;
+    const launchedAt = this.live.get(record.id)?.launchedAt ?? 0;
     return {
-      chromeAccountId:
-        this.providerOf(record) === 'claude'
-          ? this.processAccountOf(record.id)
-          : null,
-      chromeBrowser: this.chromeBrowsers?.forSession(record.id) ?? null,
+      chromeAccountId,
+      chromeBrowser: browser && {
+        ...browser,
+        current:
+          chromeAccountId !== null &&
+          browser.accountId === chromeAccountId &&
+          Date.parse(browser.at) >= launchedAt,
+      },
     };
   }
 
@@ -2350,6 +2362,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     return {
       id,
       run: null,
+      launchedAt: 0,
       starting: null,
       preparation: null,
       tracker: new UsageTracker(),
@@ -2676,6 +2689,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           )
         : null;
       live.accountId = account?.id ?? MAIN_ACCOUNT_ID;
+      live.launchedAt = Date.now();
       // Never two processes of the session at once (e.g. a switch of the
       // account: the old home's Codex still writing the thread).
       await this.previousExit(live);

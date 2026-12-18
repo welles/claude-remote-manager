@@ -50,6 +50,11 @@ export interface SessionChromeBrowserDto {
   name: string;
   /** When the session's tools reported it (ISO 8601). */
   at: string;
+  /**
+   * Whether the session's running process reported it (else a process
+   * before used it). Only in session DTOs; absent from older servers.
+   */
+  current?: boolean;
 }
 
 /** Server message: what the app knows about an account's browsers changed. */

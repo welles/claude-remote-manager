@@ -2778,6 +2778,15 @@ no desktop of its own in the container (no Desktop page; `DESKTOP_DISPLAY` and
 `CHROME_BRIDGE`). Without a
 connected browser the session runs as usual and Claude says that Chrome is not reachable.
 
+The session details show a section "Claude in Chrome" (information only, the app does not
+pick a browser): the browsers connected to the account the session's process runs with, as
+the latest `list_connected_browsers` of any session of that account reported them ("as of"),
+and the one this session uses ("in use"; "used last" when an earlier process of the session
+used it). The app reads this from the sessions' tool calls; it does not ask the bridge itself.
+Without a list it shows the browser Claude Code remembers for the account (`chromeExtension`
+in its `.claude.json`). A tap on a device ID copies it. `GET /api/chrome` returns the browsers
+per account; changes come as `chrome.browsers` frames over the WebSocket.
+
 ### The sessions' environment
 
 Sessions get the container's environment without the app's own configuration (`NODE_ENV`,

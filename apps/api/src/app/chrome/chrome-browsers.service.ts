@@ -17,6 +17,9 @@ import {
   type ChromeBrowserTool,
 } from './chrome-tool-results';
 
+/** When the remembered browser is read again after a pick. */
+export const PAIRED_RECHECK_MS = 2000;
+
 /** What the service needs of the sessions. */
 export interface ChromeSessions {
   /** See `SessionsService.chromeAccountOf`. */
@@ -212,25 +215,33 @@ export class ChromeBrowsersService {
       }
     }
     if (inUse) {
-      const current = this.repository.forSession(sessionId);
-      if (
-        current?.accountId !== accountId ||
-        current?.deviceId !== inUse.deviceId ||
-        current?.name !== inUse.name
-      ) {
-        this.repository.saveForSession(sessionId, {
-          ...inUse,
-          accountId,
-          at: at.toISOString(),
-        });
-        this.sessions?.publishUpdate(sessionId);
-      }
+      // Also the same browser again: its time tells which process used it.
+      this.repository.saveForSession(sessionId, {
+        ...inUse,
+        accountId,
+        at: at.toISOString(),
+      });
+      this.sessions?.publishUpdate(sessionId);
     }
-    // A pick also changes the browser Claude Code remembers.
+    // A pick also changes the browser Claude Code remembers, maybe only
+    // after the result: looked at again a little later.
+    await this.publishAccount(accountId, listChanged);
+    if (call.tool !== 'list_connected_browsers') {
+      setTimeout(() => {
+        void this.publishAccount(accountId, false).catch(() => undefined);
+      }, PAIRED_RECHECK_MS).unref();
+    }
+  }
+
+  /** Sends the account's browsers when they changed (or `force`). */
+  private async publishAccount(
+    accountId: string,
+    force: boolean,
+  ): Promise<void> {
     const before = this.paired.get(this.stateFileOf(accountId) ?? '')?.paired;
     const account = await this.forAccount(accountId);
     if (
-      listChanged ||
+      force ||
       before?.deviceId !== account.paired?.deviceId ||
       before?.name !== account.paired?.name
     ) {

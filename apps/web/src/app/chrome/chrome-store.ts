@@ -20,6 +20,8 @@ export class ChromeStore {
   private clock = 0;
   /** When each account's last frame came (see {@link clock}). */
   private readonly frames = new Map<string, number>();
+  /** The latest load (an older response that comes later is dropped). */
+  private latestLoad = 0;
 
   /** Whether sessions run with Claude in Chrome; `false` until loaded. */
   readonly enabled = signal(false);
@@ -56,8 +58,12 @@ export class ChromeStore {
 
   private load(): void {
     const requested = ++this.clock;
+    this.latestLoad = requested;
     this.http.get<ChromeBrowsersResponse>('/api/chrome').subscribe({
       next: (response) => {
+        if (requested < this.latestLoad) {
+          return;
+        }
         this.enabled.set(response.enabled);
         const current = this.accounts();
         this.accounts.set(
