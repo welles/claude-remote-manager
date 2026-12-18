@@ -58,7 +58,33 @@ describe('BackgroundTasksPanel', () => {
     const rows = element.querySelectorAll('[data-testid="background-task"]');
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain('Search');
-    expect(rows[1].textContent).toContain('watcher');
+    // One line each; the kind shows on hover and when tapped.
+    expect(rows[1].textContent).not.toContain('watcher');
+    const toggle = rows[1].querySelector(
+      '[data-testid="background-task-toggle"]',
+    ) as HTMLButtonElement;
+    expect(toggle.title).toContain('Watch');
+    expect(toggle.title).toContain('watcher');
+    expect(
+      rows[1]
+        .querySelector('[data-testid="background-task-text"]')
+        ?.classList.contains('truncate'),
+    ).toBe(true);
+    toggle.click();
+    await fixture.whenStable();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(
+      rows[1].querySelector('[data-testid="background-task-details"]')
+        ?.textContent,
+    ).toContain('Command · watcher · since');
+    expect(
+      rows[1]
+        .querySelector('[data-testid="background-task-text"]')
+        ?.classList.contains('truncate'),
+    ).toBe(false);
+    toggle.click();
+    await fixture.whenStable();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
 
     (
       rows[0].querySelector(

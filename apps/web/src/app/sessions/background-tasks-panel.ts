@@ -11,7 +11,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { MatButtonModule } from '@angular/material/button';
 import type { BackgroundTaskDto } from '@claude-remote-manager/shared-types';
 import { errorMessage } from '../repositories/repositories-api';
-import { AppDatePipe } from '../ui/dates';
+import { AppDatePipe, formatRelative } from '../ui/dates';
 import { AppDialog } from '../ui/dialog';
 import { AppIcon } from '../ui/icon';
 import { Toasts } from '../ui/toasts';
@@ -52,22 +52,41 @@ export function backgroundTaskKind(task: BackgroundTaskDto): string {
       <ul class="my-1 list-none p-0">
         @for (task of tasks(); track task.id) {
           <li
-            class="flex items-start gap-2 py-1"
+            class="flex items-center gap-2"
             [class.pl-4]="task.parentId !== null"
             data-testid="background-task"
           >
-            <div class="min-w-0 flex-1">
-              <div class="wrap-anywhere" data-testid="background-task-text">
-                {{ task.description || task.id }}
-              </div>
-              <div class="type-body-small text-on-surface-variant">
-                {{ kind(task) }}
-                @if (task.ambient) {
-                  · watcher
+            <button
+              type="button"
+              class="min-w-0 flex-1 cursor-pointer border-0 bg-transparent px-0 py-1 text-left text-inherit"
+              [attr.aria-expanded]="expanded().has(task.id)"
+              [title]="tooltip(task)"
+              (click)="toggle(task.id)"
+              data-testid="background-task-toggle"
+            >
+              <span class="flex items-baseline gap-2">
+                <span
+                  class="min-w-0 flex-1 font-mono text-[0.92em]"
+                  [class.truncate]="!expanded().has(task.id)"
+                  [class.wrap-anywhere]="expanded().has(task.id)"
+                  data-testid="background-task-text"
+                  >{{ task.description || task.id }}</span
+                >
+                @if (!expanded().has(task.id)) {
+                  <span
+                    class="type-body-small shrink-0 text-on-surface-variant"
+                    >{{ task.since | appDate: 'relative' : now() }}</span
+                  >
                 }
-                · since {{ task.since | appDate: 'relative' : now() }}
-              </div>
-            </div>
+              </span>
+              @if (expanded().has(task.id)) {
+                <span
+                  class="type-body-small block text-on-surface-variant"
+                  data-testid="background-task-details"
+                  >{{ details(task) }}</span
+                >
+              }
+            </button>
             <button
               type="button"
               class="icon-btn"
@@ -125,6 +144,8 @@ export class BackgroundTasksPanel {
   readonly tasks = input.required<BackgroundTaskDto[]>();
 
   protected readonly kind = backgroundTaskKind;
+  /** Tasks shown in full; the others take one line. */
+  protected readonly expanded = signal<ReadonlySet<string>>(new Set());
   protected readonly confirming = signal<BackgroundTaskDto | null>(null);
   /** Tasks asked to stop that the server still reports. */
   protected readonly stopping = signal<ReadonlySet<string>>(new Set());
@@ -151,6 +172,29 @@ export class BackgroundTasksPanel {
         this.dialog().close();
       }
     });
+  }
+
+  protected toggle(id: string): void {
+    this.expanded.update((ids) => {
+      const next = new Set(ids);
+      if (!next.delete(id)) {
+        next.add(id);
+      }
+      return next;
+    });
+  }
+
+  /** Kind, watcher and age of a task, shown when it is expanded. */
+  protected details(task: BackgroundTaskDto): string {
+    return [
+      this.kind(task),
+      ...(task.ambient ? ['watcher'] : []),
+      `since ${formatRelative(task.since, this.now())}`,
+    ].join(' · ');
+  }
+
+  protected tooltip(task: BackgroundTaskDto): string {
+    return `${task.description || task.id}\n${this.details(task)}`;
   }
 
   protected ask(task: BackgroundTaskDto): void {
