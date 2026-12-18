@@ -235,11 +235,12 @@ export class SessionList implements OnInit {
           this.drop(message.sessionId);
         }
       });
-    // Back online after showing the stored list: load the real one.
+    // Connected (again): updates while the connection was not open, or
+    // the real list after showing the stored one, come with a fresh list.
     this.socket.connectedChanges$
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((open) => {
-        if (open && this.staleSince() !== null) {
+        if (open) {
           this.load();
         }
       });

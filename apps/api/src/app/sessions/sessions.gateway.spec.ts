@@ -123,8 +123,10 @@ describe('SessionsGateway', () => {
     gateway.heartbeat();
     expect(await client.next('ping')).toEqual({ type: 'ping' });
     // The live client answered the WebSocket ping, the silent one did not.
-    await flush();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const states = (
+      gateway as unknown as { clients: Map<WebSocket, { alive: boolean }> }
+    ).clients;
+    await waitFor(() => [...states.values()].some((state) => state.alive));
     gateway.heartbeat();
     await closed;
     expect(await client.next('ping')).toEqual({ type: 'ping' });

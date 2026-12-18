@@ -50,6 +50,12 @@ export class LimitsStore {
         }
       }
     });
+    // Changes while the connection was not open come with a fresh list.
+    this.socket.connectedChanges$.subscribe((open) => {
+      if (open) {
+        this.load();
+      }
+    });
     this.load();
     setInterval(() => this.load(), LIMITS_POLL_MS);
   }

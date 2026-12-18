@@ -33,6 +33,15 @@ describe('SessionList', () => {
 
   afterEach(() => http.verify());
 
+  /** A connection opened: the stores load what they may have missed. */
+  const reloadedAfterOpen = (sessions: unknown[] | null) => {
+    if (sessions) {
+      http.expectOne('/api/sessions').flush({ sessions });
+    }
+    http.expectOne('/api/limits').flush({ accounts: [] });
+    http.expectOne('/api/accounts').flush(mainAccountList());
+  };
+
   const render = async () => {
     const fixture = TestBed.createComponent(SessionList);
     fixture.detectChanges();
@@ -81,6 +90,15 @@ describe('SessionList', () => {
     expect(rows()[1]).toContain('Finished');
 
     FakeWebSocket.last.open();
+    reloadedAfterOpen([
+      sessionDto(),
+      sessionDto({
+        id: 's2',
+        title: 'Older',
+        updatedAt: '2025-12-01T00:00:00.000Z',
+        status: 'finished',
+      }),
+    ]);
     FakeWebSocket.last.receive({
       type: 'session.updated',
       session: sessionDto({
@@ -192,9 +210,7 @@ describe('SessionList', () => {
 
     // Back online: the real list replaces it.
     FakeWebSocket.last.open();
-    http.expectOne('/api/sessions').flush({
-      sessions: [sessionDto({ title: 'Current' })],
-    });
+    reloadedAfterOpen([sessionDto({ title: 'Current' })]);
     await fixture.whenStable();
     expect(element.querySelector('[data-testid="stale-list"]')).toBeNull();
     expect(rows(fixture)[0]).toContain('Current');

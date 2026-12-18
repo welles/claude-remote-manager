@@ -40,6 +40,7 @@ export class SessionSocket {
   /** When the open connection last brought a frame (see `watch`). */
   private lastFrameAt = 0;
   private watchdog: ReturnType<typeof setInterval> | null = null;
+  private unwatch: (() => void) | null = null;
 
   /** Whether the connection is open. */
   readonly connected = signal(false);
@@ -71,6 +72,9 @@ export class SessionSocket {
       }
     };
     socket.onmessage = (event: MessageEvent<string>) => {
+      if (this.socket !== socket) {
+        return;
+      }
       this.lastFrameAt = Date.now();
       let message: ServerMessage;
       try {
@@ -153,7 +157,7 @@ export class SessionSocket {
   private watch(socket: WebSocket): void {
     this.stopWatching();
     this.lastFrameAt = Date.now();
-    this.watchdog = setInterval(() => {
+    const check = () => {
       if (
         this.socket !== socket ||
         Date.now() - this.lastFrameAt < HEARTBEAT_TIMEOUT_MS
@@ -167,7 +171,22 @@ export class SessionSocket {
       this.connected.set(false);
       this.connectedChanges.next(false);
       this.scheduleReconnect();
-    }, HEARTBEAT_MS);
+    };
+    this.watchdog = setInterval(check, HEARTBEAT_MS);
+    // Back from sleep or another network: no need to wait for the timer.
+    const now = () => {
+      if (document.visibilityState === 'visible') {
+        check();
+      }
+    };
+    document.addEventListener('visibilitychange', now);
+    window.addEventListener('online', now);
+    window.addEventListener('focus', now);
+    this.unwatch = () => {
+      document.removeEventListener('visibilitychange', now);
+      window.removeEventListener('online', now);
+      window.removeEventListener('focus', now);
+    };
   }
 
   private stopWatching(): void {
@@ -175,6 +194,8 @@ export class SessionSocket {
       clearInterval(this.watchdog);
       this.watchdog = null;
     }
+    this.unwatch?.();
+    this.unwatch = null;
   }
 
   private scheduleReconnect(): void {

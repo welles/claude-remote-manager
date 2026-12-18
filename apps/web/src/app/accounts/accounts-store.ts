@@ -41,14 +41,13 @@ export class AccountsStore {
         this.accounts.set(message.accounts);
       }
     });
-    // Changes while the connection was down (e.g. a login's URL) come
-    // only with a fresh list.
-    let wasConnected = false;
+    // Changes while the connection was not open (e.g. a login's URL,
+    // also before the first connection after failed attempts) come only
+    // with a fresh list.
     this.socket.connectedChanges$.subscribe((open) => {
-      if (open && wasConnected) {
+      if (open) {
         this.load();
       }
-      wasConnected ||= open;
     });
     this.load();
   }

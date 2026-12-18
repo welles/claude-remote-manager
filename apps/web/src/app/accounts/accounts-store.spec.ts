@@ -38,9 +38,9 @@ describe('AccountsStore', () => {
     store.start();
     http.expectOne('/api/accounts').flush({ accounts: [accountDto()] });
     const first = FakeWebSocket.last;
-    // The first connection: the list is fresh already.
+    // The first connection too: changes before it would be lost.
     first.open();
-    http.expectNone('/api/accounts');
+    http.expectOne('/api/accounts').flush({ accounts: [accountDto()] });
     // A change missed while the connection was down comes with the list.
     first.close();
     vi.advanceTimersByTime(1000);

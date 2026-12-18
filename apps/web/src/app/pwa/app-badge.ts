@@ -72,6 +72,28 @@ export class AppBadge {
       },
       error: () => undefined,
     });
+    // Reconnected: what changed meanwhile comes with a fresh list, which
+    // replaces the known sessions (deleted ones go).
+    let first = true;
+    this.socket.connectedChanges$.subscribe((open) => {
+      if (!open) {
+        return;
+      }
+      if (first) {
+        first = false;
+        return;
+      }
+      this.api.list().subscribe({
+        next: ({ sessions }) => {
+          this.sessions.clear();
+          for (const session of sessions) {
+            this.sessions.set(session.id, session);
+          }
+          this.publish();
+        },
+        error: () => undefined,
+      });
+    });
   }
 
   private publish(): void {
