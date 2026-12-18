@@ -162,10 +162,17 @@ export class SessionList implements OnInit {
     for (const session of this.sessions()) {
       const main = workingDirectoryOf(session);
       const label = main ? directoryLabel(main) : SCRATCH;
-      let group = groups.get(label);
+      // Keyed by what it is, not its label (two folders may share a name).
+      const key =
+        !main || main.kind === 'scratch'
+          ? 'scratch'
+          : main.repository
+            ? `repo:${main.repository.id}`
+            : `path:${main.path}`;
+      let group = groups.get(key);
       if (!group) {
         group = {
-          key: label,
+          key,
           label,
           icon: main?.repository ? 'repo' : 'folder',
           count: 0,
@@ -174,7 +181,7 @@ export class SessionList implements OnInit {
             { key: 'progress', label: 'In progress', sessions: [] },
           ],
         };
-        groups.set(label, group);
+        groups.set(key, group);
       }
       group.count++;
       group.states[inProgress(session) ? 1 : 0].sessions.push(session);
