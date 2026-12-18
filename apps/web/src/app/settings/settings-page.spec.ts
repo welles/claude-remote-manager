@@ -252,6 +252,37 @@ describe('SettingsPage', () => {
     expect(all('github-not-configured')).toEqual([]);
   });
 
+  it('keeps the result of a login that ended the problem', async () => {
+    const { fixture, element, all } = await render(
+      undefined,
+      status({
+        problem: 'gh is not logged in',
+        login: null,
+        scopes: null,
+        accounts: [],
+        repositoryCount: null,
+      }),
+    );
+    (
+      element.querySelector('[data-testid="github-login-start"]') as HTMLElement
+    ).click();
+    const failed = {
+      status: 'failed',
+      url: null,
+      userCode: null,
+      error: 'logged in, but gh auth setup-git failed: no git',
+    } as const;
+    http.expectOne({ method: 'POST', url: '/api/github/login' }).flush(failed);
+    fixture.detectChanges();
+    // The login refreshes the GitHub status and the SSH key.
+    http.expectOne('/api/github/status?refresh=1').flush(status());
+    http.expectOne('/api/ssh-key').flush(noKey);
+    fixture.detectChanges();
+    expect(http.match('/api/github/login')).toEqual([]);
+    expect(all('github-login')[0]).toContain('alice');
+    expect(all('github-login-error')[0]).toContain('setup-git failed');
+  });
+
   it('says when GitHub is off', async () => {
     const { all } = await render(
       undefined,

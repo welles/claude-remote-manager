@@ -1101,7 +1101,7 @@ export class GitHubService implements OnApplicationBootstrap {
         const missing = missingScopes(scopes);
         if (missing.length > 0) {
           this.logger.warn(
-            `The GitHub token lacks the scopes ${missing.join(', ')}; run \`gh auth refresh -s ${missing.join(',')}\``,
+            `The GitHub token lacks the scopes ${missing.join(', ')}; log in again on the Settings page or run \`gh auth refresh -s ${missing.join(',')}\``,
           );
         }
       })

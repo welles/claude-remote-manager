@@ -43,11 +43,7 @@ import { CodexAccounts } from './codex-accounts';
       inject: [APP_CONFIG, PROCESS_LAUNCHER],
       useFactory: (config: AppConfig, launcher: ProcessLauncher) =>
         config.codexExecutable
-          ? new CodexAccounts(
-              config.codexExecutable,
-              codexBaseHome(),
-              launcher,
-            )
+          ? new CodexAccounts(config.codexExecutable, codexBaseHome(), launcher)
           : null,
     },
     AccountsService,
