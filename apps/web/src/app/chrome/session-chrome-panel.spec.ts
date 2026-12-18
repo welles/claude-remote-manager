@@ -31,6 +31,7 @@ const account = (
 const inUse = (
   overrides: Partial<SessionChromeBrowserDto> = {},
 ): SessionChromeBrowserDto => ({
+  accountId: 'main',
   deviceId: LAPTOP,
   name: 'Work laptop',
   at: new Date().toISOString(),
@@ -70,6 +71,20 @@ describe('SessionChromePanel', () => {
         (row) => row.inUse,
       ),
     ).toEqual([false, true]);
+    // A name that is not unique marks none of them.
+    const twins = [
+      { deviceId: LAPTOP, name: 'Chrome', osPlatform: null },
+      { deviceId: DEVBOX, name: 'Chrome', osPlatform: null },
+    ];
+    expect(
+      browserRows(twins, inUse({ deviceId: null, name: 'Chrome' })).map(
+        (row) => [row.deviceId, row.inUse, row.unlisted],
+      ),
+    ).toEqual([
+      [null, true, false],
+      [LAPTOP, false, false],
+      [DEVBOX, false, false],
+    ]);
     // Not in the list: shown first.
     expect(
       browserRows(list, inUse({ deviceId: 'x', name: 'Tablet' }))[0],

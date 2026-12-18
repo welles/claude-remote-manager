@@ -71,6 +71,12 @@ export class ChromeBrowsersService {
   /** Connects the sessions (set by the sessions module). */
   attach(sessions: ChromeSessions): void {
     this.sessions = sessions;
+    // Lists of removed accounts went with them.
+    this.accounts?.changes$.subscribe((accounts) =>
+      this.repository.keepAccounts(
+        new Set(accounts.map((account) => account.id)),
+      ),
+    );
   }
 
   /** What the app knows of the browsers of every account it has seen. */
@@ -123,7 +129,12 @@ export class ChromeBrowsersService {
         if (calls?.size === 0) {
           this.pending.delete(sessionId);
         }
-        if (!event.isError) {
+        if (event.truncated && call.tool === 'list_connected_browsers') {
+          // Cut in the middle of the JSON: the old list stays.
+          this.logger.warn(
+            `The browser list of ${sessionId} was too long to read`,
+          );
+        } else if (!event.isError) {
           void this.recordResult(sessionId, call, event.content).catch(
             (error: unknown) =>
               this.logger.warn(
@@ -171,7 +182,9 @@ export class ChromeBrowsersService {
           seenAt: at,
         });
         listChanged = true;
-        inUse = list.inUse;
+        inUse = list.inUse
+          ? { deviceId: list.inUse.deviceId, name: list.inUse.name }
+          : null;
         break;
       }
       case 'select_browser': {
@@ -201,11 +214,13 @@ export class ChromeBrowsersService {
     if (inUse) {
       const current = this.repository.forSession(sessionId);
       if (
+        current?.accountId !== accountId ||
         current?.deviceId !== inUse.deviceId ||
         current?.name !== inUse.name
       ) {
         this.repository.saveForSession(sessionId, {
           ...inUse,
+          accountId,
           at: at.toISOString(),
         });
         this.sessions?.publishUpdate(sessionId);

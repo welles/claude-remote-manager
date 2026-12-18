@@ -39,11 +39,13 @@ export function browserRows(
   browsers: readonly ChromeBrowserDto[],
   inUse: SessionChromeBrowserDto | null,
 ): BrowserRow[] {
+  // By name only when the name is unique in the list.
+  const named = browsers.filter((browser) => browser.name === inUse?.name);
   const matches = (browser: ChromeBrowserDto): boolean =>
     !!inUse &&
     (inUse.deviceId !== null
       ? inUse.deviceId === browser.deviceId
-      : inUse.name === browser.name);
+      : named.length === 1 && named[0] === browser);
   const rows: BrowserRow[] = browsers.map((browser) => ({
     ...browser,
     inUse: matches(browser),
@@ -55,7 +57,8 @@ export function browserRows(
       name: inUse.name,
       osPlatform: null,
       inUse: true,
-      unlisted: true,
+      // Several of its name in the list: listed, but which one is unknown.
+      unlisted: !(inUse.deviceId === null && named.length > 1),
     });
   }
   return rows;

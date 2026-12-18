@@ -57,16 +57,31 @@ export class ChromeBrowserRepository {
       .insert(sessionChromeBrowsers)
       .values({
         sessionId,
+        accountId: browser.accountId,
         deviceId: browser.deviceId,
         name: browser.name,
         at,
       })
       .onConflictDoUpdate({
         target: sessionChromeBrowsers.sessionId,
-        set: { deviceId: browser.deviceId, name: browser.name, at },
+        set: {
+          accountId: browser.accountId,
+          deviceId: browser.deviceId,
+          name: browser.name,
+          at,
+        },
       })
       .run();
     this.loadSessions().set(sessionId, browser);
+  }
+
+  /** Forgets the lists of accounts that are gone (their rows went too). */
+  keepAccounts(ids: ReadonlySet<string>): void {
+    for (const id of this.loadLists().keys()) {
+      if (!ids.has(id)) {
+        this.lists?.delete(id);
+      }
+    }
   }
 
   /** Forgets a session deleted for good (its row went with it). */
@@ -100,6 +115,7 @@ export class ChromeBrowserRepository {
           .map((row) => [
             row.sessionId,
             {
+              accountId: row.accountId,
               deviceId: row.deviceId,
               name: row.name,
               at: row.at.toISOString(),

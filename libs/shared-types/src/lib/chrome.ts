@@ -43,6 +43,8 @@ export interface ChromeBrowsersResponse {
  * marked as in use).
  */
 export interface SessionChromeBrowserDto {
+  /** The account the session's process used then. */
+  accountId: string;
   /** `null` when only the name is known (`switch_browser`). */
   deviceId: string | null;
   name: string;

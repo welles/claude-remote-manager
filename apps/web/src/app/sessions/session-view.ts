@@ -189,12 +189,19 @@ export class SessionView implements OnInit {
   protected readonly showChrome = computed(
     () => this.chromeStore.enabled() && this.provider() === 'claude',
   );
-  /** What the app knows of the browsers of the session's account. */
+  /**
+   * What the app knows of the browsers of the account the session's
+   * process runs with (the server says which; older ones do not).
+   */
   protected readonly chromeAccount = computed(
     () =>
       this.chromeStore
         .accounts()
-        .get(this.sessionAccount()?.id ?? MAIN_ACCOUNT_ID) ?? null,
+        .get(
+          this.session()?.chromeAccountId ??
+            this.sessionAccount()?.id ??
+            MAIN_ACCOUNT_ID,
+        ) ?? null,
   );
 
   /** The permission modes of the session's engine. */
