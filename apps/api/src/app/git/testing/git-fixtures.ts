@@ -40,7 +40,13 @@ export function gitSandbox(prefix = 'crm-git-'): {
       };
       restore('GIT_CONFIG_GLOBAL', saved.global);
       restore('GIT_CONFIG_NOSYSTEM', saved.system);
-      rmSync(dir, { recursive: true, force: true });
+      // A git process of the test may still write (ENOTEMPTY): retry.
+      rmSync(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
     },
   };
 }

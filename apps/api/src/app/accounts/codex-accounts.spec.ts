@@ -21,8 +21,6 @@ import {
 } from '../agent/codex/testing/fake-codex';
 import { CodexAccounts, codexAccountStatus } from './codex-accounts';
 
-jest.setTimeout(20_000);
-
 const ID = '0b6f3c2e-3c1a-4b8e-9a51-2f1d1b0c9e77';
 const LOGGED_OUT = {
   loggedIn: false,

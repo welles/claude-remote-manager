@@ -153,6 +153,14 @@ describe('PrAutomationService', () => {
 
   afterEach(async () => {
     automation.onModuleDestroy();
+    // A check still running uses git in the harness's directories.
+    await Promise.all(
+      [
+        ...(
+          automation as unknown as { checking: Map<number, Promise<void>> }
+        ).checking.values(),
+      ].map((check) => check.catch(() => undefined)),
+    );
     await harness.close();
   });
 
@@ -1731,9 +1739,16 @@ describe('PrAutomationService', () => {
       });
 
       it('keeps automerge and Claude from merging until the loop is satisfied', async () => {
+        // The session is idle here, which Claude's merge gate never sees
+        // during a turn; it only tests what mayMergeUnasked decides.
         const { session, pull } = await sessionWithPullRequest();
         automation.update(session.id, pull.id, { reviewLoop: true });
         const head = greenAndApproved(pull);
+        // The check update() scheduled runs first: left pending, it fired
+        // inside a later mayMergeUnasked on a slow machine and merged.
+        await waitFor(
+          () => record(pull).automergeWaiting === 'review loop round 1',
+        );
         await automation.check(pull.id);
         expect(harness.github.merges).toHaveLength(0);
         expect(record(pull).automergeWaiting).toBe('review loop round 1');
@@ -1970,6 +1985,17 @@ describe('PrAutomationService', () => {
       green(pull);
       await expect(ready()).resolves.toBeNull();
       enableAutomerge(session.id, pull);
+      // Only what mayMergeUnasked decides: the check enableAutomerge
+      // scheduled would merge the idle, green pull request meanwhile.
+      const timers = (
+        automation as unknown as {
+          timers: Map<number, ReturnType<typeof setTimeout>>;
+        }
+      ).timers;
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
       await expect(ready()).resolves.toBe(head);
       // Not while an independent review runs: its findings come first.
       harness.hooks.reviewBusy = () => true;
