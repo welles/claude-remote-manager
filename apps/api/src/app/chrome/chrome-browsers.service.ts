@@ -52,6 +52,11 @@ export class ChromeBrowsersService {
     { mtimeMs: number; paired: ChromeAccountBrowsersDto['paired'] }
   >();
   private readonly changes = new Subject<ChromeAccountBrowsersDto>();
+  /** The remembered browser last sent per account. */
+  private readonly published = new Map<
+    string,
+    ChromeAccountBrowsersDto['paired']
+  >();
   private sessions: ChromeSessions | null = null;
 
   /** An account's browsers after a change. */
@@ -238,13 +243,15 @@ export class ChromeBrowsersService {
     accountId: string,
     force: boolean,
   ): Promise<void> {
-    const before = this.paired.get(this.stateFileOf(accountId) ?? '')?.paired;
     const account = await this.forAccount(accountId);
+    // Against what was sent, not the file cache (loads refresh that too).
+    const before = this.published.get(accountId) ?? null;
     if (
       force ||
       before?.deviceId !== account.paired?.deviceId ||
       before?.name !== account.paired?.name
     ) {
+      this.published.set(accountId, account.paired);
       this.changes.next(account);
     }
   }
