@@ -1,7 +1,8 @@
 import { Component, computed, input } from '@angular/core';
-import type {
-  RepositoryAdditionState,
-  SessionDirectoryDto,
+import {
+  isActiveDirectory,
+  type RepositoryAdditionState,
+  type SessionDirectoryDto,
 } from '@claude-remote-manager/shared-types';
 
 /** Tags of repositories added while the session ran. */
@@ -32,14 +33,16 @@ export function directoryNames(
   directories: SessionDirectoryDto[],
   nameOf: (directory: SessionDirectoryDto) => string = directoryName,
 ): string[] {
-  const counts = new Map<string, number>();
-  for (const directory of directories) {
-    const name = nameOf(directory);
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  return [...counts].map(([name, count]) =>
-    count > 1 ? `${name} ×${count}` : name,
+  return groupDirectories(directories).map(({ directories: group }) =>
+    group.length > 1
+      ? `${nameOf(group[0])} ×${group.length}`
+      : nameOf(group[0]),
   );
+}
+
+/** Whether a directory is in use: not removed, its addition (if any) done. */
+export function isLiveDirectory(directory: SessionDirectoryDto): boolean {
+  return isActiveDirectory(directory) && directory.state !== 'removed';
 }
 
 /** The directories of one repository (or one other directory). */
@@ -47,11 +50,14 @@ export interface DirectoryGroup {
   key: string;
   name: string;
   directories: SessionDirectoryDto[];
+  /** How many of them are in use ({@link isLiveDirectory}). */
+  live: number;
 }
 
 /**
- * Directories grouped by repository, in the order of their first
- * directory: the clones of add_branch appear under one name.
+ * Directories grouped by repository (other directories by path), in the
+ * order of their first directory: the clones of add_branch appear under
+ * one name.
  */
 export function groupDirectories(
   directories: SessionDirectoryDto[],
@@ -65,8 +71,10 @@ export function groupDirectories(
       key,
       name: directoryName(directory),
       directories: [],
+      live: 0,
     };
     group.directories.push(directory);
+    group.live += isLiveDirectory(directory) ? 1 : 0;
     groups.set(key, group);
   }
   return [...groups.values()];
@@ -139,9 +147,16 @@ export function relativePaths(
 export class SessionDirectories {
   readonly directories = input.required<SessionDirectoryDto[]>();
   protected readonly additionLabels = ADDITION_LABELS;
-  /** Repository names (or project) for the collapsed list. */
+  /**
+   * Repository names (or project) for the collapsed list, clones in use
+   * counted (removed and failed ones are listed when expanded).
+   */
   protected readonly summary = computed(() =>
-    directoryNames(this.directories()).join(' + '),
+    directoryNames(
+      this.directories().some(isLiveDirectory)
+        ? this.directories().filter(isLiveDirectory)
+        : this.directories(),
+    ).join(' + '),
   );
   protected readonly groups = computed(() =>
     groupDirectories(this.directories()),

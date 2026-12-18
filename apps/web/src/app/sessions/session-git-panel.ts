@@ -82,7 +82,8 @@ export class SessionGitPanel {
         (directory) =>
           directory.kind === 'clone' &&
           directory.repository?.id === repositoryId &&
-          directory.state !== 'removed',
+          directory.state !== 'removed' &&
+          isActiveDirectory(directory),
       );
     /**
      * The clone a pull request is listed under: the one on its head
@@ -164,7 +165,9 @@ export class SessionGitPanel {
       session.directories
         .filter(
           (directory) =>
-            directory.kind === 'clone' && directory.state !== 'removed',
+            directory.kind === 'clone' &&
+            directory.state !== 'removed' &&
+            isActiveDirectory(directory),
         )
         .map((directory) => directory.repository?.id),
     );

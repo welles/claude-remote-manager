@@ -429,6 +429,36 @@ describe('SessionGitPanel', () => {
     });
   });
 
+  it('marks the working directory among repositories with one clone each', async () => {
+    const first = githubSession().directories[0];
+    const { element, all } = await render(
+      sessionDto({
+        directories: [
+          first,
+          {
+            ...first,
+            role: 'additional',
+            path: '/workspace/sessions/x/acme/lib',
+            repository: {
+              id: 'r2',
+              fullName: 'acme/lib',
+              local: false,
+              github: true,
+            },
+          },
+        ],
+      }),
+    );
+    const cards = [
+      ...element.querySelectorAll('[data-testid="git-repository"]'),
+    ].map((card) => words(card));
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toMatch(/^acme\/app working directory/);
+    expect(cards[1]).not.toContain('working directory');
+    expect(all('clone-count')).toEqual([]);
+    expect(all('clone-branch')).toEqual([]);
+  });
+
   it('shows each clone of a repository with its branch and its own pull requests', async () => {
     const base = githubSession();
     const first = base.directories[0];

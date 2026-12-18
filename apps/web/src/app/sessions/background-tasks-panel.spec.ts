@@ -65,9 +65,7 @@ describe('BackgroundTasksPanel', () => {
     ) as HTMLButtonElement;
     expect(toggle.title).toContain('Watch');
     expect(toggle.title).toContain('watcher');
-    expect(toggle.getAttribute('aria-label')).toContain(
-      'Watch, Command · watcher',
-    );
+    expect(toggle.getAttribute('aria-label')).toContain('Watch, Command · watcher');
     const line = () =>
       rows[1].querySelector('[data-testid="background-task-line"]');
     const full = () =>
