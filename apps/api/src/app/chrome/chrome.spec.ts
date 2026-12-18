@@ -411,7 +411,7 @@ describe('Claude in Chrome browsers', () => {
     }
   });
 
-  it('forgets the browser in use when the process changes account', async () => {
+  it('reports the account of the process besides the browser it used', async () => {
     const work = await addAccount('Work');
     const created = await createSession('main');
     const run = runner.last;
@@ -441,6 +441,7 @@ describe('Claude in Chrome browsers', () => {
     await waitFor(
       async () => (await session(created.id)).chromeAccountId === work.id,
     );
-    expect((await session(created.id)).chromeBrowser).toBeNull();
+    // Still the old account's: the session view does not count it.
+    expect((await session(created.id)).chromeBrowser?.accountId).toBe('main');
   });
 });

@@ -820,26 +820,27 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   /**
+   * The browser a session used and the account of its running process,
+   * from memory (no reads for every DTO): without a process the web app
+   * takes the session's effective account.
+   */
+  private chromeOf(
+    record: SessionRecord,
+  ): Pick<SessionDto, 'chromeBrowser' | 'chromeAccountId'> {
+    return {
+      chromeAccountId:
+        this.providerOf(record) === 'claude'
+          ? this.live.get(record.id)?.accountId || null
+          : null,
+      chromeBrowser: this.chromeBrowsers?.forSession(record.id) ?? null,
+    };
+  }
+
+  /**
    * The account whose Chrome browsers a session's Claude Code sees (the
    * one its process runs with); `null` for an unknown session or one of
    * another engine.
    */
-  /**
-   * The session's Chrome account and the browser it uses there (one seen
-   * with another account no longer counts).
-   */
-  private chromeOf(
-    sessionId: string,
-  ): Pick<SessionDto, 'chromeBrowser' | 'chromeAccountId'> {
-    const chromeAccountId = this.chromeAccountOf(sessionId);
-    const browser = this.chromeBrowsers?.forSession(sessionId) ?? null;
-    return {
-      chromeAccountId,
-      chromeBrowser:
-        browser && browser.accountId === chromeAccountId ? browser : null,
-    };
-  }
-
   chromeAccountOf(sessionId: string): string | null {
     const record = this.sessions.get(sessionId);
     if (!record || this.providerOf(record) !== 'claude') {
@@ -6822,7 +6823,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         effort: record.reviewEffort,
         running: this.automation?.runningReview?.(record.id) ?? null,
       },
-      ...this.chromeOf(record.id),
+      ...this.chromeOf(record),
     };
   }
 }

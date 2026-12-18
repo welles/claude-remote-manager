@@ -409,7 +409,7 @@
     >
       <app-session-chrome-panel
         [account]="chromeAccount()"
-        [inUse]="s.chromeBrowser ?? null"
+        [inUse]="chromeInUse()"
       />
     </section>
     } @if (hasRepositories()) {
