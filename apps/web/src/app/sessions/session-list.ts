@@ -290,6 +290,14 @@ export class SessionList implements OnInit {
       },
       error: () => {
         this.inFlight.delete(touched);
+        if (archived !== this.archived() || sequence < this.loadApplied) {
+          return;
+        }
+        if (this.sessionMap().size > 0 && this.staleSince() === null) {
+          // A reload (e.g. after a reconnect) failed: the list shown stays.
+          this.loading.set(false);
+          return;
+        }
         if (archived) {
           this.loadError.set('The archived sessions could not be loaded.');
           this.loading.set(false);
@@ -330,8 +338,10 @@ export class SessionList implements OnInit {
           replaceUrl: true,
         }));
     if (wasArchived !== this.archived()) {
-      // Frames for the other list do not belong into loads still running.
+      // Loads still running are for the other list: their lists and
+      // frames do not count.
       this.inFlight.clear();
+      this.loadApplied = this.loadsStarted;
       this.sessionMap.set(new Map());
       this.load();
     }

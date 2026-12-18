@@ -146,6 +146,21 @@ describe('SessionList', () => {
     expect(text).not.toContain('Deleted meanwhile');
   });
 
+  it('keeps the list shown when a reload after a reconnect fails', async () => {
+    const fixture = await render();
+    http.expectOne('/api/sessions').flush({
+      sessions: [sessionDto({ title: 'Shown' })],
+    });
+    FakeWebSocket.last.open();
+    http.expectOne('/api/sessions').error(new ProgressEvent('error'));
+    http.expectOne('/api/limits').flush({ accounts: [] });
+    http.expectOne('/api/accounts').flush(mainAccountList());
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(rows(fixture)[0]).toContain('Shown');
+    expect(element.textContent).not.toContain('could not be loaded');
+  });
+
   const rows = (fixture: { nativeElement: unknown }) =>
     [
       ...(fixture.nativeElement as HTMLElement).querySelectorAll(
