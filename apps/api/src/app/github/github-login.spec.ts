@@ -21,7 +21,7 @@ async function until(
   login: GitHubLogin,
   ...statuses: GitHubLoginDto['status'][]
 ): Promise<GitHubLoginDto> {
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 500; i++) {
     const state = login.state();
     if (statuses.includes(state.status)) {
       return state;

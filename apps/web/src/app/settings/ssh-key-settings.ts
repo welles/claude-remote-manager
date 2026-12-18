@@ -1,6 +1,7 @@
 import { Component, inject, input, signal, type OnInit } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
+import type { Subscription } from 'rxjs';
 import type { SshKeyDto } from '@claude-remote-manager/shared-types';
 import type { Observable } from 'rxjs';
 import { errorMessage } from '../repositories/repositories-api';
@@ -95,6 +96,8 @@ export class SshKeySettings implements OnInit {
   readonly key = signal<SshKeyDto | null>(null);
   protected readonly error = signal<string | null>(null);
   readonly busy = signal(false);
+  /** The load on its way; a newer one replaces it. */
+  private loading: Subscription | null = null;
 
   ngOnInit(): void {
     this.load();
@@ -102,7 +105,8 @@ export class SshKeySettings implements OnInit {
 
   load(): void {
     this.error.set(null);
-    this.api.status().subscribe({
+    this.loading?.unsubscribe();
+    this.loading = this.api.status().subscribe({
       next: (key) => this.key.set(key),
       error: (error: unknown) =>
         this.error.set(errorMessage(error, 'The SSH key could not be loaded.')),

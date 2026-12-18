@@ -67,6 +67,19 @@ function run(
   });
 }
 
+/** A failed `gh` call: a precondition the owner can fix, or GitHub's error. */
+function classified(message: string): Error {
+  if (NOT_LOGGED_IN.test(message)) {
+    return new SshKeyGitHubUnavailableError('GitHub is not logged in');
+  }
+  if (MISSING_KEY_SCOPE.test(message)) {
+    return new SshKeyGitHubUnavailableError(
+      'the GitHub login lacks the scope admin:public_key; log in to GitHub again',
+    );
+  }
+  return new SshKeyGitHubError(message);
+}
+
 /** `ssh-ed25519 AAAA…`: type and key, without the comment. */
 export function keyMaterial(publicKey: string): string {
   return publicKey.trim().split(/\s+/).slice(0, 2).join(' ');
@@ -157,7 +170,7 @@ export class SshKeys {
 
   /**
    * Creates the key (ed25519, no passphrase); never replaces one. One at a
-   * time: a second request while one runs finds the new key.
+   * time: a second request while one runs finds the new key and is refused.
    */
   async create(comment: string): Promise<SshKeyDto> {
     while (this.creating) {
@@ -229,7 +242,7 @@ export class SshKeys {
         ],
         { GH_PROMPT_DISABLED: '1' },
       ).catch((error: Error) => {
-        throw new SshKeyGitHubError(error.message);
+        throw classified(error.message);
       });
     }
     await this.trustGitHub(gh);
@@ -273,16 +286,7 @@ export class SshKeys {
         { GH_PROMPT_DISABLED: '1' },
       );
     } catch (error) {
-      const message = (error as Error).message;
-      if (NOT_LOGGED_IN.test(message)) {
-        throw new SshKeyGitHubUnavailableError('GitHub is not logged in');
-      }
-      if (MISSING_KEY_SCOPE.test(message)) {
-        throw new SshKeyGitHubUnavailableError(
-          'the GitHub login lacks the scope admin:public_key; log in to GitHub again',
-        );
-      }
-      throw new SshKeyGitHubError(message);
+      throw classified((error as Error).message);
     }
     return output.stdout
       .split('\n')

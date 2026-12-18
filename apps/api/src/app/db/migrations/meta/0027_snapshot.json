@@ -100,10 +100,7 @@
       "indexes": {
         "attachments_message": {
           "name": "attachments_message",
-          "columns": [
-            "session_id",
-            "message_id"
-          ],
+          "columns": ["session_id", "message_id"],
           "isUnique": false
         }
       },
@@ -112,12 +109,8 @@
           "name": "attachments_session_id_sessions_id_fk",
           "tableFrom": "attachments",
           "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -248,10 +241,7 @@
       "indexes": {
         "environment_entries_environment_name": {
           "name": "environment_entries_environment_name",
-          "columns": [
-            "environment_id",
-            "name"
-          ],
+          "columns": ["environment_id", "name"],
           "isUnique": true
         }
       },
@@ -260,12 +250,8 @@
           "name": "environment_entries_environment_id_environments_id_fk",
           "tableFrom": "environment_entries",
           "tableTo": "environments",
-          "columnsFrom": [
-            "environment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["environment_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -354,9 +340,7 @@
       "indexes": {
         "environments_name_unique": {
           "name": "environments_name_unique",
-          "columns": [
-            "name"
-          ],
+          "columns": ["name"],
           "isUnique": true
         }
       },
@@ -422,9 +406,7 @@
       "indexes": {
         "message_contexts_session": {
           "name": "message_contexts_session",
-          "columns": [
-            "session_id"
-          ],
+          "columns": ["session_id"],
           "isUnique": false
         }
       },
@@ -433,12 +415,8 @@
           "name": "message_contexts_session_id_sessions_id_fk",
           "tableFrom": "message_contexts",
           "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -511,24 +489,18 @@
       "indexes": {
         "previews_active_port": {
           "name": "previews_active_port",
-          "columns": [
-            "port"
-          ],
+          "columns": ["port"],
           "isUnique": true,
           "where": "\"previews\".\"stopped_at\" is null"
         },
         "previews_session": {
           "name": "previews_session",
-          "columns": [
-            "session_id"
-          ],
+          "columns": ["session_id"],
           "isUnique": false
         },
         "previews_label": {
           "name": "previews_label",
-          "columns": [
-            "label"
-          ],
+          "columns": ["label"],
           "isUnique": false
         }
       },
@@ -537,12 +509,8 @@
           "name": "previews_session_id_sessions_id_fk",
           "tableFrom": "previews",
           "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -888,17 +856,12 @@
       "indexes": {
         "pull_requests_repository_number": {
           "name": "pull_requests_repository_number",
-          "columns": [
-            "repository_id",
-            "number"
-          ],
+          "columns": ["repository_id", "number"],
           "isUnique": true
         },
         "pull_requests_session": {
           "name": "pull_requests_session",
-          "columns": [
-            "session_id"
-          ],
+          "columns": ["session_id"],
           "isUnique": false
         }
       },
@@ -907,12 +870,8 @@
           "name": "pull_requests_session_id_sessions_id_fk",
           "tableFrom": "pull_requests",
           "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -920,12 +879,8 @@
           "name": "pull_requests_repository_id_repositories_id_fk",
           "tableFrom": "pull_requests",
           "tableTo": "repositories",
-          "columnsFrom": [
-            "repository_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["repository_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -998,9 +953,7 @@
       "indexes": {
         "push_subscriptions_endpoint_unique": {
           "name": "push_subscriptions_endpoint_unique",
-          "columns": [
-            "endpoint"
-          ],
+          "columns": ["endpoint"],
           "isUnique": true
         }
       },
@@ -1115,17 +1068,12 @@
       "indexes": {
         "repositories_owner_name": {
           "name": "repositories_owner_name",
-          "columns": [
-            "owner",
-            "name"
-          ],
+          "columns": ["owner", "name"],
           "isUnique": true
         },
         "repositories_local_path": {
           "name": "repositories_local_path",
-          "columns": [
-            "local_path"
-          ],
+          "columns": ["local_path"],
           "isUnique": true
         }
       },
@@ -1190,11 +1138,7 @@
       "indexes": {
         "search_documents_unique": {
           "name": "search_documents_unique",
-          "columns": [
-            "session_id",
-            "anchor",
-            "hash"
-          ],
+          "columns": ["session_id", "anchor", "hash"],
           "isUnique": true
         }
       },
@@ -1203,12 +1147,8 @@
           "name": "search_documents_session_id_sessions_id_fk",
           "tableFrom": "search_documents",
           "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1248,12 +1188,8 @@
           "name": "search_sessions_session_id_sessions_id_fk",
           "tableFrom": "search_sessions",
           "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1406,19 +1342,12 @@
       "indexes": {
         "session_directories_session_position": {
           "name": "session_directories_session_position",
-          "columns": [
-            "session_id",
-            "position"
-          ],
+          "columns": ["session_id", "position"],
           "isUnique": true
         },
         "session_directories_session_repository_branch": {
           "name": "session_directories_session_repository_branch",
-          "columns": [
-            "session_id",
-            "repository_id",
-            "branch"
-          ],
+          "columns": ["session_id", "repository_id", "branch"],
           "isUnique": true
         }
       },
@@ -1427,12 +1356,8 @@
           "name": "session_directories_session_id_sessions_id_fk",
           "tableFrom": "session_directories",
           "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1440,12 +1365,8 @@
           "name": "session_directories_repository_id_repositories_id_fk",
           "tableFrom": "session_directories",
           "tableTo": "repositories",
-          "columnsFrom": [
-            "repository_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["repository_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1511,10 +1432,7 @@
       "indexes": {
         "session_events_session": {
           "name": "session_events_session",
-          "columns": [
-            "session_id",
-            "id"
-          ],
+          "columns": ["session_id", "id"],
           "isUnique": false
         }
       },
@@ -1523,12 +1441,8 @@
           "name": "session_events_session_id_sessions_id_fk",
           "tableFrom": "session_events",
           "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1711,9 +1625,7 @@
       "indexes": {
         "sessions_slug_unique": {
           "name": "sessions_slug_unique",
-          "columns": [
-            "slug"
-          ],
+          "columns": ["slug"],
           "isUnique": true
         }
       },
@@ -1722,12 +1634,8 @@
           "name": "sessions_environment_id_environments_id_fk",
           "tableFrom": "sessions",
           "tableTo": "environments",
-          "columnsFrom": [
-            "environment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["environment_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -1835,9 +1743,7 @@
       "indexes": {
         "shown_files_session": {
           "name": "shown_files_session",
-          "columns": [
-            "session_id"
-          ],
+          "columns": ["session_id"],
           "isUnique": false
         }
       },
@@ -1846,12 +1752,8 @@
           "name": "shown_files_session_id_sessions_id_fk",
           "tableFrom": "shown_files",
           "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1945,16 +1847,12 @@
       "indexes": {
         "usage_records_session": {
           "name": "usage_records_session",
-          "columns": [
-            "session_id"
-          ],
+          "columns": ["session_id"],
           "isUnique": false
         },
         "usage_records_created_at": {
           "name": "usage_records_created_at",
-          "columns": [
-            "created_at"
-          ],
+          "columns": ["created_at"],
           "isUnique": false
         }
       },

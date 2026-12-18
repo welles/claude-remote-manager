@@ -1,9 +1,4 @@
-import {
-  mkdtempSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { get as httpGet, type Server } from 'node:http';
 import { tmpdir } from 'node:os';

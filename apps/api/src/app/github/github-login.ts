@@ -55,7 +55,7 @@ function lastLines(output: string): string {
  * the user the API runs as (the same login `gh` in a terminal and the
  * sessions use), shows its device code, and after the owner entered it on
  * GitHub sets git up to use the login for HTTPS (`gh auth setup-git`).
- * One login at a time (until its git setup ended too); a new start
+ * One login at a time (until its git setup ended, unless cancelled); a new start
  * replaces a failed or finished one. Each login has a generation number,
  * so that a replaced or cancelled one never writes the state again.
  */
