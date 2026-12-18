@@ -394,13 +394,18 @@ export class SessionList implements OnInit {
    */
   protected extraLabel(session: SessionDto): string {
     const main = workingDirectoryOf(session);
-    const others = directoriesInUse(session.directories).filter(
-      (directory) => directory !== main,
-    );
-    const siblings = others.filter(
+    const inUse = directoriesInUse(session.directories);
+    const others = inUse.filter((directory) => directory !== main);
+    const clonesOfMain = others.filter(
       (directory) =>
         main?.repository && directory.repository?.id === main.repository.id,
     ).length;
+    // With the working directory's clone removed, one of the others is the
+    // repository's clone in use, not a further one.
+    const siblings =
+      main && !inUse.includes(main)
+        ? Math.max(0, clonesOfMain - 1)
+        : clonesOfMain;
     const labels = [
       ...(siblings > 0
         ? [siblings === 1 ? '1 clone' : `${siblings} clones`]

@@ -552,6 +552,30 @@ describe('SessionList', () => {
     expect(rows(fixture)[1]).toContain('2 questions');
   });
 
+  it('does not count the clone left in use as a further one when the working directory was removed', async () => {
+    const main = sessionDirectory({ state: 'removed' });
+    const fixture = await render();
+    http.expectOne('/api/sessions').flush({
+      sessions: [
+        sessionDto({
+          id: 'k1',
+          directories: [
+            main,
+            {
+              ...main,
+              role: 'additional',
+              path: `${main.path}-2`,
+              state: 'ready',
+            },
+          ],
+        }),
+      ],
+    });
+    await fixture.whenStable();
+    expect(rows(fixture)[0]).not.toContain('clone');
+    expect(rows(fixture)[0]).not.toContain('+ ');
+  });
+
   it('keeps folders of the same name apart', async () => {
     const folder = (path: string) =>
       sessionDirectory({ kind: 'directory', path, repository: null });
