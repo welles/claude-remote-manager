@@ -306,9 +306,31 @@ export class SessionView implements OnInit {
     const fallback = this.modelOptions().find(
       (option) => option.value === null,
     );
+    const chosen = this.modelOptions().find(
+      (option) =>
+        option.value === normalizeModel(this.session()?.model ?? null),
+    );
+    // An alias of the model the default stands for is the default.
+    if (
+      fallback?.resolvedModel &&
+      chosen?.resolvedModel === fallback.resolvedModel
+    ) {
+      return null;
+    }
     return fallback?.resolvedModel
       ? readableModelName(fallback.resolvedModel)
       : '';
+  });
+  /** What the permission mode in effect means, on a tap of it. */
+  protected readonly modeDetails = computed(() => {
+    const session = this.session();
+    if (!session) {
+      return null;
+    }
+    const override = session.permissionModeOverride;
+    return override
+      ? this.overrideInfo[override.reason].description
+      : this.modeInfo[session.permissionMode].description;
   });
   /** The usage in detail, on a tap of the usage line. */
   protected readonly usageDetails = computed(() => {
