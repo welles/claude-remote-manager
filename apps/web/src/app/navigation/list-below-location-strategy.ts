@@ -8,7 +8,7 @@ import { Injectable, inject } from '@angular/core';
 
 /**
  * In the state of a history entry whose entry below is the session list:
- * the list's URL (`/`, or with its query such as `/?waiting=1`).
+ * the list's URL (`/`, or with its query such as `/?archived=1`).
  */
 const LIST_BELOW = 'crmListBelow';
 

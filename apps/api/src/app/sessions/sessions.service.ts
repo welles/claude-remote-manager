@@ -22,6 +22,7 @@ import type {
 import {
   CLAUDE_WAIT_LIMIT_MINUTES,
   isRetiredClone,
+  MERGE_CI_WAIT_PREFIX,
   DEFAULT_ENGINE,
   ENGINE_DEFAULT_PERMISSION_MODE,
   ENGINE_PERMISSION_MODES,
@@ -395,7 +396,10 @@ interface LiveSession {
   contextResults: number;
   /** Status and `waitingFor` last published (`status/waitingFor`). */
   publishedStatus: string;
-  /** The pending requests' summary last published (JSON). */
+  /**
+   * The pending requests' summary and `waitingReason` last published
+   * (JSON).
+   */
   publishedPending: string;
   /** Why the current process is being closed on purpose. */
   closing: 'idle' | 'shutdown' | 'end' | null;
@@ -1060,11 +1064,18 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Publishes the current state of a session after a change made outside
-   * this service (push, pull request).
+   * this service (push, pull request): with a process also its status as
+   * `session.status` when that changed (e.g. a pull request opened or the
+   * CI of a merge that autoclose waits for settled, see
+   * {@link effectiveStatus}).
    */
   publishUpdate(id: string): void {
     const record = this.sessions.get(id);
-    if (record) {
+    if (!record) {
+      return;
+    }
+    const live = this.live.get(id);
+    if (!live || !this.publishStatus(live)) {
       this.updates.next(this.toDto(record));
     }
   }
@@ -1076,14 +1087,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * the session.
    */
   reviewChanged(id: string): void {
-    const record = this.sessions.get(id);
-    if (!record) {
-      return;
-    }
-    const live = this.live.get(id);
-    if (!live || !this.publishStatus(live)) {
-      this.updates.next(this.toDto(record));
-    }
+    this.publishUpdate(id);
   }
 
   /**
@@ -2321,7 +2325,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       order: Promise.resolve(),
       contextResults: 0,
       publishedStatus: '',
-      publishedPending: 'null',
+      publishedPending: JSON.stringify([null, null]),
       closing: null,
       idleTimer: null,
       consuming: null,
@@ -4892,7 +4896,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * What the session waits for, while it shows `background`: what Claude
    * said (`set_waiting_state` with `work`), else the independent review
    * that runs (`Reviewing`), else the CI of its pull requests (`CI of
-   * #12`) unless background tasks are what it waits for (the client shows
+   * #12`) or, after a merge, the CI autoclose waits for (`CI after merging
+   * #12`), unless background tasks are what it waits for (the client shows
    * their number).
    */
   private waitingReason(record: SessionRecord): string | null {
@@ -4901,15 +4906,14 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
     const live = this.live.get(record.id);
     const review = this.reviewRuns(record.id) ? REVIEW_WAIT_LABEL : null;
+    const ci = this.ciWaitLabel(record) ?? mergeCiWaitLabel(record);
     if (live?.claudeWait?.on === 'work') {
-      return live.claudeWait.reason ?? review ?? this.ciWaitLabel(record);
+      return live.claudeWait.reason ?? review ?? ci;
     }
     if (review) {
       return review;
     }
-    return live && this.waitsForBackground(live)
-      ? null
-      : this.ciWaitLabel(record);
+    return live && this.waitsForBackground(live) ? null : ci;
   }
 
   /**
@@ -6058,6 +6062,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
             ? 'setup'
             : this.waitsForBackgroundById(record.id) ||
                 this.ciWaitLabel(record) !== null ||
+                mergeCiWaitLabel(record) !== null ||
                 this.reviewRuns(record.id)
               ? 'background'
               : 'message',
@@ -6075,10 +6080,15 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const record = this.requireRecord(live.id);
     const effective = this.effectiveStatus(record);
     const key = statusKey(effective);
-    const pending = JSON.stringify(this.pendingSummary(record));
+    const pending = JSON.stringify([
+      this.pendingSummary(record),
+      this.waitingReason(record),
+    ]);
     if (key === live.publishedStatus) {
       if (pending !== live.publishedPending) {
-        // Another request came or one was answered: same status, but the
+        // Another request came or one was answered, or the session waits
+        // for something else in the background (e.g. Claude's wait ended
+        // while autoclose waits for merge CI): same status, but the
         // session list says what it waits for.
         live.publishedPending = pending;
         this.updates.next(this.toDto(record));
@@ -6833,6 +6843,29 @@ export function reportCommand(text: string, ok: boolean): string {
       : text;
   const encoded = Buffer.from(`${bounded}\n`, 'utf8').toString('base64');
   return `printf '%s' '${encoded}' | base64 -d${ok ? '' : '; false'}`;
+}
+
+/**
+ * What autoclose waits for after a merge (`CI after merging #12`): the CI
+ * of merge commits that still runs or has not shown up yet, while
+ * autoclose is on, has not ended the session and could end it (no pull
+ * request of the session is open); `null` if nothing. A failure does not
+ * count: the session stays open then and Claude is told.
+ */
+function mergeCiWaitLabel(record: SessionRecord): string | null {
+  if (
+    record.autoclosedAt ||
+    !record.pullRequests.some((pull) => pull.autoclose) ||
+    record.pullRequests.some((pull) => pull.state === 'open')
+  ) {
+    return null;
+  }
+  const labels = record.pullRequests
+    .filter((pull) => pull.mergeCiState === 'waiting')
+    .map((pull) => `#${pull.number}`);
+  return labels.length > 0
+    ? `${MERGE_CI_WAIT_PREFIX}${[...new Set(labels)].join(', ')}`
+    : null;
 }
 
 const statusKey = (status: {

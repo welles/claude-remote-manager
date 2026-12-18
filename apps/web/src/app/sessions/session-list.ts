@@ -21,7 +21,8 @@ import {
 import {
   canResume,
   isActiveDirectory,
-  needsUser,
+  workingDirectoryOf,
+  type SessionDirectoryDto,
   type SessionDto,
 } from '@claude-remote-manager/shared-types';
 import { LimitsIndicator } from '../limits/limits-indicator';
@@ -42,29 +43,53 @@ import { SessionSearch } from './session-search';
 import { SessionSocket } from './session-socket';
 import { SessionsApi } from './sessions-api';
 
-/** What the list shows: all current sessions, a part of them, or the archive. */
-export type SessionFilter = 'all' | 'waiting' | 'running' | 'archived';
-
-interface SessionGroup {
-  key: string;
+/** A part of a repository's sessions: whose turn it is. */
+interface SessionStateGroup {
+  key: 'ready' | 'progress';
   label: string;
   sessions: SessionDto[];
 }
 
-const RUNNING = new Set(['preparing', 'running']);
+/** The sessions of one main repository (or of scratch directories). */
+interface RepositoryGroup {
+  key: string;
+  label: string;
+  /** A repository, or a folder (scratch directories, plain directories). */
+  icon: 'repo' | 'folder';
+  count: number;
+  states: SessionStateGroup[];
+}
 
-/** Working: preparing, on a turn, or on background tasks Claude started. */
-function active(session: SessionDto): boolean {
-  return RUNNING.has(session.status) || session.waitingFor === 'background';
+const SCRATCH = 'Scratch';
+
+/**
+ * In progress: Claude goes on by itself (preparing, on a turn, on
+ * background tasks, CI or the usage limit). All others wait for the user
+ * (needs you, ready, failed, finished) and count as ready.
+ */
+function inProgress(session: SessionDto): boolean {
+  return statusKind(session) === 'running';
+}
+
+/** What names a directory: its repository, `Scratch`, else its folder. */
+function directoryLabel(directory: SessionDirectoryDto): string {
+  if (directory.kind === 'scratch') {
+    return SCRATCH;
+  }
+  return (
+    directory.repository?.fullName ??
+    directory.path.split('/').filter(Boolean).pop() ??
+    directory.path
+  );
 }
 
 /**
- * Start page: the sessions, grouped by what they need (needs you, ready,
- * running, recent), with search and filters; "New session" leads to `/new`. Query
- * parameters (app shortcuts, links): `waiting` shows only sessions that
- * need the user (open approval, question, plan or failed setup; the same
- * count as the badge), `running` only working ones, `archived` the archive.
- * `new` and `share` (older shortcuts and share targets) go on to `/new`.
+ * Start page: the sessions, grouped by their main repository (the group
+ * with the newest change first), in it those waiting for the user ("Ready")
+ * above those in progress, each newest change first; with search, and a
+ * link to the archive at the end. "New session" leads to `/new`. Query
+ * parameters: `archived` shows the archive; `new` and `share` (older
+ * shortcuts and share targets) go on to `/new`.
  * Without a connection it shows the last known list, marked as stale.
  */
 @Component({
@@ -113,8 +138,8 @@ export class SessionList implements OnInit {
   protected readonly loadError = signal<string | null>(null);
   /** When the list shown was loaded, if it is the stored one (offline). */
   protected readonly staleSince = signal<string | null>(null);
-  protected readonly filter = signal<SessionFilter>('all');
-  protected readonly archived = computed(() => this.filter() === 'archived');
+  /** The archive is shown instead of the current sessions. */
+  protected readonly archived = signal(false);
   /** A search query is entered: its results replace the list. */
   protected readonly searching = signal(false);
   protected readonly resumable = canResume;
@@ -124,51 +149,49 @@ export class SessionList implements OnInit {
       b.updatedAt.localeCompare(a.updatedAt),
     ),
   );
-  protected readonly needsYouCount = computed(
-    () => this.sessions().filter(needsUser).length,
+  /** Groups are h2 on the page, h3 below "Archived sessions" or the pane's h2. */
+  protected readonly headingLevel = computed(() =>
+    this.pane() || this.archived() ? 3 : 2,
   );
-  protected readonly runningCount = computed(
-    () => this.sessions().filter(active).length,
-  );
-  protected readonly shown = computed(() => {
-    const sessions = this.sessions();
-    switch (this.filter()) {
-      case 'waiting':
-        return sessions.filter(needsUser);
-      case 'running':
-        return sessions.filter(active);
-      default:
-        return sessions;
-    }
-  });
   /**
-   * Needs you, ready (the user's turn), running, then the rest; the archive
-   * and filters as one.
+   * By main repository, the group with the newest change first; in each,
+   * ready above in progress, each newest change first (as `sessions`).
    */
-  protected readonly groups = computed<SessionGroup[]>(() => {
-    const shown = this.shown();
-    if (this.filter() !== 'all') {
-      return [{ key: this.filter(), label: '', sessions: shown }];
+  protected readonly groups = computed<RepositoryGroup[]>(() => {
+    const groups = new Map<string, RepositoryGroup>();
+    for (const session of this.sessions()) {
+      const main = workingDirectoryOf(session);
+      const label = main ? directoryLabel(main) : SCRATCH;
+      // Keyed by what it is, not its label (two folders may share a name).
+      const key =
+        !main || main.kind === 'scratch'
+          ? 'scratch'
+          : main.repository
+            ? `repo:${main.repository.id}`
+            : `path:${main.path}`;
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          key,
+          label,
+          icon: main?.repository ? 'repo' : 'folder',
+          count: 0,
+          states: [
+            { key: 'ready', label: 'Ready', sessions: [] },
+            { key: 'progress', label: 'In progress', sessions: [] },
+          ],
+        };
+        groups.set(key, group);
+      }
+      group.count++;
+      group.states[inProgress(session) ? 1 : 0].sessions.push(session);
     }
-    const groups: SessionGroup[] = [
-      { key: 'waiting', label: 'Needs you', sessions: [] },
-      { key: 'ready', label: 'Ready', sessions: [] },
-      { key: 'running', label: 'Running', sessions: [] },
-      { key: 'recent', label: 'Recent', sessions: [] },
-    ];
-    for (const session of shown) {
-      const kind = statusKind(session);
-      const index =
-        kind === 'attention'
-          ? 0
-          : kind === 'idle'
-            ? 1
-            : active(session)
-              ? 2
-              : 3;
-      groups[index].sessions.push(session);
-    }
-    return groups.filter((group) => group.sessions.length > 0);
+    // The archive has no session in progress (archived ones are done).
+    // Sessions come newest first, so the groups are in order of their newest.
+    return [...groups.values()].map((group) => ({
+      ...group,
+      states: group.states.filter((state) => state.sessions.length > 0),
+    }));
   });
 
   constructor() {
@@ -208,15 +231,14 @@ export class SessionList implements OnInit {
       });
       return;
     }
-    this.filter.set(
-      params.has('archived')
-        ? 'archived'
-        : params.has('waiting')
-          ? 'waiting'
-          : params.has('running')
-            ? 'running'
-            : 'all',
-    );
+    this.archived.set(params.has('archived'));
+    // The URL leads (the tab "Sessions" or Back leave the archive while the
+    // list stays the same component); beside a session the pane decides.
+    if (!this.pane()) {
+      this.route.queryParamMap
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe((query) => this.switchTo(query.has('archived')));
+    }
     this.modelsStore.load();
     this.enginesStore.load();
     const timer = setInterval(() => this.now.set(Date.now()), 30_000);
@@ -321,34 +343,35 @@ export class SessionList implements OnInit {
   /** Loads started, and the newest whose list is shown. */
   private loadsStarted = 0;
   private loadApplied = 0;
-  /** A loaded list of the current filter is shown (not the stored one). */
+  /** A loaded list (current or archived) is shown (not the stored one). */
   private listShown = false;
   /** Per load in flight: sessions frames changed (`null`: deleted). */
   private readonly inFlight = new Set<Map<string, SessionDto | null>>();
 
-  protected setFilter(filter: SessionFilter): void {
-    const wasArchived = this.archived();
-    this.filter.set(filter);
-    void (this.pane()
-      ? Promise.resolve()
-      : this.router.navigate([], {
-          queryParams: {
-            waiting: filter === 'waiting' ? 1 : null,
-            running: filter === 'running' ? 1 : null,
-            archived: filter === 'archived' ? 1 : null,
-          },
-          queryParamsHandling: 'merge',
-          replaceUrl: true,
-        }));
-    if (wasArchived !== this.archived()) {
-      // Loads still running are for the other list: their lists and
-      // frames do not count.
-      this.inFlight.clear();
-      this.loadApplied = this.loadsStarted;
-      this.listShown = false;
-      this.sessionMap.set(new Map());
-      this.load();
+  /** Shows the archive or the current sessions (through the URL on the page). */
+  protected showArchive(archived: boolean): void {
+    if (this.pane()) {
+      this.switchTo(archived);
+    } else {
+      void this.router.navigate([], {
+        queryParams: archived ? { archived: 1 } : {},
+        replaceUrl: true,
+      });
     }
+  }
+
+  private switchTo(archived: boolean): void {
+    if (archived === this.archived()) {
+      return;
+    }
+    this.archived.set(archived);
+    // Loads still running are for the other list: their lists and frames
+    // do not count.
+    this.inFlight.clear();
+    this.loadApplied = this.loadsStarted;
+    this.listShown = false;
+    this.sessionMap.set(new Map());
+    this.load();
   }
 
   private drop(id: string): void {
@@ -364,17 +387,16 @@ export class SessionList implements OnInit {
     }
   }
 
-  /** Repositories of a session, e.g. `acme/app + acme/lib`, or `Scratch`. */
-  protected workspaceLabel(session: SessionDto): string {
-    return session.directories
-      .filter(isActiveDirectory)
-      .map((directory) =>
-        directory.kind === 'scratch'
-          ? 'Scratch'
-          : (directory.repository?.fullName ?? null),
-      )
-      .filter((name): name is string => name !== null)
-      .join(' + ');
+  /**
+   * The session's further repositories besides the main one (which names
+   * its group), e.g. `+ acme/lib`; empty for a single one.
+   */
+  protected extraLabel(session: SessionDto): string {
+    const main = workingDirectoryOf(session);
+    const others = session.directories
+      .filter((directory) => directory !== main && isActiveDirectory(directory))
+      .map(directoryLabel);
+    return others.length > 0 ? `+ ${others.join(' + ')}` : '';
   }
 
   /**

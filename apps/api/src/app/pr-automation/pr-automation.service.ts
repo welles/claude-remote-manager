@@ -702,6 +702,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         }
       }
     }
+    // With the status: autoclose off ends a wait for the CI of a merge.
     this.sessions.publishUpdate(sessionId);
     if (wantsLoop === true) {
       // The first round starts now if the session's turn is over.
@@ -2847,6 +2848,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       pullRequestDto(this.records.pullRequest(pull.id) ?? pull),
       note,
     );
+    // With the status: autoclose may wait for the CI of the merge now.
     this.sessions.publishUpdate(session.id);
     if (wake && (!autoclose || held)) {
       await this.wakeAfterClose(session.id, pull);
@@ -3048,6 +3050,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       text: `The CI of the merge commit ${shortSha(pull.mergeCommitSha)} of ${pull.repositoryName}#${pull.number} could not be read (${reason}); autoclose no longer waits for it.`,
     });
     await this.afterMergeCi(pull.sessionId);
+    this.sessions.publishUpdate(pull.sessionId);
   }
 
   private async checkMergeCiOf(pull: PullRequestRecord): Promise<void> {
@@ -3066,6 +3069,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         mergeCiSettledAt: new Date(),
       });
       await this.afterMergeCi(pull.sessionId);
+      this.sessions.publishUpdate(pull.sessionId);
       return;
     }
     const name = `${pull.repositoryName}#${pull.number}`;
@@ -3120,6 +3124,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         text: `No CI showed up for the merge commit ${shortSha(sha)} of ${name}.`,
       });
       await this.afterMergeCi(pull.sessionId);
+      this.sessions.publishUpdate(pull.sessionId);
       return;
     }
     // A failure counts at once, also while other checks still run (e.g. a
@@ -3149,6 +3154,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         text: `The CI of the merge commit ${shortSha(sha)} of ${name} passed (${states.length} check${states.length === 1 ? '' : 's'}).`,
       });
       await this.afterMergeCi(pull.sessionId);
+      this.sessions.publishUpdate(pull.sessionId);
       return;
     }
     this.records.updatePullRequest(pull.id, {
@@ -3172,8 +3178,10 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       pullRequestDto(this.records.pullRequest(pull.id) ?? pull),
       `${detail}. Autoclose keeps the session open; ${told}.`,
     );
-    this.sessions.publishUpdate(pull.sessionId);
+    // After telling Claude: a woken session runs, else it waits for a
+    // message now (no second push of the finished turn in between).
     await this.reportMergeCiFailure(pull.sessionId);
+    this.sessions.publishUpdate(pull.sessionId);
   }
 
   /**
@@ -3186,12 +3194,18 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     if (!session || session.pullRequests.some((entry) => entry.autoclose)) {
       return false;
     }
+    let dropped = false;
     for (const entry of session.pullRequests) {
       if (entry.mergeCiState === 'waiting' || entry.mergeCiState === 'failed') {
         this.records.updatePullRequest(entry.id, { mergeCiState: null });
         this.mergeCiSeen.delete(entry.id);
         this.mergeCiReadFailures.delete(entry.id);
+        dropped = true;
       }
+    }
+    if (dropped) {
+      // Ready now, no longer waiting for the CI.
+      this.sessions.publishUpdate(sessionId);
     }
     return true;
   }

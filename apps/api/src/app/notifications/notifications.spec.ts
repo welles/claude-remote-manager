@@ -7,6 +7,8 @@ import type {
   SessionDto,
 } from '@claude-remote-manager/shared-types';
 import { AccountsService } from '../accounts/accounts.service';
+import { RepositoryRepository } from '../repositories/repository.repository';
+import { SessionRepository } from '../sessions/session.repository';
 import { SESSIONS_WS_PATH } from '../sessions/sessions.gateway';
 import { SessionsService } from '../sessions/sessions.service';
 import { flush, resultMessage, waitFor } from '../sessions/testing/fake-agent';
@@ -644,6 +646,95 @@ describe('notifications', () => {
     await service.settled();
     expect(push.payloads('withdraw').map((p) => p.tags)).toEqual([
       [`turn-${session.id}`],
+    ]);
+  });
+
+  // A merged pull request of the session whose merge CI autoclose waits
+  // for.
+  const mergeCiWait = (session: SessionDto) => {
+    app.app.get(RepositoryRepository).create({
+      id: 'r-app',
+      owner: 'alice',
+      name: 'app',
+      cloneUrl: null,
+      localPath: join(app.dir, 'repos', 'app'),
+      setupScript: null,
+    });
+    const records = app.app.get(SessionRepository);
+    const merged = records.savePullRequest({
+      sessionId: session.id,
+      repositoryId: 'r-app',
+      number: 12,
+      url: 'https://github.com/alice/app/pull/12',
+      title: 'PR 12',
+      state: 'merged',
+      draft: false,
+      headBranch: 'feature',
+      baseBranch: 'main',
+      createdBy: 'claude',
+      openedAt: new Date(),
+      closedAt: new Date(),
+      mergedAt: new Date(),
+      syncedAt: new Date(),
+    });
+    records.updatePullRequest(merged.id, {
+      autoclose: true,
+      closeHandledAt: new Date(),
+      mergeCommitSha: 'a'.repeat(40),
+      mergeCiState: 'waiting',
+    });
+  };
+
+  it('reports a turn that ends while autoclose waits for the CI of a merge', async () => {
+    await device();
+    const session = await createSession();
+    mergeCiWait(session);
+
+    await finishTurn('Merged it.');
+    expect(app.app.get(SessionsService).get(session.id)).toMatchObject({
+      status: 'waiting',
+      waitingFor: 'background',
+      waitingReason: 'CI after merging #12',
+    });
+    expect(push.payloads('show')).toMatchObject([
+      { tag: `turn-${session.id}`, body: expect.stringContaining('Merged') },
+    ]);
+  });
+
+  it('reports the turn once a background wait hands over to the merge CI wait', async () => {
+    await device();
+    const session = await createSession();
+    const sessions = app.app.get(SessionsService);
+    sessions.backgroundReportGraceMs = 5;
+    mergeCiWait(session);
+    const tasks = (...ids: string[]) => ({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: ids.map((id) => ({
+        task_id: id,
+        task_type: 'local_bash',
+        description: id,
+      })),
+    });
+    app.runner.last.emit(tasks('watch'));
+    await flush();
+
+    // Ends while a background task runs: it waits for that first.
+    await finishTurn('Merged it.');
+    expect(sessions.get(session.id)).toMatchObject({
+      waitingFor: 'background',
+      waitingReason: null,
+    });
+    expect(push.payloads('show')).toEqual([]);
+
+    // The task ended: only autoclose's wait is left, the turn is news.
+    app.runner.last.emit(tasks());
+    await waitFor(
+      () => sessions.get(session.id).waitingReason === 'CI after merging #12',
+    );
+    await waitFor(() => push.payloads('show').length > 0);
+    expect(push.payloads('show')).toMatchObject([
+      { tag: `turn-${session.id}`, body: expect.stringContaining('Merged') },
     ]);
   });
 

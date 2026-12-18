@@ -111,9 +111,109 @@ describe('SessionReviewPanel', () => {
     await fixture.whenStable();
   };
 
+  const openSettings = async (fixture: ComponentFixture<unknown>) => {
+    const element = fixture.nativeElement as HTMLElement;
+    element
+      .querySelector<HTMLButtonElement>('[data-testid="review-edit"]')
+      ?.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    // The selects show their values one round later.
+    fixture.detectChanges();
+    await fixture.whenStable();
+  };
+
+  /** The visible value of a setting row and its marked element. */
+  const valueOf = (element: HTMLElement, testId: string) => {
+    const value = element.querySelector<HTMLElement>(
+      `[data-testid="${testId}"] [data-setting-value]`,
+    );
+    return {
+      text: value?.textContent?.trim(),
+      title:
+        element
+          .querySelector(`[data-testid="${testId}"] [data-tap-details]`)
+          ?.getAttribute('title') ?? null,
+      marked: value?.classList.contains('override-mark') ?? false,
+    };
+  };
+
+  it('shows the settings read-only, a dot for a choice of its own', async () => {
+    const { fixture, text, element } = await render(
+      sessionDto({ review: review({ effort: 'low' }) }),
+    );
+    await flushModels(fixture, '/api/models', claudeModels);
+    expect(valueOf(element, 'review-mode')).toEqual({
+      text: 'When Claude asks',
+      title: null,
+      marked: false,
+    });
+    expect(valueOf(element, 'review-reviewer')).toEqual({
+      text: 'Fable 5.2 · Low',
+      title: 'Chosen for this session; default: Fable 5.2 · High',
+      marked: true,
+    });
+    // Screen readers hear it too.
+    expect(text('review-reviewer')[0]).toContain(
+      '(Chosen for this session; default: Fable 5.2 · High)',
+    );
+    // The fields only in the dialog.
+    expect(text('review-model-select')).toEqual([]);
+    await openSettings(fixture);
+    expect(text('review-mode-hint')).toHaveLength(1);
+    expect(text('review-model-select')).toHaveLength(1);
+
+    // "Done" closes it, and the fields go again.
+    element
+      .querySelector<HTMLButtonElement>('[data-testid="review-settings-done"]')
+      ?.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(text('review-model-select')).toEqual([]);
+  });
+
+  it('shows no dot with the app defaults, also when chosen explicitly', async () => {
+    const { fixture, element } = await render(
+      sessionDto({
+        review: review({ effort: 'high', model: 'claude-fable-5-2' }),
+      }),
+    );
+    await flushModels(fixture, '/api/models', claudeModels);
+    expect(valueOf(element, 'review-reviewer')).toEqual({
+      text: 'Fable 5.2 · High',
+      title: null,
+      marked: false,
+    });
+    expect(element.querySelector('.override-mark')).toBeNull();
+  });
+
+  it('marks when reviews start other than by default', async () => {
+    const { fixture, element } = await render(
+      sessionDto({ review: review({ mode: 'off' }) }),
+    );
+    await flushModels(fixture, '/api/models', claudeModels);
+    expect(valueOf(element, 'review-mode')).toEqual({
+      text: 'Off',
+      title: 'Chosen for this session; default: When Claude asks',
+      marked: true,
+    });
+  });
+
+  it('offers no changes while disconnected', async () => {
+    const { fixture, element } = await render(sessionDto({ review: review() }));
+    await flushModels(fixture, '/api/models', claudeModels);
+    fixture.componentRef.setInput('enabled', false);
+    fixture.detectChanges();
+    expect(
+      element.querySelector<HTMLButtonElement>('[data-testid="review-edit"]')
+        ?.disabled,
+    ).toBe(true);
+  });
+
   it('looks as before with one engine', async () => {
     const { fixture, text } = await render(sessionDto({ review: review() }));
     await flushModels(fixture, '/api/models', claudeModels);
+    await openSettings(fixture);
     expect(text('review-engine-select')).toEqual([]);
     expect(await optionsOf(fixture, 'review-model-select')).toEqual([
       'App default (Fable 5.2)',
@@ -129,6 +229,7 @@ describe('SessionReviewPanel', () => {
       ['claude-code', 'codex'],
     );
     await flushModels(fixture, '/api/models?engine=codex', codexModels);
+    await openSettings(fixture);
     expect(text('review-engine-select')).toEqual(['App default (Codex)']);
     // Codex's models; "App default" stands for its default model.
     expect(await optionsOf(fixture, 'review-model-select')).toEqual([

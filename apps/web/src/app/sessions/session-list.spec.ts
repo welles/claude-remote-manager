@@ -11,7 +11,7 @@ import { SessionList } from './session-list';
 import { SESSION_LIST_KEY, saveSessionList } from './session-list-cache';
 import { WEBSOCKET_FACTORY } from './session-socket';
 import { FakeWebSocket, fakeWebSocketFactory } from './testing/fake-websocket';
-import { sessionDto } from './testing/session-dto';
+import { sessionDirectory, sessionDto } from './testing/session-dto';
 
 describe('SessionList', () => {
   let http: HttpTestingController;
@@ -79,15 +79,13 @@ describe('SessionList', () => {
     await fixture.whenStable();
 
     const element = fixture.nativeElement as HTMLElement;
-    const rows = () =>
-      [...element.querySelectorAll('[data-testid="session"]')].map((row) =>
-        row.textContent?.replace(/\s+/g, ' ').trim(),
-      );
-    expect(rows()[0]).toContain('Reply with pong');
-    expect(rows()[0]).toContain('Ready');
-    expect(rows()[0]).toContain('acme/app');
-    expect(rows()[0]).toContain('1.5k tokens · $0.01');
-    expect(rows()[1]).toContain('Finished');
+    expect(rows(fixture)[0]).toContain('Reply with pong');
+    expect(rows(fixture)[0]).toContain('Ready');
+    expect(
+      element.querySelector('[data-testid="group-label"]')?.textContent,
+    ).toContain('acme/app');
+    expect(rows(fixture)[0]).toContain('1.5k tokens · $0.01');
+    expect(rows(fixture)[1]).toContain('Finished');
 
     FakeWebSocket.last.open();
     reloadedAfterOpen([
@@ -109,9 +107,9 @@ describe('SessionList', () => {
       }),
     });
     await fixture.whenStable();
-    // Running comes after the ready session, before the recent ones.
-    expect(rows()[1]).toContain('Older');
-    expect(rows()[1]).toContain('Running');
+    // In progress below the ready session of the same repository.
+    expect(rows(fixture)[1]).toContain('Older');
+    expect(rows(fixture)[1]).toContain('Running');
   });
 
   it('takes changes and deletions it missed from the list after a reconnect', async () => {
@@ -204,40 +202,174 @@ describe('SessionList', () => {
     expect(models).toEqual(['opus', 'Codex · GPT-5']);
   });
 
-  it('shows only sessions that need the user from the "Waiting sessions" shortcut', async () => {
-    await TestBed.inject(Router).navigateByUrl('/?waiting=1');
+  it('follows the URL out of the archive (the "Sessions" tab) and drops sessions of the other list', async () => {
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl('/?archived=1');
+    const fixture = await render();
+    http
+      .expectOne((request) => request.params.get('archived') === 'only')
+      .flush({
+        sessions: [
+          sessionDto({
+            id: 'old',
+            title: 'Old one',
+            status: 'finished',
+            archivedAt: '2026-01-02T00:00:00.000Z',
+          }),
+        ],
+      });
+    await fixture.whenStable();
+    FakeWebSocket.last.open();
+    http
+      .expectOne((request) => request.params.get('archived') === 'only')
+      .flush({
+        sessions: [
+          sessionDto({
+            id: 'old',
+            title: 'Old one',
+            status: 'finished',
+            archivedAt: '2026-01-02T00:00:00.000Z',
+          }),
+        ],
+      });
+    reloadedAfterOpen(null);
+    await fixture.whenStable();
+    // Unarchived elsewhere: it leaves the archive.
+    FakeWebSocket.last.receive({
+      type: 'session.updated',
+      session: sessionDto({ id: 'old', title: 'Old one' }),
+    });
+    await fixture.whenStable();
+    expect(rows(fixture)).toEqual([]);
+
+    await router.navigateByUrl('/');
+    http
+      .expectOne((request) => !request.params.has('archived'))
+      .flush({ sessions: [sessionDto()] });
+    await fixture.whenStable();
+    expect(rows(fixture)[0]).toContain('Reply with pong');
+    // Archived elsewhere: it leaves the list.
+    FakeWebSocket.last.receive({
+      type: 'session.updated',
+      session: sessionDto({ archivedAt: '2026-01-03T00:00:00.000Z' }),
+    });
+    await fixture.whenStable();
+    expect(rows(fixture)).toEqual([]);
+  });
+
+  it('switches to the archive beside a session without changing the URL', async () => {
+    const router = TestBed.inject(Router);
+    const fixture = TestBed.createComponent(SessionList);
+    fixture.componentRef.setInput('pane', true);
+    fixture.detectChanges();
+    for (const request of http.match((req) => req.url === '/api/models')) {
+      request.flush({ models: [], source: 'fallback', updatedAt: null });
+    }
+    flushEngines(http);
+    http
+      .expectOne((req) => req.url === '/api/sessions')
+      .flush({ sessions: [sessionDto()] });
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    (
+      element.querySelector('[data-testid="show-archive"]') as HTMLElement
+    ).click();
+    http
+      .expectOne((request) => request.params.get('archived') === 'only')
+      .flush({ sessions: [] });
+    await fixture.whenStable();
+    expect(router.url).toBe('/');
+    expect(element.textContent).toContain('No archived sessions.');
+  });
+
+  it('puts failed sessions with the ready ones, preparing and limited ones in progress', async () => {
     const fixture = await render();
     http.expectOne('/api/sessions').flush({
       sessions: [
-        sessionDto({ id: 's1', title: 'Needs me', waitingFor: 'permission' }),
-        sessionDto({ id: 's3', title: 'Setup', waitingFor: 'setup' }),
-        // Finished its turn, waits for the next message: not blocked.
-        sessionDto({ id: 's4', title: 'Idle', waitingFor: 'message' }),
         sessionDto({
-          id: 's2',
-          title: 'Busy',
-          status: 'running',
+          id: 'f',
+          title: 'Broke',
+          status: 'failed',
           waitingFor: null,
         }),
+        sessionDto({
+          id: 'p',
+          title: 'Starting',
+          status: 'preparing',
+          waitingFor: null,
+        }),
+        sessionDto({ id: 'l', title: 'Limited', waitingFor: 'limit' }),
       ],
     });
     await fixture.whenStable();
-    expect(rows(fixture)).toHaveLength(2);
-    expect(rows(fixture).join(' ')).toContain('Needs me');
-    expect(rows(fixture).join(' ')).toContain('Setup');
-    const filter = (fixture.nativeElement as HTMLElement).querySelector(
-      '[data-testid="waiting-filter"]',
-    ) as HTMLElement;
-    expect(filter.getAttribute('aria-pressed')).toBe('true');
-    expect(filter.textContent?.replace(/\s+/g, ' ').trim()).toBe('Needs you 2');
+    const cards = [
+      ...(fixture.nativeElement as HTMLElement).querySelectorAll(
+        '[data-testid="state-card"]',
+      ),
+    ].map((card) => [
+      card.getAttribute('data-state'),
+      [...card.querySelectorAll('[data-testid="title"]')].map((title) =>
+        title.textContent?.trim(),
+      ),
+    ]);
+    expect(cards).toEqual([
+      ['ready', ['Broke']],
+      ['progress', ['Starting', 'Limited']],
+    ]);
+  });
+
+  it('shows the archive button also without sessions', async () => {
+    const fixture = await render();
+    http.expectOne('/api/sessions').flush({ sessions: [] });
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('No sessions yet.');
+    expect(
+      element.querySelector('[data-testid="show-archive"]'),
+    ).not.toBeNull();
+  });
+
+  it('opens the archive from the end of the list and goes back', async () => {
+    const fixture = await render();
+    http.expectOne('/api/sessions').flush({ sessions: [sessionDto()] });
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    const router = TestBed.inject(Router);
     (
-      (fixture.nativeElement as HTMLElement).querySelector(
-        '[data-testid="all-filter"]',
-      ) as HTMLElement
+      element.querySelector('[data-testid="show-archive"]') as HTMLElement
     ).click();
     await fixture.whenStable();
-    expect(rows(fixture)).toHaveLength(4);
-    expect(filter.getAttribute('aria-pressed')).toBe('false');
+    http
+      .expectOne((request) => request.params.get('archived') === 'only')
+      .flush({
+        sessions: [
+          sessionDto({
+            id: 's2',
+            title: 'Old one',
+            status: 'finished',
+            archivedAt: '2026-01-02T00:00:00.000Z',
+          }),
+        ],
+      });
+    await fixture.whenStable();
+    expect(router.url).toBe('/?archived=1');
+    expect(rows(fixture)).toHaveLength(1);
+    expect(rows(fixture)[0]).toContain('Old one');
+    expect(
+      element.querySelector('[data-testid="archive-header"]'),
+    ).not.toBeNull();
+    expect(element.querySelector('[data-testid="show-archive"]')).toBeNull();
+
+    (
+      element.querySelector('[data-testid="leave-archive"]') as HTMLElement
+    ).click();
+    await fixture.whenStable();
+    http
+      .expectOne((request) => !request.params.has('archived'))
+      .flush({ sessions: [sessionDto()] });
+    await fixture.whenStable();
+    expect(router.url).toBe('/');
+    expect(rows(fixture)[0]).toContain('Reply with pong');
   });
 
   it('shows the last known list, marked as stale, when offline', async () => {
@@ -316,46 +448,118 @@ describe('SessionList', () => {
     expect(rows[0].classList).not.toContain('bg-secondary-container');
   });
 
-  it('groups the sessions by what they need', async () => {
+  it('groups the sessions by main repository, ready above in progress, newest first', async () => {
+    const repo = (fullName: string, role: 'main' | 'additional' = 'main') =>
+      sessionDirectory({
+        role,
+        repository: { id: fullName, fullName, local: false, github: false },
+      });
+    const at = (minute: number) =>
+      `2026-01-01T10:${String(minute).padStart(2, '0')}:00.000Z`;
     const fixture = await render();
     http.expectOne('/api/sessions').flush({
       sessions: [
-        sessionDto({ id: 's1', title: 'Idle', waitingFor: 'message' }),
+        sessionDto({ id: 'a1', title: 'App idle', updatedAt: at(10) }),
         sessionDto({
-          id: 's2',
-          title: 'Ask',
+          id: 'a2',
+          title: 'App ask',
           waitingFor: 'permission',
           pendingRequests: { kind: 'question', count: 1, questions: 2 },
+          updatedAt: at(20),
         }),
         sessionDto({
-          id: 's3',
-          title: 'Busy',
+          id: 'a3',
+          title: 'App busy',
           status: 'running',
           waitingFor: null,
+          updatedAt: at(50),
         }),
         sessionDto({
-          id: 's4',
-          title: 'Done',
+          id: 'a4',
+          title: 'App background',
+          waitingFor: 'background',
+          updatedAt: at(5),
+        }),
+        sessionDto({
+          id: 'a5',
+          title: 'App done',
           status: 'finished',
           waitingFor: null,
+          updatedAt: at(1),
+        }),
+        sessionDto({
+          id: 'l1',
+          title: 'Lib with app',
+          directories: [repo('acme/lib'), repo('acme/app', 'additional')],
+          updatedAt: at(55),
+        }),
+        sessionDto({
+          id: 'x1',
+          title: 'Notes',
+          directories: [
+            sessionDirectory({ kind: 'scratch', repository: null }),
+          ],
+          updatedAt: at(30),
         }),
       ],
     });
     await fixture.whenStable();
     const element = fixture.nativeElement as HTMLElement;
-    expect(
-      [...element.querySelectorAll('[data-testid="group-label"]')].map(
-        (label) => label.textContent?.trim(),
+    const groups = [
+      ...element.querySelectorAll('[data-testid="repository-group"]'),
+    ].map((group) => ({
+      label: group
+        .querySelector('[data-testid="group-label"]')
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim(),
+      states: [...group.querySelectorAll('[data-testid="state-card"]')].map(
+        (nav) => ({
+          state: nav.getAttribute('data-state'),
+          titles: [...nav.querySelectorAll('[data-testid="title"]')].map(
+            (title) => title.textContent?.trim(),
+          ),
+        }),
       ),
-    ).toEqual(['Needs you', 'Ready', 'Running', 'Recent']);
-    const titles = [
-      ...element.querySelectorAll(
-        '[data-testid="session"] [data-testid="title"]',
-      ),
-    ].map((title) => title.textContent?.trim());
-    expect(titles).toEqual(['Ask', 'Idle', 'Busy', 'Done']);
+    }));
+    expect(groups).toEqual([
+      {
+        label: 'acme/lib, 1 session',
+        states: [{ state: 'ready', titles: ['Lib with app'] }],
+      },
+      {
+        label: 'acme/app, 5 sessions',
+        states: [
+          { state: 'ready', titles: ['App ask', 'App idle', 'App done'] },
+          { state: 'progress', titles: ['App busy', 'App background'] },
+        ],
+      },
+      {
+        label: 'Scratch, 1 session',
+        states: [{ state: 'ready', titles: ['Notes'] }],
+      },
+    ]);
+    // The main repository names the group; the row names only the others.
+    expect(rows(fixture)[0]).toContain('+ acme/app');
+    expect(rows(fixture)[1]).not.toContain('acme/app');
     // What the session needs, not only that it needs the user.
-    expect(rows(fixture)[0]).toContain('2 questions');
+    expect(rows(fixture)[1]).toContain('2 questions');
+  });
+
+  it('keeps folders of the same name apart', async () => {
+    const folder = (path: string) =>
+      sessionDirectory({ kind: 'directory', path, repository: null });
+    const fixture = await render();
+    http.expectOne('/api/sessions').flush({
+      sessions: [
+        sessionDto({ id: 'a', directories: [folder('/work/a/notes')] }),
+        sessionDto({ id: 'b', directories: [folder('/work/b/notes')] }),
+      ],
+    });
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(
+      element.querySelectorAll('[data-testid="repository-group"]'),
+    ).toHaveLength(2);
   });
 
   it('highlights what waits for the user and mutes what runs by itself', async () => {

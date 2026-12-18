@@ -6,10 +6,11 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import type { Subscription } from 'rxjs';
-import type {
-  PermissionRequestEvent,
-  SessionDto,
-  SessionEvent,
+import {
+  isMergeCiWait,
+  type PermissionRequestEvent,
+  type SessionDto,
+  type SessionEvent,
 } from '@claude-remote-manager/shared-types';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import { SessionsService } from '../sessions/sessions.service';
@@ -196,6 +197,20 @@ export class SessionNotifier implements OnModuleInit, OnModuleDestroy {
     const state = `${session.status}/${session.waitingFor ?? ''}`;
     if (state === previous) {
       if (
+        state === 'waiting/background' &&
+        watched.turnOpen &&
+        isMergeCiWait(session)
+      ) {
+        // The turn ended into another background wait (Claude's own,
+        // background tasks) that handed over to autoclose's wait for the
+        // CI of a merge: nothing runs any more, the turn is news now.
+        if (!watched.interrupted) {
+          this.notifyTurnFinished(session, watched);
+        }
+        watched.turnOpen = false;
+        return;
+      }
+      if (
         state === 'waiting/limit' &&
         watched.limitPending &&
         !this.continuesAtOnce(session)
@@ -242,10 +257,15 @@ export class SessionNotifier implements OnModuleInit, OnModuleDestroy {
       this.notifications.withdraw(notificationKeys.stall(id));
     }
     if (
-      state === 'waiting/message' &&
-      (previous === 'running/' ||
-        previous === 'waiting/permission' ||
-        previous === 'waiting/background')
+      (state === 'waiting/message' &&
+        (previous === 'running/' ||
+          previous === 'waiting/permission' ||
+          previous === 'waiting/background')) ||
+      // Autoclose waits for the CI of a merge: nothing runs, the turn is
+      // news (the session may end without ever waiting for a message).
+      (state === 'waiting/background' &&
+        (previous === 'running/' || previous === 'waiting/permission') &&
+        isMergeCiWait(session))
     ) {
       if (!watched.interrupted && watched.turnOpen) {
         this.notifyTurnFinished(session, watched);

@@ -459,6 +459,86 @@
 }
 
 /*
+ * Read-only settings in a side panel (`setting-rows` on a `<dl>`): the
+ * names muted in a fixed first column (aligned across sections), the
+ * values beside them.
+ */
+@utility setting-rows {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  column-gap: var(--app-space-4);
+  row-gap: var(--app-space-1);
+  margin: 0;
+  font: var(--mat-sys-body-medium);
+  letter-spacing: var(--mat-sys-body-medium-tracking);
+
+  & > dt {
+    color: var(--mat-sys-on-surface-variant);
+  }
+
+  & > dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+/*
+ * A small dot right after a value chosen for this session instead of the
+ * app's default (`override-mark` on the value's element; its title names
+ * the default). Drawn as `::after`, so it never wraps away from the text.
+ */
+@utility override-mark {
+  &::after {
+    content: '';
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-inline-start: 6px;
+    vertical-align: middle;
+    border-radius: 50%;
+    background: var(--mat-sys-primary);
+  }
+}
+
+/*
+ * Text that shows more on a tap (`app-tap-details`): a button that looks
+ * like its text, and the small card it opens below it.
+ */
+@utility tap-details {
+  display: inline;
+  padding: 0;
+  border: 0;
+  border-radius: var(--mat-sys-corner-extra-small);
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  &:hover {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: 2px;
+  }
+}
+
+@utility tap-details-card {
+  display: block;
+  margin-top: var(--app-space-1);
+  padding: var(--app-space-1) var(--app-space-2);
+  border-radius: var(--mat-sys-corner-small);
+  background: var(--mat-sys-surface-container-high);
+  font: var(--mat-sys-body-small);
+  letter-spacing: var(--mat-sys-body-small-tracking);
+  color: var(--mat-sys-on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+/*
  * Suggestions above (or with `suggest-below` below) an input: files,
  * commands, issues and pull requests. Rows are the list items, the chosen
  * one has `aria-selected="true"`.

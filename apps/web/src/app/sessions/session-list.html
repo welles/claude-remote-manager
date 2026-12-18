@@ -27,56 +27,21 @@
 }
 
 <app-session-search class="mt-3" (active)="searching.set($event)" />
-@if (!searching()) {
-<div
-  class="-mx-(--app-gutter) flex gap-1.5 overflow-x-auto px-(--app-gutter) [scrollbar-width:none]"
-  role="group"
-  aria-label="Show"
->
+@if (!searching()) { @if (archived()) {
+<div class="flex items-center gap-1" data-testid="archive-header">
   <button
     type="button"
-    class="chip"
-    [attr.aria-pressed]="filter() === 'all'"
-    (click)="setFilter('all')"
-    data-testid="all-filter"
+    class="icon-btn"
+    aria-label="Back to the sessions"
+    title="Back to the sessions"
+    (click)="showArchive(false)"
+    data-testid="leave-archive"
   >
-    All
+    <app-icon name="back" />
   </button>
-  <button
-    type="button"
-    class="chip"
-    [attr.aria-pressed]="filter() === 'waiting'"
-    (click)="setFilter('waiting')"
-    data-testid="waiting-filter"
-  >
-    Needs you @if (!archived() && needsYouCount() > 0) {<span
-      class="font-bold text-tertiary tabular-nums"
-      >{{ needsYouCount() }}</span
-    >}
-  </button>
-  <button
-    type="button"
-    class="chip"
-    [attr.aria-pressed]="filter() === 'running'"
-    (click)="setFilter('running')"
-    data-testid="running-filter"
-  >
-    Running @if (!archived() && runningCount() > 0) {<span
-      class="font-bold tabular-nums"
-      >{{ runningCount() }}</span
-    >}
-  </button>
-  <button
-    type="button"
-    class="chip"
-    [attr.aria-pressed]="archived()"
-    (click)="setFilter('archived')"
-    data-testid="archived-filter"
-  >
-    Archived
-  </button>
+  <h2 class="m-0 type-title-small">Archived sessions</h2>
 </div>
-@if (staleSince(); as since) {
+} @if (staleSince(); as since) {
 <p
   class="m-0 flex items-center gap-2 rounded-sm bg-surface-container py-0.5 pr-1 pl-3 type-body-small text-on-surface-variant [--app-icon-size:16px]"
   role="status"
@@ -98,29 +63,45 @@
   @if (archived()) { No archived sessions. } @else { No sessions yet.
   <a routerLink="/new">Start one.</a> }
 </p>
-} @else if (shown().length === 0) {
-<p class="my-4 text-on-surface-variant" data-testid="no-waiting">
-  {{ filter() === 'running' ? 'No session is running.' : 'No session needs you.'
-  }}
-</p>
-} @else { @for (group of groups(); track group.key) { @if (group.label) {
-<h2 class="app-section-label mt-3 mb-0" data-testid="group-label">
-  {{ group.label }}
-</h2>
-}
-<nav
-  class="card-list max-sm:mx-[calc(8px-var(--app-gutter))]"
-  [class.opacity-70]="staleSince() !== null"
-  [attr.aria-label]="group.label || 'Sessions'"
->
-  @for (session of group.sessions; track session.id) { @let kind =
-  statusKind(session); @let active = session.id === activeId();
-  <!-- State dot, title, time; below what it needs and where it works.
+} @else {
+<nav class="flex flex-col" aria-label="Sessions">
+  @for (group of groups(); track group.key; let index = $index) {
+  <section
+    class="flex flex-col gap-1.5"
+    [attr.aria-labelledby]="'session-group-' + index"
+    data-testid="repository-group"
+  >
+    <h2
+      [id]="'session-group-' + index"
+      [attr.aria-level]="headingLevel()"
+      class="m-0 mt-3 flex min-w-0 items-center gap-2 type-title-small text-on-surface [--app-icon-size:16px]"
+      data-testid="group-label"
+    >
+      <app-icon class="text-on-surface-variant" [name]="group.icon" />
+      <span class="min-w-0 truncate font-mono">{{ group.label }}</span>
+      <span class="type-body-small text-on-surface-variant tabular-nums"
+        ><span class="sr-only">, </span>{{ group.count }}<span class="sr-only">
+          {{ group.count === 1 ? 'session' : 'sessions' }}</span
+        ></span
+      >
+    </h2>
+    @for (state of group.states; track state.key) {
+    <div
+      class="card-list max-sm:mx-[calc(8px-var(--app-gutter))]"
+      [class.opacity-70]="staleSince() !== null"
+      role="group"
+      [attr.aria-label]="state.label"
+      [attr.data-state]="state.key"
+      data-testid="state-card"
+    >
+      @for (session of state.sessions; track session.id) { @let kind =
+      statusKind(session); @let active = session.id === activeId();
+      <!-- State dot, title, time; below what it needs and where it works.
        Wide screens (not beside a session) add model and usage, and the
        time spans both lines. -->
-  <a
-    class="grid grid-cols-[12px_minmax(0,1fr)_auto] items-center gap-y-0.5"
-    [class]="
+      <a
+        class="grid grid-cols-[12px_minmax(0,1fr)_auto] items-center gap-y-0.5"
+        [class]="
       (pane()
         ? 'gap-x-4 px-2.5 py-2'
         : 'gap-x-2.5 px-3 py-2.5 md:grid-cols-[12px_minmax(0,1fr)_auto_auto] md:gap-x-4') +
@@ -129,62 +110,76 @@
         ? 'bg-secondary-container shadow-[inset_3px_0_0_var(--mat-sys-primary)]'
         : 'hover:bg-surface-container')
     "
-    [attr.aria-current]="active ? 'page' : null"
-    [routerLink]="['/sessions', session.id]"
-    data-testid="session"
-  >
-    <app-status-dot
-      class="col-start-1 row-start-1 justify-self-center"
-      [kind]="kind"
-    />
-    <span
-      class="col-start-2 row-start-1 truncate type-title-small"
-      data-testid="title"
-      >{{ session.title || 'Untitled session' }}</span
-    >
-    <time
-      class="col-start-3 row-start-1 type-body-small whitespace-nowrap text-on-surface-variant tabular-nums"
-      [class]="
+        [attr.aria-current]="active ? 'page' : null"
+        [routerLink]="['/sessions', session.id]"
+        data-testid="session"
+      >
+        <app-status-dot
+          class="col-start-1 row-start-1 justify-self-center"
+          [kind]="kind"
+        />
+        <span
+          class="col-start-2 row-start-1 truncate type-title-small"
+          data-testid="title"
+          >{{ session.title || 'Untitled session' }}</span
+        >
+        <time
+          class="col-start-3 row-start-1 type-body-small whitespace-nowrap text-on-surface-variant tabular-nums"
+          [class]="
         pane() ? '' : 'md:col-start-4 md:row-end-3 md:min-w-[5.5em] md:text-right'
       "
-      [attr.datetime]="session.updatedAt"
-      [title]="session.updatedAt | appDate"
-      >{{ session.updatedAt | appDate: 'relative' : now() }}</time
-    >
-    <span
-      class="col-start-2 col-end-4 row-start-2 flex min-w-0 items-center gap-2 overflow-hidden type-body-small whitespace-nowrap text-on-surface-variant"
-      [class]="pane() ? '' : 'md:col-end-3'"
-    >
-      @if (tagged(kind)) {
-      <span [class]="kindClass[kind]" data-testid="session-status"
-        >{{ needLabel(session) }}</span
-      >
-      } @else {
-      <span class="state" data-testid="session-status"
-        >{{ needLabel(session) }}</span
-      >
-      } @if (workspaceLabel(session); as workspace) {
-      <span class="min-w-0 truncate font-mono">{{ workspace }}</span>
-      } @if (!resumable(session)) {
-      <span class="badge" data-testid="not-resumable"
-        >{{ session.archivedAt ? 'Archived' : 'Clones removed' }}</span
-      >
+          [attr.datetime]="session.updatedAt"
+          [title]="session.updatedAt | appDate"
+          >{{ session.updatedAt | appDate: 'relative' : now() }}</time
+        >
+        <span
+          class="col-start-2 col-end-4 row-start-2 flex min-w-0 items-center gap-2 overflow-hidden type-body-small whitespace-nowrap text-on-surface-variant"
+          [class]="pane() ? '' : 'md:col-end-3'"
+        >
+          @if (tagged(kind)) {
+          <span [class]="kindClass[kind]" data-testid="session-status"
+            >{{ needLabel(session) }}</span
+          >
+          } @else {
+          <span class="state" data-testid="session-status"
+            >{{ needLabel(session) }}</span
+          >
+          } @if (extraLabel(session); as extra) {
+          <span class="min-w-0 truncate font-mono">{{ extra }}</span>
+          } @if (!resumable(session)) {
+          <span class="badge" data-testid="not-resumable"
+            >{{ session.archivedAt ? 'Archived' : 'Clones removed' }}</span
+          >
+          }
+        </span>
+        @if (!pane()) {
+        <span
+          class="col-start-3 row-start-1 row-end-3 hidden justify-end gap-4 type-body-small whitespace-nowrap text-on-surface-variant tabular-nums md:flex"
+        >
+          <span class="min-w-[7em] text-right" data-testid="session-model"
+            >{{ modelText(session) }}</span
+          >
+          <span
+            >{{ formatTokens(totalTokens(session.usage)) }} tokens · {{
+            formatCost(session.usage.costUsd) }}</span
+          >
+        </span>
+        }
+      </a>
       }
-    </span>
-    @if (!pane()) {
-    <span
-      class="col-start-3 row-start-1 row-end-3 hidden justify-end gap-4 type-body-small whitespace-nowrap text-on-surface-variant tabular-nums md:flex"
-    >
-      <span class="min-w-[7em] text-right" data-testid="session-model"
-        >{{ modelText(session) }}</span
-      >
-      <span
-        >{{ formatTokens(totalTokens(session.usage)) }} tokens · {{
-        formatCost(session.usage.costUsd) }}</span
-      >
-    </span>
+    </div>
     }
-  </a>
+  </section>
   }
 </nav>
-} } }
+} @if (!archived() && !(loading() && sessions().length === 0) && !loadError()) {
+<button
+  matButton
+  type="button"
+  class="mt-2 self-start"
+  (click)="showArchive(true)"
+  data-testid="show-archive"
+>
+  <app-icon matButtonIcon name="archive" />Archived sessions
+</button>
+} }

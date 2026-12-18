@@ -1,6 +1,9 @@
 import { SessionReviewPanel } from '../reviews/session-review-panel';
 import { AppDatePipe, formatClock } from '../ui/dates';
 import { AppBanner } from '../ui/banner';
+import { AppDialog } from '../ui/dialog';
+import { SettingValue } from '../ui/setting-value';
+import { TapDetails } from '../ui/tap-details';
 import { AppIcon } from '../ui/icon';
 import { AppPageBar } from '../ui/page-bar';
 import { StatusBadge } from '../ui/status-badge';
@@ -65,6 +68,7 @@ import {
   modelLabel,
   modelOptionsWith,
   normalizeModel,
+  readableModelName,
 } from './models-store';
 import { PermissionCard } from './permission-card';
 import { ContextMeter } from './context-meter';
@@ -102,6 +106,9 @@ const MENTION_TOKEN = /^@(?:"[^"\n]{1,4096}"|[^\s"]{1,4096})$/;
   imports: [
     AddRepository,
     AdditionBanners,
+    AppDialog,
+    SettingValue,
+    TapDetails,
     AppSidePanel,
     PaneResizer,
     SessionConversation,
@@ -210,6 +217,9 @@ export class SessionView implements OnInit {
   private readonly panel = viewChild(AppSidePanel);
   protected readonly cleanupDialog = viewChild(CleanupDialog);
   protected readonly deleteDialog = viewChild(DeleteSessionDialog);
+  protected readonly settingsDialog = viewChild(AppDialog);
+  /** The settings dialog is open (its fields render only then). */
+  protected readonly settingsOpen = signal(false);
 
   protected readonly sessionId = signal('');
   protected readonly session = signal<SessionDto | null>(null);
@@ -285,6 +295,68 @@ export class SessionView implements OnInit {
       this.session()?.model ?? null,
     ),
   );
+  /**
+   * The default model's name when the session chose another one (`''`
+   * while it is not known).
+   */
+  protected readonly modelOverride = computed(() => {
+    if (normalizeModel(this.session()?.model ?? null) === null) {
+      return null;
+    }
+    const fallback = this.modelOptions().find(
+      (option) => option.value === null,
+    );
+    const chosen = this.modelOptions().find(
+      (option) =>
+        option.value === normalizeModel(this.session()?.model ?? null),
+    );
+    // An alias of the model the default stands for is the default.
+    if (
+      fallback?.resolvedModel &&
+      chosen?.resolvedModel === fallback.resolvedModel
+    ) {
+      return null;
+    }
+    return fallback?.resolvedModel
+      ? readableModelName(fallback.resolvedModel)
+      : '';
+  });
+  /** What the permission mode in effect means, on a tap of it. */
+  protected readonly modeDetails = computed(() => {
+    const session = this.session();
+    if (!session) {
+      return null;
+    }
+    const override = session.permissionModeOverride;
+    return override
+      ? this.overrideInfo[override.reason].description
+      : this.modeInfo[session.permissionMode].description;
+  });
+  /** The usage in detail, on a tap of the usage line. */
+  protected readonly usageDetails = computed(() => {
+    const usage = this.session()?.usage;
+    return usage
+      ? [
+          `In ${formatTokens(usage.inputTokens)} · Out ${formatTokens(usage.outputTokens)}`,
+          `Cache write ${formatTokens(usage.cacheCreationInputTokens)} · Cache read ${formatTokens(usage.cacheReadInputTokens)}`,
+          'The cost is theoretical: what the tokens would cost at API prices.',
+        ]
+      : [];
+  });
+  /** The provider's default account (for the account choice). */
+  protected readonly defaultAccountId = computed(() => {
+    this.accountsStore.accounts();
+    return this.accountsStore.defaultOf(this.provider())?.id ?? null;
+  });
+  /** The default account's name, when the session uses another one. */
+  protected readonly accountOverride = computed(() => {
+    this.accountsStore.accounts();
+    const fallback = this.accountsStore.defaultOf(this.provider());
+    const account = this.sessionAccount();
+    return fallback && account && account.id !== fallback.id
+      ? fallback.name
+      : null;
+  });
   /** Model the session's choice currently resolves to, when known. */
   protected readonly resolvedModel = computed(() => {
     const model = normalizeModel(this.session()?.model ?? null);
@@ -502,6 +574,7 @@ export class SessionView implements OnInit {
         this.continuing.set(false);
         this.takeMention();
         this.session.set(null);
+        this.settingsOpen.set(false);
         this.items.set([]);
         this.context.set(null);
         this.suggestion.set(null);
@@ -653,6 +726,11 @@ export class SessionView implements OnInit {
     afterNextRender(() => this.composer()?.focus(), {
       injector: this.injector,
     });
+  }
+
+  protected openSettings(): void {
+    this.settingsOpen.set(true);
+    this.settingsDialog()?.open();
   }
 
   /**

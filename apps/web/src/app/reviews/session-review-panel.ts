@@ -6,6 +6,7 @@ import {
   input,
   output,
   signal,
+  viewChild,
   type OnInit,
 } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
@@ -21,12 +22,16 @@ import {
   reviewDefaultModel,
   reviewEffortFor,
   type AgentEngineId,
+  type ReviewEffort,
   type SessionDto,
   type UpdateSessionReviewRequest,
 } from '@claude-remote-manager/shared-types';
 import { errorMessage } from '../repositories/repositories-api';
 import { ModelsStore } from '../sessions/models-store';
 import { agentName, engineOf, EnginesStore } from '../engines/engines-store';
+import { AppDialog } from '../ui/dialog';
+import { AppIcon } from '../ui/icon';
+import { SettingValue } from '../ui/setting-value';
 import { Toasts } from '../ui/toasts';
 import {
   EFFORT_LABELS,
@@ -47,11 +52,54 @@ import { ReviewDefaultsState, ReviewsApi } from './reviews-api';
  */
 @Component({
   selector: 'app-session-review-panel',
-  host: { class: 'flex flex-col gap-3', 'data-testid': 'review-panel' },
-  imports: [MatButtonModule, MatFormFieldModule, MatSelectModule],
+  host: { class: 'flex flex-col gap-2', 'data-testid': 'review-panel' },
+  imports: [
+    AppDialog,
+    AppIcon,
+    SettingValue,
+    MatButtonModule,
+    MatFormFieldModule,
+    MatSelectModule,
+  ],
   template: `
     @let s = session();
     @let review = s.review;
+    <div class="-my-2 flex items-center gap-2">
+      <h3 class="app-section-label m-0! flex-1">Independent review</h3>
+      <button
+        type="button"
+        class="icon-btn"
+        aria-label="Change the review settings"
+        title="Change the review settings"
+        (click)="openSettings()"
+        [disabled]="!enabled()"
+        data-testid="review-edit"
+      >
+        <app-icon name="edit" />
+      </button>
+    </div>
+    <dl class="setting-rows" data-testid="review-settings">
+      <dt>Starts</dt>
+      <dd data-testid="review-mode">
+        <app-setting-value
+          [value]="modeLabels[review?.mode ?? defaultMode].label"
+          [fallback]="modeOverridden() ? modeLabels[defaultMode].label : null"
+        />
+      </dd>
+      <dt>Reviewer</dt>
+      <dd data-testid="review-reviewer">
+        <app-setting-value
+          [value]="reviewer()"
+          [fallback]="reviewerOverride()"
+          data-testid="reviewer-override"
+        />
+      </dd>
+    </dl>
+    @if (fallback(); as text) {
+      <p class="m-0 text-error type-body-small" data-testid="review-fallback">
+        {{ text }}
+      </p>
+    }
     <div class="flex flex-wrap items-center gap-2">
       @if (review?.running; as running) {
         <span class="flex-1 type-body-medium" data-testid="review-running"
@@ -87,107 +135,129 @@ import { ReviewDefaultsState, ReviewsApi } from './reviews-api';
         </button>
       }
     </div>
-    <mat-form-field appearance="outline" subscriptSizing="dynamic">
-      <mat-label>Reviews start</mat-label>
-      <mat-select
-        [value]="review?.mode ?? defaultMode"
-        (selectionChange)="
-          update(
-            { mode: $event.value },
-            revertSelect($event.source, review?.mode ?? defaultMode)
-          )
-        "
-        [disabled]="busy() || !enabled()"
-        data-testid="review-mode-select"
-      >
-        @for (mode of modes; track mode) {
-          <mat-option [value]="mode" [title]="modeLabels[mode].hint">{{
-            modeLabels[mode].label
-          }}</mat-option>
-        }
-      </mat-select>
-      <mat-hint data-testid="review-mode-hint"
-        >{{ modeLabels[review?.mode ?? defaultMode].hint }}
-      </mat-hint>
-    </mat-form-field>
-    @if (several()) {
-      <mat-form-field appearance="outline" subscriptSizing="dynamic">
-        <mat-label>Reviewer engine</mat-label>
-        <mat-select
-          [value]="review?.engine ?? ''"
-          (selectionChange)="
-            update(
-              { engine: $event.value || null },
-              revertSelect($event.source, review?.engine ?? '')
-            )
-          "
-          [disabled]="busy() || !enabled()"
-          data-testid="review-engine-select"
-        >
-          <mat-option value=""
-            >App default{{
-              defaults() ? ' (' + engineLabels[defaultEngine()] + ')' : ''
-            }}</mat-option
-          >
-          @for (option of engines.engines(); track option.id) {
-            <mat-option [value]="option.id">{{ option.label }}</mat-option>
+    <app-dialog
+      heading="Review settings"
+      testId="review-settings-dialog"
+      (closed)="settingsOpen.set(false)"
+    >
+      @if (settingsOpen()) {
+        <!-- Room for the floating labels and between field and hint. -->
+        <div class="app-compact flex flex-col gap-4 pt-2">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+            <mat-label>Reviews start</mat-label>
+            <mat-select
+              [value]="review?.mode ?? defaultMode"
+              (selectionChange)="
+                update(
+                  { mode: $event.value },
+                  revertSelect($event.source, review?.mode ?? defaultMode)
+                )
+              "
+              [disabled]="busy() || !enabled()"
+              data-testid="review-mode-select"
+            >
+              @for (mode of modes; track mode) {
+                <mat-option [value]="mode" [title]="modeLabels[mode].hint">{{
+                  modeLabels[mode].label
+                }}</mat-option>
+              }
+            </mat-select>
+            <mat-hint data-testid="review-mode-hint"
+              >{{ modeLabels[review?.mode ?? defaultMode].hint }}
+            </mat-hint>
+          </mat-form-field>
+          @if (several()) {
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Reviewer engine</mat-label>
+              <mat-select
+                [value]="review?.engine ?? ''"
+                (selectionChange)="
+                  update(
+                    { engine: $event.value || null },
+                    revertSelect($event.source, review?.engine ?? '')
+                  )
+                "
+                [disabled]="busy() || !enabled()"
+                data-testid="review-engine-select"
+              >
+                <mat-option value=""
+                  >App default{{
+                    defaults() ? ' (' + engineLabels[defaultEngine()] + ')' : ''
+                  }}</mat-option
+                >
+                @for (option of engines.engines(); track option.id) {
+                  <mat-option [value]="option.id">{{
+                    option.label
+                  }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
           }
-        </mat-select>
-      </mat-form-field>
-    }
-    @if (fallback(); as text) {
-      <p class="m-0 text-error type-body-small" data-testid="review-fallback">
-        {{ text }}
-      </p>
-    }
-    <mat-form-field appearance="outline" subscriptSizing="dynamic">
-      <mat-label>Reviewer model</mat-label>
-      <mat-select
-        [value]="sessionModel() ?? ''"
-        (selectionChange)="
-          update(
-            { model: $event.value || null },
-            revertSelect($event.source, sessionModel() ?? '')
-          )
-        "
-        [disabled]="busy() || !enabled()"
-        data-testid="review-model-select"
-      >
-        <mat-option value=""
-          >App default{{
-            defaults() ? ' (' + modelLabel(defaultModel()) + ')' : ''
-          }}</mat-option
+          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+            <mat-label>Reviewer model</mat-label>
+            <mat-select
+              [value]="sessionModel() ?? ''"
+              (selectionChange)="
+                update(
+                  { model: $event.value || null },
+                  revertSelect($event.source, sessionModel() ?? '')
+                )
+              "
+              [disabled]="busy() || !enabled()"
+              data-testid="review-model-select"
+            >
+              <mat-option value=""
+                >App default{{
+                  defaults() ? ' (' + modelLabel(defaultModel()) + ')' : ''
+                }}</mat-option
+              >
+              @for (option of modelOptions(); track option.value) {
+                <mat-option
+                  [value]="option.value"
+                  [title]="option.description"
+                  >{{ option.label }}</mat-option
+                >
+              }
+            </mat-select>
+          </mat-form-field>
+          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+            <mat-label>Reviewer effort</mat-label>
+            <mat-select
+              [value]="review?.effort ?? ''"
+              (selectionChange)="
+                update(
+                  { effort: $event.value || null },
+                  revertSelect($event.source, review?.effort ?? '')
+                )
+              "
+              [disabled]="busy() || !enabled()"
+              data-testid="review-effort-select"
+            >
+              <mat-option value=""
+                >App default{{
+                  defaults() ? ' (' + effortLabels[defaultEffort()] + ')' : ''
+                }}</mat-option
+              >
+              @for (effort of efforts(); track effort) {
+                <mat-option [value]="effort">{{
+                  effortLabels[effort]
+                }}</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+        </div>
+      }
+      <div dialog-actions>
+        <button
+          matButton="filled"
+          type="button"
+          (click)="dialog()?.close()"
+          data-testid="review-settings-done"
         >
-        @for (option of modelOptions(); track option.value) {
-          <mat-option [value]="option.value" [title]="option.description">{{
-            option.label
-          }}</mat-option>
-        }
-      </mat-select>
-    </mat-form-field>
-    <mat-form-field appearance="outline" subscriptSizing="dynamic">
-      <mat-label>Reviewer effort</mat-label>
-      <mat-select
-        [value]="review?.effort ?? ''"
-        (selectionChange)="
-          update(
-            { effort: $event.value || null },
-            revertSelect($event.source, review?.effort ?? '')
-          )
-        "
-        [disabled]="busy() || !enabled()"
-        data-testid="review-effort-select"
-      >
-        <mat-option value=""
-          >App default{{
-            defaults() ? ' (' + effortLabels[defaultEffort()] + ')' : ''
-          }}</mat-option
-        >
-        @for (effort of efforts(); track effort) {
-          <mat-option [value]="effort">{{ effortLabels[effort] }}</mat-option>
-        }
-      </mat-select>
-    </mat-form-field>
+          Done
+        </button>
+      </div>
+    </app-dialog>
   `,
 })
 export class SessionReviewPanel implements OnInit {
@@ -217,6 +287,62 @@ export class SessionReviewPanel implements OnInit {
   protected readonly busy = signal(false);
 
   protected readonly several = this.engines.several;
+
+  private readonly dialog = viewChild(AppDialog);
+  /** The settings dialog is open (its fields render only then). */
+  protected readonly settingsOpen = signal(false);
+
+  /** The reviewer as it runs: engine (with a choice), model, effort. */
+  protected readonly reviewer = computed(() => {
+    const effort = this.session().review?.effort;
+    return this.describe(
+      this.engine(),
+      this.sessionModel() ?? this.defaultModel(),
+      effort ? reviewEffortFor(this.engine(), effort) : this.defaultEffort(),
+    );
+  });
+  /** The app's default reviewer, when the session's differs from it. */
+  protected readonly reviewerOverride = computed(() => {
+    const engine = this.defaultEngine();
+    const defaults = this.defaults();
+    const fallback = this.describe(
+      engine,
+      defaults ? reviewDefaultModel(defaults, engine) : null,
+      reviewEffortFor(engine, defaults?.effort ?? 'high'),
+    );
+    return fallback === this.reviewer() ? null : fallback;
+  });
+
+  private describe(
+    engine: AgentEngineId,
+    model: string | null,
+    effort: ReviewEffort,
+  ): string {
+    // The model in the terms of its own engine.
+    const label =
+      engine === this.engine()
+        ? this.modelLabel(model)
+        : reviewModelLabel(
+            reviewModelOptions(this.models.models(engine), model, engine),
+            model,
+          );
+    return [
+      ...(this.several() ? [this.engineLabels[engine]] : []),
+      label,
+      this.effortLabels[effort],
+    ].join(' · ');
+  }
+
+  /** The session chose when reviews start itself. */
+  protected readonly modeOverridden = computed(() => {
+    const mode = this.session().review?.mode;
+    return !!mode && mode !== DEFAULT_REVIEW_MODE;
+  });
+
+  protected openSettings(): void {
+    this.settingsOpen.set(true);
+    this.dialog()?.open();
+  }
 
   private available(engine: AgentEngineId): boolean {
     return this.engines.engines().some((option) => option.id === engine);
@@ -282,6 +408,8 @@ export class SessionReviewPanel implements OnInit {
   constructor() {
     // The models of the reviewer's engine (each list loads once).
     effect(() => this.models.load(this.engine()));
+    // And those of the default reviewer's engine, for its name.
+    effect(() => this.models.load(this.defaultEngine()));
   }
 
   protected readonly reviewable = computed(() => {

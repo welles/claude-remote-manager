@@ -4102,11 +4102,19 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
         mergeCiState: 'waiting',
       });
       expect(notifications.closed[0].note).toContain('waits for the CI');
-      expect(harness.service.get(session.id).status).not.toBe('finished');
+      // Goes on by itself, not ready.
+      expect(harness.service.get(session.id)).toMatchObject({
+        status: 'waiting',
+        waitingFor: 'background',
+        waitingReason: `CI after merging #${pull.number}`,
+      });
       expect(existsSync(clone)).toBe(true);
 
       await automation.poll();
-      expect(harness.service.get(session.id).status).not.toBe('finished');
+      expect(harness.service.get(session.id)).toMatchObject({
+        status: 'waiting',
+        waitingFor: 'background',
+      });
 
       harness.github.checkRuns.set(mergeSha, [run('completed', 'success')]);
       await automation.poll();
@@ -4166,6 +4174,9 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       ]);
       await automation.poll();
       expect(record(pull).mergeCiState).toBe('reported');
+      // No longer waiting for the CI: Claude is told (or it waits for a
+      // message).
+      expect(harness.service.get(session.id).waitingFor).not.toBe('background');
     });
 
     it('closes right away when GitHub names no merge commit', async () => {
@@ -4555,7 +4566,43 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       expect(record(pull).mergeCiState).toBeNull();
       expect(notifications.mergeCi).toEqual([]);
       expect(toldMessages()).toEqual([]);
-      expect(harness.service.get(session.id).status).not.toBe('finished');
+      expect(harness.service.get(session.id)).toMatchObject({
+        status: 'waiting',
+        waitingFor: 'message',
+        waitingReason: null,
+      });
+    });
+
+    it('shows the wait for the merge CI only once no pull request is open', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { autoclose: true });
+      const merged = mergedPull(session.id, pull.number + 100, new Date(), {
+        mergeCiState: 'waiting',
+      });
+      // Autoclose cannot end the session while #pull is open: ready.
+      expect(harness.service.get(session.id)).toMatchObject({
+        status: 'waiting',
+        waitingFor: 'message',
+      });
+
+      harness.sessions.updatePullRequest(pull.id, { state: 'closed' });
+      harness.service.publishUpdate(session.id);
+      expect(harness.service.get(session.id)).toMatchObject({
+        status: 'waiting',
+        waitingFor: 'background',
+        waitingReason: `CI after merging #${merged.number}`,
+      });
+      // Published as the status, not only as the session.
+      expect(
+        harness.eventsOfType(session.id, 'session.status').at(-1)?.waitingFor,
+      ).toBe('background');
+
+      // A pull request open again: ready, published as well.
+      harness.sessions.updatePullRequest(pull.id, { state: 'open' });
+      harness.service.publishUpdate(session.id);
+      expect(
+        harness.eventsOfType(session.id, 'session.status').at(-1)?.waitingFor,
+      ).toBe('message');
     });
 
     it('says autoclose waits, not that a failure holds it, when a fix released the failure', async () => {

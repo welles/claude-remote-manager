@@ -839,7 +839,7 @@ transcripts hold the secrets, which are masked only while the environment exists
 
 All of it is in the session view (Rename in the app bar; Clean up…, Archive…, Unarchive,
 Delete… in the session details), the
-session list (search, the Archived filter) and the Workspace cleanup page (under Settings ›
+session list (search, the "Archived sessions" button) and the Workspace cleanup page (under Settings ›
 Maintenance, also linked from Repositories). Every route is a management route: Access token required, refused to
 session processes (see [Authentication](#authentication)).
 
@@ -1598,9 +1598,8 @@ web build runs it first):
   back (`needsUser` in the shared types). A session whose turn finished and that waits for
   the next message does not count. Set by the open app and by every push message (Badging
   API, installed app).
-- **App shortcuts**: "New session" (`/new`, the cursor goes into the form; the older
-  `/?new=1` is forwarded there) and "Waiting sessions" (`/?waiting=1`): the list filtered to
-  the sessions that need the user ("Needs you", the same sessions the badge counts).
+- **App shortcut**: "New session" (`/new`, the cursor goes into the form; the older
+  `/?new=1` is forwarded there).
 - **Share target**: links, text and images shared to the installed app become a new session's
   prompt and images: the service worker takes the operating system's form post
   (`POST /share-target`, multipart) itself, keeps it in the Cache API (dropped after a day if
@@ -1611,9 +1610,12 @@ web build runs it first):
   the user), Repos, Usage and Settings on the top-level pages; detail pages (a session, its
   changes, a new session and Settings' Workspace cleanup) get the whole height
   and a back arrow in their app bar. From 840 px the destinations are a rail on the left. The
-  start page lists the sessions grouped into Needs you, Running and Recent with search and
-  filters; each row says what the session needs ("Approve command", "Approve repository",
-  "2 questions", "Plan
+  start page lists the sessions grouped by their main repository (`Scratch` for scratch
+  directories; the group with the newest change first), in each a card of the sessions waiting
+  for the user (needs you, ready, failed, finished) above a card of those in progress (preparing,
+  running, background, CI, usage limit), each newest change first; further repositories of a session
+  stand in its row (`+ acme/lib`). Search above, a button to the archive below; each row
+  says what the session needs ("Approve command", "Approve repository", "2 questions", "Plan
   ready", from `SessionDto.pendingRequests`: kind and count only). "New session" (a floating
   button on phones) opens `/new`. The shell has no Material modules, so the start bundle
   stays small; pages load lazily.

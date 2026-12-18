@@ -62,7 +62,8 @@ export type SessionStatus =
  * What Claude says with `set_waiting_state` comes first: `user` makes a
  * session with background tasks `message`, `work` one without them
  * `background` (for at most `CLAUDE_WAIT_LIMIT_MINUTES`). Running CI of
- * its pull requests makes it `background` even after `user`.
+ * its pull requests, and the CI of a merge commit autoclose waits for,
+ * make it `background` even after `user`.
  */
 export type SessionWaitingFor =
   | 'message'
@@ -70,6 +71,24 @@ export type SessionWaitingFor =
   | 'setup'
   | 'background'
   | 'limit';
+
+/**
+ * The start of `waitingReason` while autoclose waits for the CI of a merge
+ * commit (`CI after merging #12`): nothing of the session runs then, so a
+ * turn that ends into this wait counts as finished for notifications.
+ */
+export const MERGE_CI_WAIT_PREFIX = 'CI after merging ';
+
+/** Whether `waitingReason` is the wait of autoclose for merge CI. */
+export function isMergeCiWait(
+  session: Pick<SessionDto, 'status' | 'waitingFor' | 'waitingReason'>,
+): boolean {
+  return (
+    session.status === 'waiting' &&
+    session.waitingFor === 'background' &&
+    !!session.waitingReason?.startsWith(MERGE_CI_WAIT_PREFIX)
+  );
+}
 
 /**
  * Whether a session is blocked on the user: it waits for an answer to an
@@ -431,6 +450,7 @@ export interface SessionDto {
    * With `waitingFor: 'background'`: what Claude said it waits for (e.g.
    * "CI of PR #12"), when it did, else `Reviewing` while an independent
    * review runs, else the CI of its pull requests it waits for ("CI of
+   * #12") or the CI after a merge autoclose waits for ("CI after merging
    * #12") unless background tasks are what it waits for; `null`
    * otherwise. Absent from older servers.
    */
