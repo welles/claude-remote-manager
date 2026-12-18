@@ -73,6 +73,24 @@ export type SessionWaitingFor =
   | 'limit';
 
 /**
+ * The start of `waitingReason` while autoclose waits for the CI of a merge
+ * commit (`CI after merging #12`): nothing of the session runs then, so a
+ * turn that ends into this wait counts as finished for notifications.
+ */
+export const MERGE_CI_WAIT_PREFIX = 'CI after merging ';
+
+/** Whether `waitingReason` is the wait of autoclose for merge CI. */
+export function isMergeCiWait(
+  session: Pick<SessionDto, 'status' | 'waitingFor' | 'waitingReason'>,
+): boolean {
+  return (
+    session.status === 'waiting' &&
+    session.waitingFor === 'background' &&
+    !!session.waitingReason?.startsWith(MERGE_CI_WAIT_PREFIX)
+  );
+}
+
+/**
  * Whether a session is blocked on the user: it waits for an answer to an
  * approval request, question or plan (`waitingFor: 'permission'`), or for a
  * decision about the first message after a failed setup script

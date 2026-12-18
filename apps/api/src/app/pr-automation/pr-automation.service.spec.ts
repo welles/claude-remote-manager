@@ -4586,11 +4586,23 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       });
 
       harness.sessions.updatePullRequest(pull.id, { state: 'closed' });
+      harness.service.publishUpdate(session.id);
       expect(harness.service.get(session.id)).toMatchObject({
         status: 'waiting',
         waitingFor: 'background',
         waitingReason: `CI after merging #${merged.number}`,
       });
+      // Published as the status, not only as the session.
+      expect(
+        harness.eventsOfType(session.id, 'session.status').at(-1)?.waitingFor,
+      ).toBe('background');
+
+      // A pull request open again: ready, published as well.
+      harness.sessions.updatePullRequest(pull.id, { state: 'open' });
+      harness.service.publishUpdate(session.id);
+      expect(
+        harness.eventsOfType(session.id, 'session.status').at(-1)?.waitingFor,
+      ).toBe('message');
     });
 
     it('says autoclose waits, not that a failure holds it, when a fix released the failure', async () => {

@@ -22,6 +22,7 @@ import type {
 import {
   CLAUDE_WAIT_LIMIT_MINUTES,
   isRetiredClone,
+  MERGE_CI_WAIT_PREFIX,
   DEFAULT_ENGINE,
   ENGINE_DEFAULT_PERMISSION_MODE,
   ENGINE_PERMISSION_MODES,
@@ -1060,22 +1061,12 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Publishes the current state of a session after a change made outside
-   * this service (push, pull request).
+   * this service (push, pull request): with a process also its status as
+   * `session.status` when that changed (e.g. a pull request opened or the
+   * CI of a merge that autoclose waits for settled, see
+   * {@link effectiveStatus}).
    */
   publishUpdate(id: string): void {
-    const record = this.sessions.get(id);
-    if (record) {
-      this.updates.next(this.toDto(record));
-    }
-  }
-
-  /**
-   * An independent review of the session started or ended: a session whose
-   * turn is over waits for it (`background`, `Reviewing`) or no longer.
-   * Publishes the status (with a process also as `session.status`), else
-   * the session.
-   */
-  reviewChanged(id: string): void {
     const record = this.sessions.get(id);
     if (!record) {
       return;
@@ -1087,13 +1078,13 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Autoclose started or stopped waiting for the CI of a merge commit of
-   * the session: a session whose turn is over waits for it (`background`,
-   * `CI after merging #12`) or no longer. Publishes like
-   * {@link reviewChanged}.
+   * An independent review of the session started or ended: a session whose
+   * turn is over waits for it (`background`, `Reviewing`) or no longer.
+   * Publishes the status (with a process also as `session.status`), else
+   * the session.
    */
-  mergeCiChanged(id: string): void {
-    this.reviewChanged(id);
+  reviewChanged(id: string): void {
+    this.publishUpdate(id);
   }
 
   /**
@@ -6865,7 +6856,7 @@ function mergeCiWaitLabel(record: SessionRecord): string | null {
     .filter((pull) => pull.mergeCiState === 'waiting')
     .map((pull) => `#${pull.number}`);
   return labels.length > 0
-    ? `CI after merging ${[...new Set(labels)].join(', ')}`
+    ? `${MERGE_CI_WAIT_PREFIX}${[...new Set(labels)].join(', ')}`
     : null;
 }
 
