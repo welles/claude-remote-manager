@@ -62,6 +62,7 @@ export function backgroundTaskKind(task: BackgroundTaskDto): string {
                 type="button"
                 class="flex w-full cursor-pointer items-baseline gap-2 border-0 bg-transparent px-0 py-1 text-left text-inherit [font:inherit]"
                 [attr.aria-expanded]="expanded().has(task.id)"
+                [attr.aria-label]="label(task)"
                 [title]="tooltip(task)"
                 (click)="toggle(task.id)"
                 data-testid="background-task-toggle"
@@ -203,6 +204,11 @@ export class BackgroundTasksPanel {
       ...(task.ambient ? ['watcher'] : []),
       `since ${formatRelative(task.since, this.now())}`,
     ].join(' · ');
+  }
+
+  /** The toggle's accessible name: the description, collapsed or not. */
+  protected label(task: BackgroundTaskDto): string {
+    return `${task.description || task.id}, ${this.details(task)}`;
   }
 
   protected tooltip(task: BackgroundTaskDto): string {
