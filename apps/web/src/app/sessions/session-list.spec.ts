@@ -11,7 +11,7 @@ import { SessionList } from './session-list';
 import { SESSION_LIST_KEY, saveSessionList } from './session-list-cache';
 import { WEBSOCKET_FACTORY } from './session-socket';
 import { FakeWebSocket, fakeWebSocketFactory } from './testing/fake-websocket';
-import { sessionDto } from './testing/session-dto';
+import { sessionDirectory, sessionDto } from './testing/session-dto';
 
 describe('SessionList', () => {
   let http: HttpTestingController;
@@ -76,7 +76,9 @@ describe('SessionList', () => {
       );
     expect(rows()[0]).toContain('Reply with pong');
     expect(rows()[0]).toContain('Ready');
-    expect(rows()[0]).toContain('acme/app');
+    expect(
+      element.querySelector('[data-testid="group-label"]')?.textContent,
+    ).toContain('acme/app');
     expect(rows()[0]).toContain('1.5k tokens · $0.01');
     expect(rows()[1]).toContain('Finished');
 
@@ -91,7 +93,7 @@ describe('SessionList', () => {
       }),
     });
     await fixture.whenStable();
-    // Running comes after the ready session, before the recent ones.
+    // In progress below the ready session of the same repository.
     expect(rows()[1]).toContain('Older');
     expect(rows()[1]).toContain('Running');
   });
@@ -139,40 +141,45 @@ describe('SessionList', () => {
     expect(models).toEqual(['opus', 'Codex · GPT-5']);
   });
 
-  it('shows only sessions that need the user from the "Waiting sessions" shortcut', async () => {
-    await TestBed.inject(Router).navigateByUrl('/?waiting=1');
+  it('opens the archive from the end of the list and goes back', async () => {
     const fixture = await render();
-    http.expectOne('/api/sessions').flush({
-      sessions: [
-        sessionDto({ id: 's1', title: 'Needs me', waitingFor: 'permission' }),
-        sessionDto({ id: 's3', title: 'Setup', waitingFor: 'setup' }),
-        // Finished its turn, waits for the next message: not blocked.
-        sessionDto({ id: 's4', title: 'Idle', waitingFor: 'message' }),
-        sessionDto({
-          id: 's2',
-          title: 'Busy',
-          status: 'running',
-          waitingFor: null,
-        }),
-      ],
-    });
+    http.expectOne('/api/sessions').flush({ sessions: [sessionDto()] });
     await fixture.whenStable();
-    expect(rows(fixture)).toHaveLength(2);
-    expect(rows(fixture).join(' ')).toContain('Needs me');
-    expect(rows(fixture).join(' ')).toContain('Setup');
-    const filter = (fixture.nativeElement as HTMLElement).querySelector(
-      '[data-testid="waiting-filter"]',
-    ) as HTMLElement;
-    expect(filter.getAttribute('aria-pressed')).toBe('true');
-    expect(filter.textContent?.replace(/\s+/g, ' ').trim()).toBe('Needs you 2');
+    const element = fixture.nativeElement as HTMLElement;
+    const router = TestBed.inject(Router);
     (
-      (fixture.nativeElement as HTMLElement).querySelector(
-        '[data-testid="all-filter"]',
-      ) as HTMLElement
+      element.querySelector('[data-testid="show-archive"]') as HTMLElement
     ).click();
+    http
+      .expectOne((request) => request.params.get('archived') === 'only')
+      .flush({
+        sessions: [
+          sessionDto({
+            id: 's2',
+            title: 'Old one',
+            status: 'finished',
+            archivedAt: '2026-01-02T00:00:00.000Z',
+          }),
+        ],
+      });
     await fixture.whenStable();
-    expect(rows(fixture)).toHaveLength(4);
-    expect(filter.getAttribute('aria-pressed')).toBe('false');
+    expect(router.url).toBe('/?archived=1');
+    expect(rows(fixture)).toHaveLength(1);
+    expect(rows(fixture)[0]).toContain('Old one');
+    expect(
+      element.querySelector('[data-testid="archive-header"]'),
+    ).not.toBeNull();
+    expect(element.querySelector('[data-testid="show-archive"]')).toBeNull();
+
+    (
+      element.querySelector('[data-testid="leave-archive"]') as HTMLElement
+    ).click();
+    http
+      .expectOne((request) => !request.params.has('archived'))
+      .flush({ sessions: [sessionDto()] });
+    await fixture.whenStable();
+    expect(router.url).toBe('/');
+    expect(rows(fixture)[0]).toContain('Reply with pong');
   });
 
   it('shows the last known list, marked as stale, when offline', async () => {
@@ -247,46 +254,95 @@ describe('SessionList', () => {
     expect(rows[0].classList).not.toContain('bg-secondary-container');
   });
 
-  it('groups the sessions by what they need', async () => {
+  it('groups the sessions by main repository, ready above in progress, newest first', async () => {
+    const repo = (fullName: string, role: 'main' | 'additional' = 'main') =>
+      sessionDirectory({
+        role,
+        repository: { id: fullName, fullName, local: false, github: false },
+      });
+    const at = (minute: number) =>
+      `2026-01-01T10:${String(minute).padStart(2, '0')}:00.000Z`;
     const fixture = await render();
     http.expectOne('/api/sessions').flush({
       sessions: [
-        sessionDto({ id: 's1', title: 'Idle', waitingFor: 'message' }),
+        sessionDto({ id: 'a1', title: 'App idle', updatedAt: at(10) }),
         sessionDto({
-          id: 's2',
-          title: 'Ask',
+          id: 'a2',
+          title: 'App ask',
           waitingFor: 'permission',
           pendingRequests: { kind: 'question', count: 1, questions: 2 },
+          updatedAt: at(20),
         }),
         sessionDto({
-          id: 's3',
-          title: 'Busy',
+          id: 'a3',
+          title: 'App busy',
           status: 'running',
           waitingFor: null,
+          updatedAt: at(50),
         }),
         sessionDto({
-          id: 's4',
-          title: 'Done',
+          id: 'a4',
+          title: 'App background',
+          waitingFor: 'background',
+          updatedAt: at(5),
+        }),
+        sessionDto({
+          id: 'a5',
+          title: 'App done',
           status: 'finished',
           waitingFor: null,
+          updatedAt: at(1),
+        }),
+        sessionDto({
+          id: 'l1',
+          title: 'Lib with app',
+          directories: [repo('acme/lib'), repo('acme/app', 'additional')],
+          updatedAt: at(55),
+        }),
+        sessionDto({
+          id: 'x1',
+          title: 'Notes',
+          directories: [
+            sessionDirectory({ kind: 'scratch', repository: null }),
+          ],
+          updatedAt: at(30),
         }),
       ],
     });
     await fixture.whenStable();
     const element = fixture.nativeElement as HTMLElement;
-    expect(
-      [...element.querySelectorAll('[data-testid="group-label"]')].map(
-        (label) => label.textContent?.trim(),
-      ),
-    ).toEqual(['Needs you', 'Ready', 'Running', 'Recent']);
-    const titles = [
-      ...element.querySelectorAll(
-        '[data-testid="session"] [data-testid="title"]',
-      ),
-    ].map((title) => title.textContent?.trim());
-    expect(titles).toEqual(['Ask', 'Idle', 'Busy', 'Done']);
+    const groups = [
+      ...element.querySelectorAll('[data-testid="repository-group"]'),
+    ].map((group) => ({
+      label: [...group.querySelectorAll('[data-testid="group-label"] span')]
+        .map((part) => part.textContent?.trim())
+        .join(' '),
+      states: [...group.querySelectorAll('nav')].map((nav) => ({
+        state: nav.getAttribute('data-state'),
+        titles: [...nav.querySelectorAll('[data-testid="title"]')].map(
+          (title) => title.textContent?.trim(),
+        ),
+      })),
+    }));
+    expect(groups).toEqual([
+      {
+        label: 'acme/lib 1',
+        states: [{ state: 'ready', titles: ['Lib with app'] }],
+      },
+      {
+        label: 'acme/app 5',
+        states: [
+          { state: 'ready', titles: ['App ask', 'App idle', 'App done'] },
+          { state: 'progress', titles: ['App busy', 'App background'] },
+        ],
+      },
+      { label: 'Scratch 1', states: [{ state: 'ready', titles: ['Notes'] }] },
+    ]);
+    // The main repository names the group; the row names only the others.
+    expect(rows(fixture)[0]).toContain('+ acme/app');
+    expect(rows(fixture)[1]).not.toContain('acme/app');
     // What the session needs, not only that it needs the user.
-    expect(rows(fixture)[0]).toContain('2 questions');
+    expect(rows(fixture)[1]).toContain('2 questions');
   });
 
   it('highlights what waits for the user and mutes what runs by itself', async () => {

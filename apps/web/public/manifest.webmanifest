@@ -40,13 +40,12 @@
       "name": "New session",
       "short_name": "New",
       "url": "/new",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
-    },
-    {
-      "name": "Waiting sessions",
-      "short_name": "Waiting",
-      "url": "/?waiting=1",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     }
   ],
   "share_target": {

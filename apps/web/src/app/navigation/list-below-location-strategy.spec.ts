@@ -175,14 +175,14 @@ describe('ListBelowLocationStrategy', () => {
   });
 
   it('goes back to a list with a query only for the same list', async () => {
-    const app = await start('/?waiting=1');
+    const app = await start('/?archived=1');
     await app.go('/sessions/a');
-    await app.go('/?waiting=1');
-    expect(app.history()).toEqual(['/?waiting=1']);
+    await app.go('/?archived=1');
+    expect(app.history()).toEqual(['/?archived=1']);
     await app.go('/sessions/a');
     // Another list (the back arrow leads to all sessions) is pushed.
     await app.go('/');
-    expect(app.history()).toEqual(['/?waiting=1', '/sessions/a', '/']);
+    expect(app.history()).toEqual(['/?archived=1', '/sessions/a', '/']);
     expect(app.router.url).toBe('/');
   });
 
