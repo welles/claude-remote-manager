@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -147,6 +148,16 @@ esac
     const added = await keys.addToGitHub();
     expect(added).toMatchObject({ onGitHub: true, gitHubTrusted: true });
     expect(calls().some((call) => call.startsWith('ssh-key add'))).toBe(false);
+  });
+
+  it('refuses a public key without its private key', async () => {
+    const keys = new SshKeys(home, gh);
+    await keys.create('crm-test');
+    renameSync(join(home, '.ssh', 'id_ed25519'), join(dir, 'moved'));
+    expect((await keys.status()).gitHubProblem).toMatch(
+      /id_ed25519 is missing; this server cannot use the key/,
+    );
+    await expect(keys.addToGitHub()).rejects.toBeInstanceOf(SshKeyMissingError);
   });
 
   it('creates one key for concurrent requests', async () => {

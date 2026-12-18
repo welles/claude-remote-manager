@@ -2,7 +2,6 @@ import {
   Component,
   computed,
   inject,
-  input,
   signal,
   type OnInit,
 } from '@angular/core';
@@ -98,9 +97,6 @@ import { SshKeyApi } from './ssh-key-api';
 export class SshKeySettings implements OnInit {
   private readonly api = inject(SshKeyApi);
   private readonly toasts = inject(Toasts);
-
-  /** GitHub is usable: the key can be added there. */
-  readonly gitHub = input(false);
 
   readonly key = signal<SshKeyDto | null>(null);
   protected readonly error = signal<string | null>(null);
