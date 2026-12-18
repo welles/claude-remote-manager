@@ -65,11 +65,12 @@ describe('BackgroundTasksPanel', () => {
     ) as HTMLButtonElement;
     expect(toggle.title).toContain('Watch');
     expect(toggle.title).toContain('watcher');
-    expect(
-      rows[1]
-        .querySelector('[data-testid="background-task-text"]')
-        ?.classList.contains('truncate'),
-    ).toBe(true);
+    const line = () =>
+      rows[1].querySelector('[data-testid="background-task-line"]');
+    const full = () =>
+      rows[1].querySelector('[data-testid="background-task-text"]');
+    expect(line()?.classList.contains('truncate')).toBe(true);
+    expect(full()).toBeNull();
     toggle.click();
     await fixture.whenStable();
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
@@ -77,14 +78,14 @@ describe('BackgroundTasksPanel', () => {
       rows[1].querySelector('[data-testid="background-task-details"]')
         ?.textContent,
     ).toContain('Command · watcher · since');
-    expect(
-      rows[1]
-        .querySelector('[data-testid="background-task-text"]')
-        ?.classList.contains('truncate'),
-    ).toBe(false);
+    // The full text sits outside the button, so it can be selected.
+    expect(line()).toBeNull();
+    expect(full()?.textContent?.trim()).toBe('Watch');
+    expect(toggle.contains(full())).toBe(false);
     toggle.click();
     await fixture.whenStable();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(full()).toBeNull();
 
     (
       rows[0].querySelector(

@@ -56,37 +56,43 @@ export function backgroundTaskKind(task: BackgroundTaskDto): string {
             [class.pl-4]="task.parentId !== null"
             data-testid="background-task"
           >
-            <button
-              type="button"
-              class="min-w-0 flex-1 cursor-pointer border-0 bg-transparent px-0 py-1 text-left text-inherit [font:inherit]"
-              [attr.aria-expanded]="expanded().has(task.id)"
-              [title]="tooltip(task)"
-              (click)="toggle(task.id)"
-              data-testid="background-task-toggle"
-            >
-              <span class="flex items-baseline gap-2">
-                <span
-                  class="type-code min-w-0 flex-1"
-                  [class.truncate]="!expanded().has(task.id)"
-                  [class.wrap-anywhere]="expanded().has(task.id)"
-                  data-testid="background-task-text"
-                  >{{ task.description || task.id }}</span
-                >
-                @if (!expanded().has(task.id)) {
+            <div class="min-w-0 flex-1">
+              <!-- Only the header toggles: the full text below stays selectable. -->
+              <button
+                type="button"
+                class="flex w-full cursor-pointer items-baseline gap-2 border-0 bg-transparent px-0 py-1 text-left text-inherit [font:inherit]"
+                [attr.aria-expanded]="expanded().has(task.id)"
+                [title]="tooltip(task)"
+                (click)="toggle(task.id)"
+                data-testid="background-task-toggle"
+              >
+                @if (expanded().has(task.id)) {
+                  <span
+                    class="type-body-small min-w-0 flex-1 text-on-surface-variant"
+                    data-testid="background-task-details"
+                    >{{ details(task) }}</span
+                  >
+                } @else {
+                  <span
+                    class="type-code min-w-0 flex-1 truncate"
+                    data-testid="background-task-line"
+                    >{{ task.description || task.id }}</span
+                  >
                   <span
                     class="type-body-small shrink-0 text-on-surface-variant"
                     >{{ task.since | appDate: 'relative' : now() }}</span
                   >
                 }
-              </span>
+              </button>
               @if (expanded().has(task.id)) {
-                <span
-                  class="type-body-small block text-on-surface-variant"
-                  data-testid="background-task-details"
-                  >{{ details(task) }}</span
+                <div
+                  class="type-code pb-1 wrap-anywhere select-text"
+                  data-testid="background-task-text"
                 >
+                  {{ task.description || task.id }}
+                </div>
               }
-            </button>
+            </div>
             <button
               type="button"
               class="icon-btn"
