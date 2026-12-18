@@ -1,4 +1,8 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type {
+  GitHubLoginDto,
   GitHubRepositoryListResponse,
   GitHubStatusDto,
 } from '@claude-remote-manager/shared-types';
@@ -22,6 +26,66 @@ describe('GitHub REST API', () => {
     const list = await rawRequest(app.port, 'GET', '/api/github/repositories');
     expect(list.status).toBe(503);
     expect(list.json<{ message: string }>().message).toContain('GitHub is off');
+  });
+
+  it('refuses a login from the UI without GitHub', async () => {
+    app = await startTestApp();
+    for (const method of ['GET', 'POST', 'DELETE'] as const) {
+      const response = await rawRequest(app.port, method, '/api/github/login');
+      expect(response.status).toBe(409);
+      expect(response.json<{ message: string }>().message).toBe(
+        'GitHub is off',
+      );
+    }
+  });
+
+  it('runs the login from the UI with GitHub on', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'crm-gh-controller-'));
+    try {
+      const gh = join(dir, 'gh');
+      writeFileSync(
+        gh,
+        `#!/bin/sh
+echo "! First copy your one-time code: AB12-CD34" >&2
+echo "Open this URL to continue in your web browser: https://github.com/login/device" >&2
+sleep 30
+`,
+      );
+      chmodSync(gh, 0o755);
+      const github = new FakeGitHub();
+      app = await startTestApp(
+        { github: { ghExecutable: gh } },
+        {
+          configure: (builder) =>
+            builder
+              .overrideProvider(GITHUB_FETCH)
+              .useValue(github.fetch)
+              .overrideProvider(GitHubToken)
+              .useValue(github.tokens),
+        },
+      );
+      const get = async () =>
+        (
+          await rawRequest(app?.port ?? 0, 'GET', '/api/github/login')
+        ).json<GitHubLoginDto>();
+      expect((await get()).status).toBe('idle');
+      const started = await rawRequest(app.port, 'POST', '/api/github/login');
+      expect(started.status).toBe(201);
+      let state = await get();
+      for (let i = 0; i < 100 && state.status !== 'waiting'; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        state = await get();
+      }
+      expect(state).toMatchObject({ status: 'waiting', userCode: 'AB12-CD34' });
+      const cancelled = await rawRequest(
+        app.port,
+        'DELETE',
+        '/api/github/login',
+      );
+      expect(cancelled.json<GitHubLoginDto>().status).toBe('idle');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("shows the owner's account and repositories", async () => {

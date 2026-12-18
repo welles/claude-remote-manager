@@ -36,7 +36,7 @@ export function ghTokenReader(executable: string): TokenReader {
               'no token';
             reject(
               new GitHubNotConfiguredError(
-                `\`${executable} auth token\` failed (${detail}); log in with \`gh auth login\` as the user the service runs as`,
+                `\`${executable} auth token\` failed (${detail}); log in on the Settings page or with \`gh auth login\` as the user the service runs as`,
               ),
             );
             return;

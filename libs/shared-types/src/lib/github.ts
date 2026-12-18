@@ -81,3 +81,25 @@ export type ConnectGitHubRequest =
       /** GitHub repository ID from `GET /api/github/repositories`. */
       githubRepositoryId: number;
     };
+
+/**
+ * The GitHub login in the UI (`gh auth login --web`): `starting` until `gh`
+ * prints the device code, `waiting` until the owner entered it on GitHub,
+ * then `done` or `failed`; `idle` when none ran since the start.
+ */
+export type GitHubLoginStatus =
+  | 'idle'
+  | 'starting'
+  | 'waiting'
+  | 'done'
+  | 'failed';
+
+/** Response of `GET`/`POST /api/github/login`. */
+export interface GitHubLoginDto {
+  status: GitHubLoginStatus;
+  /** The page to enter the code on (`https://github.com/login/device`). */
+  url: string | null;
+  /** The one-time code to enter there. */
+  userCode: string | null;
+  error: string | null;
+}

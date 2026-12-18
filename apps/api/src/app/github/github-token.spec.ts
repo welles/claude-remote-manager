@@ -80,7 +80,7 @@ describe('ghTokenReader', () => {
     const error = await ghTokenReader(gh)().catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(GitHubNotConfiguredError);
     expect((error as Error).message).toContain(
-      `\`${gh} auth token\` failed (no oauth token found for github.com); log in with \`gh auth login\``,
+      `\`${gh} auth token\` failed (no oauth token found for github.com); log in on the Settings page or with \`gh auth login\``,
     );
     expect((error as Error).message).not.toContain('second line');
   });
