@@ -462,6 +462,23 @@ describe('SessionList', () => {
     expect(rows(fixture)[1]).toContain('2 questions');
   });
 
+  it('keeps folders of the same name apart', async () => {
+    const folder = (path: string) =>
+      sessionDirectory({ kind: 'directory', path, repository: null });
+    const fixture = await render();
+    http.expectOne('/api/sessions').flush({
+      sessions: [
+        sessionDto({ id: 'a', directories: [folder('/work/a/notes')] }),
+        sessionDto({ id: 'b', directories: [folder('/work/b/notes')] }),
+      ],
+    });
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(
+      element.querySelectorAll('[data-testid="repository-group"]'),
+    ).toHaveLength(2);
+  });
+
   it('highlights what waits for the user and mutes what runs by itself', async () => {
     const fixture = await render();
     http.expectOne('/api/sessions').flush({
