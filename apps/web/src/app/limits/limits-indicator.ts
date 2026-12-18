@@ -31,8 +31,9 @@ interface Headline {
 }
 
 /**
- * The plan limits in the start page's app bar: one pill per account that
- * is not logged out, named, for each provider whose engine the server has
+ * The plan limits in the app bar of the start and new-session pages: one
+ * pill per account that is not logged out, named, for each provider whose
+ * engine the server has
  * (grouped by provider in the engines' order, then in the accounts'
  * order), with its 5-hour window as a small meter, neutral until 75 %,
  * then outlined in the error colour, filled when exhausted (amber stays
@@ -45,12 +46,13 @@ interface Headline {
   selector: 'app-limits-indicator',
   imports: [AppDialog, LimitWindows, MatButtonModule, Meter],
   // The pills scroll sideways where they would squeeze out the title
-  // (room for it and, from 600 px on, the New session button; the rail
+  // (room for it and, from 600 px on, the New session button, or what a
+  // page sets in `--app-limits-room` and `--app-limits-room-sm`; the rail
   // from 840 px; at most the page's width). The padding keeps the focus
   // ring inside the scroll box.
   host: {
     class:
-      '-my-1 flex min-w-0 items-center gap-1.5 overflow-x-auto p-1 [scrollbar-width:none] max-w-[calc(100vw-9rem)] sm:max-w-[calc(100vw-22rem)] md:max-w-[calc(min(100vw-var(--app-rail-width),var(--app-page-max,960px))-22rem)]',
+      '-my-1 flex min-w-0 items-center gap-1.5 overflow-x-auto p-1 [scrollbar-width:none] max-w-[calc(100vw-var(--app-limits-room,9rem))] sm:max-w-[calc(100vw-var(--app-limits-room-sm,22rem))] md:max-w-[calc(min(100vw-var(--app-rail-width),var(--app-page-max,960px))-var(--app-limits-room-sm,22rem))]',
   },
   template: `
     @for (entry of headlines(); track entry.accountId) {

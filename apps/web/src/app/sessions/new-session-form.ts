@@ -24,6 +24,7 @@ import {
   ENGINE_DEFAULT_PERMISSION_MODE,
   ENGINE_PROVIDERS,
   ACCOUNT_PROVIDER_LABELS,
+  type AccountDto,
   type AgentEngineId,
   type CreateSessionRequest,
   type EnvironmentDto,
@@ -173,30 +174,50 @@ export class NewSessionForm implements OnInit {
     () =>
       this.accountsStore.accounts() !== null && this.accounts().length === 0,
   );
-  protected readonly defaultAccountName = computed(() => {
-    this.accountsStore.accounts();
-    return this.accountsStore.defaultOf(this.provider())?.name ?? null;
-  });
   /**
    * The chosen environment's account for the engine, if it is one of the
    * engine's accounts: the server prefers it over the default when no
-   * account is chosen (passing it over while its limit is used up).
+   * account is chosen.
    */
-  protected readonly environmentAccountName = computed(() => {
+  private readonly environmentAccount = computed(() => {
     const environment = this.environments().find(
       (entry) => entry.id === this.environmentId(),
     );
     const id = environment?.presets?.[this.engine()]?.accountId;
-    const account = id
-      ? this.accounts().find((entry) => entry.id === id)
-      : undefined;
-    if (!account) {
-      return null;
-    }
-    // Passed over by the server while logged out.
-    return account.loggedIn === false
-      ? `${account.name}, logged out`
-      : account.name;
+    return id
+      ? (this.accounts().find((entry) => entry.id === id) ?? null)
+      : null;
+  });
+  /**
+   * The choice without an account of its own: the environment's account
+   * or the default one, and, while the server passes that one over (logged
+   * out, or near its limit while another is below it), the one it starts
+   * with instead: the first one in order that is neither (as
+   * `AccountsService.forNewSession` picks).
+   */
+  protected readonly automaticAccount = computed(() => {
+    const environment = this.environmentAccount();
+    const preferred =
+      environment ?? this.accountsStore.defaultOf(this.provider());
+    const passedOver = (account: AccountDto) =>
+      account.loggedIn === false || account.blockedForNewSessions;
+    const reason = (account: AccountDto) =>
+      account.loggedIn === false ? 'logged out' : 'near limit';
+    const instead =
+      preferred && passedOver(preferred)
+        ? (this.accounts().find((account) => !passedOver(account)) ?? null)
+        : null;
+    const name = !preferred
+      ? null
+      : instead
+        ? `${instead.name}; ${preferred.name} ${reason(preferred)}`
+        : passedOver(preferred)
+          ? `${preferred.name}, ${reason(preferred)}`
+          : preferred.name;
+    return {
+      environment: environment !== null,
+      label: `${environment ? 'Environment' : 'Default'}${name ? ` (${name})` : ''}`,
+    };
   });
   private readonly environmentsApi = inject(EnvironmentsApi);
 
@@ -386,7 +407,7 @@ export class NewSessionForm implements OnInit {
    * (marked like the other fields off their app defaults).
    */
   protected accountChanged(): boolean {
-    return this.accountId !== '' || this.environmentAccountName() !== null;
+    return this.accountId !== '' || this.environmentAccount() !== null;
   }
 
   /** The permission mode differs from the engine's initial one. */
@@ -519,7 +540,7 @@ export class NewSessionForm implements OnInit {
       this.model = presets.model;
     }
     if (presets.accountId) {
-      // The environment's account (see environmentAccountName).
+      // The environment's account (see automaticAccount).
       this.accountId = '';
     }
     if (
