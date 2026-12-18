@@ -51,8 +51,6 @@ jest.mock('../sdk-agent-runner', () => ({
   loadZod: () => Promise.resolve(jest.requireActual('zod')),
 }));
 
-jest.setTimeout(20_000);
-
 type Result = Extract<AgentEvent, { type: 'result' }>;
 
 /** Reads a run's events batch by batch. */
