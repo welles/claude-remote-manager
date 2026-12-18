@@ -4102,11 +4102,19 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
         mergeCiState: 'waiting',
       });
       expect(notifications.closed[0].note).toContain('waits for the CI');
-      expect(harness.service.get(session.id).status).not.toBe('finished');
+      // Goes on by itself, not ready.
+      expect(harness.service.get(session.id)).toMatchObject({
+        status: 'waiting',
+        waitingFor: 'background',
+        waitingReason: `CI after merging #${pull.number}`,
+      });
       expect(existsSync(clone)).toBe(true);
 
       await automation.poll();
-      expect(harness.service.get(session.id).status).not.toBe('finished');
+      expect(harness.service.get(session.id)).toMatchObject({
+        status: 'waiting',
+        waitingFor: 'background',
+      });
 
       harness.github.checkRuns.set(mergeSha, [run('completed', 'success')]);
       await automation.poll();
@@ -4555,7 +4563,11 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       expect(record(pull).mergeCiState).toBeNull();
       expect(notifications.mergeCi).toEqual([]);
       expect(toldMessages()).toEqual([]);
-      expect(harness.service.get(session.id).status).not.toBe('finished');
+      expect(harness.service.get(session.id)).toMatchObject({
+        status: 'waiting',
+        waitingFor: 'message',
+        waitingReason: null,
+      });
     });
 
     it('says autoclose waits, not that a failure holds it, when a fix released the failure', async () => {
