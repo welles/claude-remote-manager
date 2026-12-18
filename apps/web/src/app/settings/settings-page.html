@@ -130,7 +130,7 @@
       >
         Create SSH key
       </button>
-      } @else if ( key.publicKey && key.onGitHub === false && githubUsable() ) {
+      } @else if (ssh.gitHubPending() && githubUsable()) {
       <button
         matButton="tonal"
         type="button"

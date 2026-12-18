@@ -1,4 +1,11 @@
-import { Component, inject, input, signal, type OnInit } from '@angular/core';
+import {
+  Component,
+  computed,
+  inject,
+  input,
+  signal,
+  type OnInit,
+} from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import type { Subscription } from 'rxjs';
@@ -60,8 +67,10 @@ import { SshKeyApi } from './ssh-key-api';
           }
           <dt>GitHub</dt>
           <dd data-testid="ssh-key-github">
-            @if (key.onGitHub === true) {
+            @if (key.onGitHub === true && key.gitHubTrusted) {
               added
+            } @else if (key.onGitHub === true) {
+              added; GitHub's host keys are not in known_hosts yet
             } @else if (key.onGitHub === false) {
               not added
             } @else {
@@ -96,6 +105,14 @@ export class SshKeySettings implements OnInit {
   readonly key = signal<SshKeyDto | null>(null);
   protected readonly error = signal<string | null>(null);
   readonly busy = signal(false);
+  /** The key is missing on GitHub, or GitHub's host keys are not trusted. */
+  readonly gitHubPending = computed(() => {
+    const key = this.key();
+    return (
+      !!key?.publicKey &&
+      (key.onGitHub === false || (key.onGitHub === true && !key.gitHubTrusted))
+    );
+  });
   /** The load on its way; a newer one replaces it. */
   private loading: Subscription | null = null;
 
@@ -145,6 +162,7 @@ export class SshKeySettings implements OnInit {
     failure: string,
     success: string,
   ): void {
+    this.loading?.unsubscribe();
     this.busy.set(true);
     request.subscribe({
       next: (key) => {

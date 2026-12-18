@@ -95,7 +95,11 @@ export const LOGIN_POLL_MS = 2000;
           class="m-0 text-error wrap-anywhere"
           data-testid="github-login-error"
         >
-          The login failed{{ login.error ? ': ' + login.error : '.' }}
+          @if (login.error?.startsWith('logged in')) {
+            {{ capitalized(login.error) }}
+          } @else {
+            The login failed{{ login.error ? ': ' + login.error : '.' }}
+          }
         </p>
       }
       <div>
@@ -148,6 +152,10 @@ export class GitHubLoginFlow implements OnInit {
 
   protected cancel(): void {
     this.call(this.api.cancelLogin(), 'The login could not be cancelled');
+  }
+
+  protected capitalized(text: string | null): string {
+    return text ? text[0].toUpperCase() + text.slice(1) : '';
   }
 
   protected copy(code: string | null): void {
