@@ -14,6 +14,7 @@ import { ChromeBrowserRepository } from './chrome-browser.repository';
 import { startTestApp, type TestApp } from '../testing/test-app';
 import {
   flush,
+  resultMessage,
   waitFor,
   type FakeAgentRunner,
 } from '../sessions/testing/fake-agent';
@@ -408,5 +409,38 @@ describe('Claude in Chrome browsers', () => {
     } finally {
       socket.close();
     }
+  });
+
+  it('forgets the browser in use when the process changes account', async () => {
+    const work = await addAccount('Work');
+    const created = await createSession('main');
+    const run = runner.last;
+    call(run, 't1', 'list_connected_browsers', {}, listResult(DEVBOX));
+    await waitFor(
+      async () => (await session(created.id)).chromeBrowser != null,
+    );
+    expect(await session(created.id)).toMatchObject({
+      chromeAccountId: 'main',
+      chromeBrowser: { accountId: 'main', deviceId: DEVBOX },
+    });
+    run.emit(resultMessage(1, 0.001));
+
+    const changed = await fetch(`${url}/api/sessions/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ accountId: work.id }),
+    });
+    expect(changed.status).toBe(200);
+    const runs = runner.runs.length;
+    await fetch(`${url}/api/sessions/${created.id}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'Go on' }),
+    });
+    await waitFor(() => runner.runs.length > runs);
+    await waitFor(
+      async () => (await session(created.id)).chromeAccountId === work.id,
+    );
+    expect((await session(created.id)).chromeBrowser).toBeNull();
   });
 });

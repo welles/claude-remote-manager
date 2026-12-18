@@ -7,6 +7,7 @@ CREATE TABLE `chrome_browser_lists` (
 --> statement-breakpoint
 CREATE TABLE `session_chrome_browsers` (
 	`session_id` text PRIMARY KEY NOT NULL,
+	`account_id` text NOT NULL,
 	`device_id` text,
 	`name` text NOT NULL,
 	`at` integer NOT NULL,

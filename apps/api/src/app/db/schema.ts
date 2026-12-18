@@ -878,12 +878,14 @@ export const chromeBrowserLists = sqliteTable('chrome_browser_lists', {
 
 /**
  * Claude in Chrome: the browser a session's Claude Code uses, as its tool
- * calls showed it (`device_id` is null when only the name is known).
+ * calls showed it (`device_id` is null when only the name is known), with
+ * the account the process used then.
  */
 export const sessionChromeBrowsers = sqliteTable('session_chrome_browsers', {
   sessionId: text('session_id')
     .primaryKey()
     .references(() => sessions.id, { onDelete: 'cascade' }),
+  accountId: text('account_id').notNull(),
   deviceId: text('device_id'),
   name: text('name').notNull(),
   at: timestamp('at').notNull(),

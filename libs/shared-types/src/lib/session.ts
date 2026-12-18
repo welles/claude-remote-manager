@@ -533,6 +533,13 @@ export interface SessionDto {
    * calls showed it; `null` while unknown. Absent from older servers.
    */
   chromeBrowser?: SessionChromeBrowserDto | null;
+  /**
+   * The account whose Chrome browsers the session's Claude Code sees: the
+   * one its process runs with (which may still differ from `accountId`
+   * until a pending restart), `null` for other engines. Absent from older
+   * servers.
+   */
+  chromeAccountId?: string | null;
 }
 
 /** A repository a new session works on. */

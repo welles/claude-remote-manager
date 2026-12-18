@@ -824,6 +824,22 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * one its process runs with); `null` for an unknown session or one of
    * another engine.
    */
+  /**
+   * The session's Chrome account and the browser it uses there (one seen
+   * with another account no longer counts).
+   */
+  private chromeOf(
+    sessionId: string,
+  ): Pick<SessionDto, 'chromeBrowser' | 'chromeAccountId'> {
+    const chromeAccountId = this.chromeAccountOf(sessionId);
+    const browser = this.chromeBrowsers?.forSession(sessionId) ?? null;
+    return {
+      chromeAccountId,
+      chromeBrowser:
+        browser && browser.accountId === chromeAccountId ? browser : null,
+    };
+  }
+
   chromeAccountOf(sessionId: string): string | null {
     const record = this.sessions.get(sessionId);
     if (!record || this.providerOf(record) !== 'claude') {
@@ -6806,7 +6822,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         effort: record.reviewEffort,
         running: this.automation?.runningReview?.(record.id) ?? null,
       },
-      chromeBrowser: this.chromeBrowsers?.forSession(record.id) ?? null,
+      ...this.chromeOf(record.id),
     };
   }
 }
