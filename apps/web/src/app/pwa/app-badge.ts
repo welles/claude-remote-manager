@@ -72,10 +72,9 @@ export class AppBadge {
       },
       error: () => undefined,
     });
-    // Reconnected: what changed meanwhile comes with a fresh list, which
-    // replaces the known sessions (deleted ones go).
     // Every open, also the first (failed attempts before it may have
-    // missed changes): the list is loaded afresh.
+    // missed changes): a fresh list replaces the known sessions (deleted
+    // ones go).
     this.socket.connectedChanges$.subscribe((open) => {
       if (!open) {
         return;

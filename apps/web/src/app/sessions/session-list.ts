@@ -274,6 +274,7 @@ export class SessionList implements OnInit {
           return; // switched meanwhile, or a newer list is shown already
         }
         this.loadApplied = sequence;
+        this.listShown = true;
         // Frames during the load are newer than the list.
         const map = new Map(sessions.map((session) => [session.id, session]));
         for (const [id, session] of touched) {
@@ -293,7 +294,7 @@ export class SessionList implements OnInit {
         if (archived !== this.archived() || sequence < this.loadApplied) {
           return;
         }
-        if (this.sessionMap().size > 0 && this.staleSince() === null) {
+        if (this.listShown) {
           // A reload (e.g. after a reconnect) failed: the list shown stays.
           this.loading.set(false);
           return;
@@ -320,6 +321,8 @@ export class SessionList implements OnInit {
   /** Loads started, and the newest whose list is shown. */
   private loadsStarted = 0;
   private loadApplied = 0;
+  /** A loaded list of the current filter is shown (not the stored one). */
+  private listShown = false;
   /** Per load in flight: sessions frames changed (`null`: deleted). */
   private readonly inFlight = new Set<Map<string, SessionDto | null>>();
 
@@ -342,6 +345,7 @@ export class SessionList implements OnInit {
       // frames do not count.
       this.inFlight.clear();
       this.loadApplied = this.loadsStarted;
+      this.listShown = false;
       this.sessionMap.set(new Map());
       this.load();
     }
