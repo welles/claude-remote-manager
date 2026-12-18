@@ -6849,13 +6849,15 @@ export function reportCommand(text: string, ok: boolean): string {
 /**
  * What autoclose waits for after a merge (`CI after merging #12`): the CI
  * of merge commits that still runs or has not shown up yet, while
- * autoclose is on and has not ended the session; `null` if nothing. A
- * failure does not count: the session stays open then and Claude is told.
+ * autoclose is on, has not ended the session and could end it (no pull
+ * request of the session is open); `null` if nothing. A failure does not
+ * count: the session stays open then and Claude is told.
  */
 function mergeCiWaitLabel(record: SessionRecord): string | null {
   if (
     record.autoclosedAt ||
-    !record.pullRequests.some((pull) => pull.autoclose)
+    !record.pullRequests.some((pull) => pull.autoclose) ||
+    record.pullRequests.some((pull) => pull.state === 'open')
   ) {
     return null;
   }
