@@ -72,6 +72,8 @@ Instructions for Claude sessions working on this repository. What the app is and
   Chrome for every Claude Code session; the same day the app moved into a container on the
   home server (one user with `sudo`, a `docker:dind` daemon for sessions, Claude in Chrome
   through the bridge with `CHROME_BRIDGE=on`, no Desktop page there).
+- Since 2026-12-18: setup entirely in the web UI (GitHub login with `gh auth login --web` and
+  `gh auth setup-git`, the SSH key: create, show, add to GitHub).
 - Deferred by the owner: **Rewind** (undo a turn with its file changes).
 - Open: previews of dev servers are built but off (no preview domain yet; a
   wildcard two labels below the app's domain needs Cloudflare's Advanced Certificate, or a

@@ -15,6 +15,8 @@ import type {
   HealthResponse,
 } from '@claude-remote-manager/shared-types';
 import { GitHubApi } from '../github/github-api';
+import { GitHubLoginFlow } from '../github/github-login-flow';
+import { SshKeySettings } from './ssh-key-settings';
 import { errorMessage } from '../repositories/repositories-api';
 import { NotificationSettings } from './notification-settings';
 import { ReviewSettings } from '../reviews/review-settings';
@@ -40,7 +42,8 @@ export function displayVersion(health: HealthResponse): string {
 /**
  * Settings of the app: the commit identity of session clones (read-only,
  * from the server's environment), notifications, the GitHub login the app
- * works with and the server's status and version.
+ * works with (logging in from here), the server user's SSH key and the
+ * server's status and version.
  */
 @Component({
   selector: 'app-settings-page',
@@ -52,6 +55,8 @@ export function displayVersion(health: HealthResponse): string {
     AccountSettings,
     AppIcon,
     AppPageBar,
+    GitHubLoginFlow,
+    SshKeySettings,
     RouterLink,
     MatButtonModule,
     MatCardModule,
@@ -93,6 +98,11 @@ export class SettingsPage implements OnInit {
 
   protected readonly github = signal<GitHubStatusDto | null>(null);
   protected readonly githubError = signal<string | null>(null);
+  /** GitHub is on and logged in (the SSH key can be added there). */
+  protected readonly githubUsable = computed(() => {
+    const status = this.github();
+    return !!status?.configured && !status.problem;
+  });
 
   ngOnInit(): void {
     this.settingsApi.get().subscribe({

@@ -9,8 +9,10 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import type {
   AppSettingsDto,
+  GitHubLoginDto,
   GitHubStatusDto,
   HealthResponse,
+  SshKeyDto,
 } from '@claude-remote-manager/shared-types';
 import { words } from '../testing/text';
 import { notificationStatus } from './testing/notification-status';
@@ -41,6 +43,22 @@ const status = (overrides: Partial<GitHubStatusDto> = {}): GitHubStatusDto => ({
   ...overrides,
 });
 
+const noKey: SshKeyDto = {
+  path: '/home/claude/.ssh/id_ed25519',
+  exists: false,
+  publicKey: null,
+  fingerprint: null,
+  onGitHub: null,
+  gitHubProblem: null,
+};
+
+const idleLogin: GitHubLoginDto = {
+  status: 'idle',
+  url: null,
+  userCode: null,
+  error: null,
+};
+
 describe('SettingsPage', () => {
   let http: HttpTestingController;
 
@@ -65,6 +83,7 @@ describe('SettingsPage', () => {
     },
     github: GitHubStatusDto = status(),
     server: HealthResponse | null = health(),
+    sshKey: SshKeyDto = noKey,
   ) => {
     const fixture = TestBed.createComponent(SettingsPage);
     fixture.detectChanges();
@@ -91,7 +110,12 @@ describe('SettingsPage', () => {
     } else {
       healthRequest.flush(null, { status: 502, statusText: 'Bad Gateway' });
     }
+    http.expectOne('/api/ssh-key').flush(sshKey);
     fixture.detectChanges();
+    // The login of the GitHub card (once its status is there).
+    for (const request of http.match('/api/github/login')) {
+      request.flush(idleLogin);
+    }
     await fixture.whenStable();
     fixture.detectChanges();
     const element = fixture.nativeElement as HTMLElement;
@@ -135,6 +159,42 @@ describe('SettingsPage', () => {
     expect(all('github-missing-scopes')).toEqual([]);
     expect(all('github-problem')).toEqual([]);
     expect(all('github-error')).toEqual([]);
+    expect(all('github-login-start')).toEqual(['Log in again']);
+  });
+
+  it('offers to create an SSH key when there is none', async () => {
+    const { all } = await render();
+    expect(all('ssh-key-missing')[0]).toContain('no SSH key yet');
+    expect(all('ssh-key-create')).toEqual(['Create SSH key']);
+    expect(all('ssh-key-add-github')).toEqual([]);
+  });
+
+  it('shows the SSH key and offers to add it to GitHub', async () => {
+    const { all } = await render(undefined, status(), health(), {
+      ...noKey,
+      exists: true,
+      publicKey: 'ssh-ed25519 AAAAkey claude-remote-manager',
+      fingerprint: 'SHA256:abc',
+      onGitHub: false,
+    });
+    expect(all('ssh-key-public')).toEqual([
+      'ssh-ed25519 AAAAkey claude-remote-manager',
+    ]);
+    expect(all('ssh-key-fingerprint')).toEqual(['SHA256:abc']);
+    expect(all('ssh-key-github')).toEqual(['not added']);
+    expect(all('ssh-key-create')).toEqual([]);
+    expect(all('ssh-key-add-github')).toEqual(['Add to GitHub']);
+  });
+
+  it('says when the SSH key is on GitHub', async () => {
+    const { all } = await render(undefined, status(), health(), {
+      ...noKey,
+      exists: true,
+      publicKey: 'ssh-ed25519 AAAAkey claude-remote-manager',
+      onGitHub: true,
+    });
+    expect(all('ssh-key-github')).toEqual(['added']);
+    expect(all('ssh-key-add-github')).toEqual([]);
   });
 
   it('leaves out organizations and an unknown repository count', async () => {
@@ -150,7 +210,7 @@ describe('SettingsPage', () => {
     expect(all('github-organizations')).toEqual([]);
   });
 
-  it('says which scopes the token lacks and how to add them', async () => {
+  it('says which scopes the login lacks and offers a new login', async () => {
     const { all } = await render(
       undefined,
       status({
@@ -160,7 +220,8 @@ describe('SettingsPage', () => {
     );
     const text = all('github-missing-scopes')[0];
     expect(text).toContain('read:org, workflow');
-    expect(text).toContain('gh auth refresh -s read:org,workflow');
+    expect(text).toContain('log in again');
+    expect(all('github-login-start')).toEqual(['Log in to GitHub']);
   });
 
   it('shows why GitHub cannot be asked', async () => {
@@ -185,7 +246,8 @@ describe('SettingsPage', () => {
     );
     const text = all('github-problem')[0];
     expect(text).toContain('gh is not logged in');
-    expect(text).toContain('gh auth login');
+    expect(all('github-login-start')).toEqual(['Log in to GitHub']);
+    expect(all('ssh-key-add-github')).toEqual([]);
     expect(all('github-login')).toEqual([]);
     expect(all('github-not-configured')).toEqual([]);
   });
@@ -275,7 +337,9 @@ describe('SettingsPage review settings', () => {
       source: 'claude-code',
       updatedAt: null,
     });
+    http.expectOne('/api/ssh-key').flush(noKey);
     fixture.detectChanges();
+    http.expectOne('/api/github/login').flush(idleLogin);
     await fixture.whenStable();
     fixture.detectChanges();
     const element = fixture.nativeElement as HTMLElement;

@@ -95,8 +95,8 @@ message: the session is resumed. Mirrors, session clones and scratch directories
 `~/.local/share/claude-remote-manager/workspace` by default, outside this repository; the
 database lives in `data/db` of this repository (gitignored).
 
-For GitHub, log in with `gh auth login` first (the API uses that login); `GITHUB=off` starts
-it without GitHub.
+For GitHub, log in with `gh auth login` first or from the Settings page (the API uses that
+login); `GITHUB=off` starts it without GitHub.
 
 In development the API and the sessions run as you, with
 your `~/.claude` and your global git configuration: credentials, and settings such as commit
@@ -489,6 +489,7 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
 `GET /api/repositories/:id`, `POST /api/repositories`, `PATCH /api/repositories/:id`,
 `POST /api/repositories/:id/fetch`, `POST /api/repositories/:id/github`,
 `GET /api/repositories/:id/branches`, `GET /api/github/status`, `GET /api/github/repositories`,
+`GET`/`POST`/`DELETE /api/github/login`, `GET`/`POST /api/ssh-key`, `POST /api/ssh-key/github`,
 `GET /api/settings`,
 `GET /api/models`, `GET /api/limits`, `GET /api/health`, `GET /api/sessions/:id/diff`,
 `GET /api/sessions/:id/diff/file`, `GET /api/sessions/:id/diff/commit`,
@@ -1975,11 +1976,11 @@ repositories registered by clone URL; the Settings page then says that GitHub is
 
 ### Configuration
 
-| Setting  | How                                                                                                    |
-| -------- | ------------------------------------------------------------------------------------------------------ |
-| On / off | `GITHUB=on` (default) or `off`                                                                         |
-| `gh`     | `GH_EXECUTABLE`, default `gh` on the `PATH` (image: `/usr/bin/gh`)                                     |
-| Login    | `gh auth login` once as the user the API runs as; in the container see [Setting it up](#setting-it-up) |
+| Setting  | How                                                                              |
+| -------- | -------------------------------------------------------------------------------- |
+| On / off | `GITHUB=on` (default) or `off`                                                   |
+| `gh`     | `GH_EXECUTABLE`, default `gh` on the `PATH` (image: `/usr/bin/gh`)               |
+| Login    | Settings page (Log in to GitHub), or `gh auth login` as the user the API runs as |
 
 The API reads the token with `gh auth token --hostname github.com` (no prompts, 15 s timeout)
 and reuses it for five minutes, so a `gh auth login` or `gh auth refresh` takes effect within
@@ -1998,8 +1999,28 @@ Fine-grained tokens report no scopes, so nothing is reported missing for them.
 
 `GET /api/github/status` (the Settings page; its Refresh reads GitHub again with
 `?refresh=1`, past the short caches) gives the login, the number of repositories it can
-access, its organizations, the scopes the token lacks with the command that adds them
-(`gh auth refresh -s workflow,read:org`, say) and problems such as `gh` not being logged in.
+access, its organizations, the scopes the token lacks and problems such as `gh` not being
+logged in.
+
+The Settings page logs in itself (`POST /api/github/login`, polled with `GET`, cancelled with
+`DELETE`): the API runs `gh auth login --web --insecure-storage` as its user with the scopes
+above and `admin:public_key` (for adding the SSH key), shows the one-time code and the link to
+`https://github.com/login/device`, and once the code was entered there runs
+`gh auth setup-git`, so that git in sessions uses the login for HTTPS. The code is valid for
+15 minutes; one login runs at a time. A new login replaces the previous one of `gh`, also
+to add missing scopes.
+
+### SSH key
+
+The Settings page shows the SSH key of the user the API runs as (`~/.ssh/id_ed25519`, the one
+`ssh` and git in sessions use by default) with its public key to copy onto devices
+(`GET /api/ssh-key`), creates it when there is none (`POST /api/ssh-key`: ed25519 without a
+passphrase; an existing key is never replaced) and adds it to the owner's GitHub account
+(`POST /api/ssh-key/github`: `gh ssh-key add` as an authentication key, and GitHub's
+published host keys from `GET /meta` into `~/.ssh/known_hosts`, so that the first
+`git clone git@github.com:…` asks nothing). Whether GitHub has the key is read with
+`gh api user/keys`, which needs `admin:public_key` (or `read:public_key`): the Settings
+page's GitHub login asks for it.
 At startup the API logs as whom it works on GitHub, or why it cannot, and warns about missing
 scopes; it starts either way.
 
@@ -2716,17 +2737,19 @@ links `~/.nix-profile`, and then runs the API as `claude`. Everything outside th
 
 ### Setting it up
 
-All as `claude` in the container (`docker exec -it -u claude <container> bash`):
+All in the web app's Settings page; no shell needed:
 
-1. **Claude**: `claude`, then `/login` (or log in the main account in the web app,
-   Settings → Accounts). Further accounts are added in the web app. Claude in Chrome needs
+1. **Claude**: Accounts → log in the main account (and further ones). Claude in Chrome needs
    these subscription logins; a `claude setup-token` token keeps it off.
-2. **GitHub**: `gh auth login --insecure-storage` (there is no keyring) with the `repo`,
-   `workflow` and `read:org` scopes; the Settings page names missing ones. `gh auth setup-git`
-   lets git in sessions use that login for HTTPS.
-3. **SSH**: `ssh-keygen -t ed25519`, then add `~/.ssh/id_ed25519.pub` to GitHub and the devices
-   sessions should reach. Keys only some sessions need (e.g. for the server itself) go into an
+2. **GitHub**: Log in to GitHub, then enter the shown code on GitHub's page; the login has the
+   scopes the app needs and git in sessions uses it for HTTPS.
+3. **SSH**: Create SSH key, Add to GitHub, and copy the public key onto the devices sessions
+   should reach. Keys only some sessions need (e.g. for the server itself) go into an
    [environment](#environments) as secret files instead.
+
+The same works in a shell as `claude` (`docker exec -it -u claude <container> bash`):
+`claude` and `/login`, `gh auth login --insecure-storage` and `gh auth setup-git`,
+`ssh-keygen -t ed25519`.
 
 ### Claude in Chrome
 

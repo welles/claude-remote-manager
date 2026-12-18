@@ -58,12 +58,12 @@
       } @else if (status.problem) {
       <div class="text-error" data-testid="github-problem">
         <p>{{ status.problem }}</p>
-        <p>
-          The app works on GitHub with your own <code>gh</code> login: run
-          <code>gh auth login</code> on the server as the user the service runs
-          as.
-        </p>
       </div>
+      <p class="text-on-surface-variant">
+        The app works on GitHub with your own login (<code>gh</code> on the
+        server, which sessions use too).
+      </p>
+      <app-github-login-flow [prominent]="true" (loggedIn)="loadGitHub(true)" />
       } @else {
       <dl class="fact-grid">
         <dt>Signed in as</dt>
@@ -91,11 +91,16 @@
       <p class="text-error" data-testid="github-error">{{ status.error }}</p>
       } @if (status.missingScopes.length > 0) {
       <p class="text-error" data-testid="github-missing-scopes">
-        The token lacks the scopes {{ status.missingScopes.join(', ') }}: run
-        <code>gh auth refresh -s {{ status.missingScopes.join(',') }}</code> on
-        the server.
+        The login lacks the scopes {{ status.missingScopes.join(', ') }}: log in
+        again.
       </p>
-      } } } @else {
+      }
+      <app-github-login-flow
+        class="mt-2 block"
+        [prominent]="status.missingScopes.length > 0"
+        (loggedIn)="loadGitHub(true)"
+      />
+      } } @else {
       <mat-progress-bar mode="indeterminate" />
       }
     </mat-card-content>
@@ -103,6 +108,38 @@
       <button matButton type="button" (click)="loadGitHub(true)">
         Refresh
       </button>
+    </mat-card-actions>
+  </mat-card>
+  <mat-card appearance="outlined" data-testid="ssh-key-card">
+    <mat-card-header>
+      <mat-card-title>SSH key</mat-card-title>
+    </mat-card-header>
+    <mat-card-content>
+      <app-ssh-key-settings #ssh />
+    </mat-card-content>
+    <mat-card-actions>
+      @if (ssh.key(); as key) { @if (!key.exists) {
+      <button
+        matButton="filled"
+        type="button"
+        [disabled]="ssh.busy()"
+        (click)="ssh.create()"
+        data-testid="ssh-key-create"
+      >
+        Create SSH key
+      </button>
+      } @else if (key.publicKey && key.onGitHub !== true && githubUsable()) {
+      <button
+        matButton="tonal"
+        type="button"
+        [disabled]="ssh.busy()"
+        (click)="ssh.addToGitHub()"
+        data-testid="ssh-key-add-github"
+      >
+        Add to GitHub
+      </button>
+      } }
+      <button matButton type="button" (click)="ssh.load()">Refresh</button>
     </mat-card-actions>
   </mat-card>
   <mat-card appearance="outlined">

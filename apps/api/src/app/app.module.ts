@@ -9,6 +9,7 @@ import { ServeStaticModule } from '@nestjs/serve-static';
 import { AccountsModule } from './accounts/accounts.module';
 import { ConfigModule } from './config/config.module';
 import { DatabaseModule } from './db/database.module';
+import { SshModule } from './ssh/ssh.module';
 import { DesktopModule } from './desktop/desktop.module';
 import { EnvironmentsModule } from './environments/environments.module';
 import { GitHubModule } from './github/github.module';
@@ -54,6 +55,7 @@ const webFiles = new WebFiles(existsSync(webRoot) ? webRoot : null);
     SearchModule,
     UsageModule,
     DesktopModule,
+    SshModule,
     ...(existsSync(webRoot)
       ? [
           // Content ETags and revalidation, see WebFiles.

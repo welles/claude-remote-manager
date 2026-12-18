@@ -2,6 +2,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
 import type {
+  GitHubLoginDto,
   GitHubRepositoryListResponse,
   GitHubStatusDto,
 } from '@claude-remote-manager/shared-types';
@@ -16,6 +17,19 @@ export class GitHubApi {
     return this.http.get<GitHubStatusDto>('/api/github/status', {
       params: refresh ? new HttpParams().set('refresh', '1') : undefined,
     });
+  }
+
+  /** The login from the UI (`gh auth login --web`). */
+  loginState(): Observable<GitHubLoginDto> {
+    return this.http.get<GitHubLoginDto>('/api/github/login');
+  }
+
+  startLogin(): Observable<GitHubLoginDto> {
+    return this.http.post<GitHubLoginDto>('/api/github/login', {});
+  }
+
+  cancelLogin(): Observable<GitHubLoginDto> {
+    return this.http.delete<GitHubLoginDto>('/api/github/login');
   }
 
   repositories(
