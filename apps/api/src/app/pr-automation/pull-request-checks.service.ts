@@ -213,6 +213,14 @@ export class PullRequestChecksService implements OnModuleInit, OnModuleDestroy {
     number,
     { headSha: string; at: number }
   >();
+  /**
+   * The view's last read of a merge commit's checks (also a failed one),
+   * and whether it failed after autoclose decided: then it gives up.
+   */
+  private readonly mergeReads = new Map<
+    number,
+    { sha: string; at: number; gaveUp: boolean }
+  >();
   private readonly subscriptions: Subscription[] = [];
   /** Re-reads of pull requests whose pushed head GitHub did not show yet. */
   private readonly headRetries = new Set<ReturnType<typeof setTimeout>>();
@@ -433,6 +441,11 @@ export class PullRequestChecksService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const readAt = new Date();
+    this.mergeReads.set(pull.id, {
+      sha,
+      at: readAt.getTime(),
+      gaveUp: false,
+    });
     try {
       const checks = await this.feedback.checks(
         {
@@ -450,6 +463,16 @@ export class PullRequestChecksService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(
           `GitHub's rate limit pauses reading checks until ${error.resetAt.toISOString()}`,
         );
+        return;
+      }
+      if (this.records.pullRequest(pull.id)?.mergeCiState !== 'waiting') {
+        // Autoclose decided already (e.g. the commit became unreadable):
+        // the stored checks stay as they are.
+        this.mergeReads.set(pull.id, {
+          sha,
+          at: readAt.getTime(),
+          gaveUp: true,
+        });
         return;
       }
       if (
@@ -746,7 +769,8 @@ export class PullRequestChecksService implements OnModuleInit, OnModuleDestroy {
    * after it decided (a failure counts at once); like running checks of an
    * open pull request within {@link PullRequestChecksTiming.runningWindowMs}
    * of the first read (then after {@link PullRequestChecksTiming.staleMs}),
-   * and not when the PR automation read them within half a poll.
+   * and not when the PR automation or the view read them (or tried to)
+   * within half a poll; a read that fails after autoclose decided ends it.
    */
   private mergeDue(pull: PullRequestRecord): boolean {
     const sha = pull.mergeCommitSha;
@@ -759,16 +783,25 @@ export class PullRequestChecksService implements OnModuleInit, OnModuleDestroy {
     if (pull.mergeCiState !== 'waiting' && !running) {
       return false;
     }
-    if (!stored) {
-      return true;
+    const attempt = this.mergeReads.get(pull.id);
+    const lastAttempt = attempt?.sha === sha ? attempt : null;
+    if (lastAttempt?.gaveUp && pull.mergeCiState !== 'waiting') {
+      return false;
     }
     const now = Date.now();
+    // Failed reads count too: they leave `readAt` as it is.
+    const sinceRead = Math.min(
+      stored ? now - Date.parse(stored.readAt) : Infinity,
+      lastAttempt ? now - lastAttempt.at : Infinity,
+    );
+    if (!stored) {
+      return sinceRead >= this.timing.pollMs / 2;
+    }
     let first = this.firstRead.get(pull.id);
     if (first?.headSha !== sha) {
       first = { headSha: sha, at: now };
       this.firstRead.set(pull.id, first);
     }
-    const sinceRead = now - Date.parse(stored.readAt);
     return (
       (now - first.at < this.timing.runningWindowMs &&
         sinceRead >= this.timing.pollMs / 2) ||
