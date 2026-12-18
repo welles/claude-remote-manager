@@ -190,19 +190,26 @@ export class SessionView implements OnInit {
     () => this.chromeStore.enabled() && this.provider() === 'claude',
   );
   /**
-   * What the app knows of the browsers of the account the session's
-   * process runs with (the server says which; older ones do not).
+   * The account whose Chrome browsers the session sees: its process's,
+   * else its effective one.
    */
-  protected readonly chromeAccount = computed(
+  private readonly chromeAccountId = computed(
     () =>
-      this.chromeStore
-        .accounts()
-        .get(
-          this.session()?.chromeAccountId ??
-            this.sessionAccount()?.id ??
-            MAIN_ACCOUNT_ID,
-        ) ?? null,
+      this.session()?.chromeAccountId ??
+      this.sessionAccount()?.id ??
+      MAIN_ACCOUNT_ID,
   );
+  /** What the app knows of the browsers of that account. */
+  protected readonly chromeAccount = computed(
+    () => this.chromeStore.accounts().get(this.chromeAccountId()) ?? null,
+  );
+  /** The browser the session uses (one of another account does not count). */
+  protected readonly chromeInUse = computed(() => {
+    const browser = this.session()?.chromeBrowser ?? null;
+    return browser && browser.accountId === this.chromeAccountId()
+      ? browser
+      : null;
+  });
 
   /** The permission modes of the session's engine. */
   protected readonly modes = computed(

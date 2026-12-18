@@ -139,25 +139,38 @@ export function browserRows(
         </p>
       }
     } @else {
-      @if (account()?.paired; as paired) {
-        <dl class="setting-rows" data-testid="chrome-paired">
-          <dt>Picked last</dt>
-          <dd>
-            {{ paired.name ?? 'Unnamed browser' }}
-            <span class="type-body-small text-on-surface-variant">
-              ·
-              <ng-container
-                *ngTemplateOutlet="
-                  copyId;
-                  context: { $implicit: paired.deviceId }
-                "
-            /></span>
-          </dd>
-        </dl>
-      } @else if (inUse(); as browser) {
+      @if (inUse() || pairedShown()) {
         <dl class="setting-rows">
-          <dt>In use</dt>
-          <dd data-testid="chrome-in-use-only">{{ browser.name }}</dd>
+          @if (inUse(); as browser) {
+            <dt>In use</dt>
+            <dd data-testid="chrome-in-use-only">
+              {{ browser.name }}
+              @if (browser.deviceId; as deviceId) {
+                <span class="type-body-small text-on-surface-variant">
+                  ·
+                  <ng-container
+                    *ngTemplateOutlet="
+                      copyId;
+                      context: { $implicit: deviceId }
+                    "
+                /></span>
+              }
+            </dd>
+          }
+          @if (pairedShown(); as paired) {
+            <dt>Picked last</dt>
+            <dd data-testid="chrome-paired">
+              {{ paired.name ?? 'Unnamed browser' }}
+              <span class="type-body-small text-on-surface-variant">
+                ·
+                <ng-container
+                  *ngTemplateOutlet="
+                    copyId;
+                    context: { $implicit: paired.deviceId }
+                  "
+              /></span>
+            </dd>
+          }
         </dl>
       }
       <p class="hint-text" data-testid="chrome-no-list">
@@ -191,6 +204,21 @@ export class SessionChromePanel {
   protected readonly rows = computed(() =>
     browserRows(this.account()?.list?.browsers ?? [], this.inUse()),
   );
+  /**
+   * The browser Claude Code remembers for the account, unless it is the
+   * one the session uses (shown as such).
+   */
+  protected readonly pairedShown = computed(() => {
+    const paired = this.account()?.paired ?? null;
+    const used = this.inUse();
+    return paired &&
+      !(
+        used?.deviceId === paired.deviceId ||
+        (!used?.deviceId && used?.name === paired.name)
+      )
+      ? paired
+      : null;
+  });
   protected readonly short = shortDeviceId;
   protected readonly now = signal(Date.now());
 

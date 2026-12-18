@@ -133,6 +133,29 @@ describe('SessionChromePanel', () => {
     expect(texts(element, 'chrome-seen')).toEqual([]);
   });
 
+  it('shows the browser in use besides the one picked last', async () => {
+    const element = await render(
+      account({
+        list: null,
+        paired: { deviceId: DEVBOX, name: 'Devbox Chrome' },
+      }),
+      inUse(),
+    );
+    expect(texts(element, 'chrome-in-use-only')[0]).toContain('Work laptop');
+    expect(texts(element, 'chrome-paired')[0]).toContain('Devbox Chrome');
+
+    // The same browser: shown once, as in use.
+    const same = await render(
+      account({
+        list: null,
+        paired: { deviceId: LAPTOP, name: 'Work laptop' },
+      }),
+      inUse(),
+    );
+    expect(texts(same, 'chrome-in-use-only')[0]).toContain('Work laptop');
+    expect(texts(same, 'chrome-paired')).toEqual([]);
+  });
+
   it('shows the section without anything known', async () => {
     const element = await render(null, null);
     expect(texts(element, 'chrome-no-list')).toHaveLength(1);

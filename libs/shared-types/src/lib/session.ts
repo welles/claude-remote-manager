@@ -529,15 +529,16 @@ export interface SessionDto {
    */
   review?: SessionReviewDto;
   /**
-   * The Chrome browser the session's Claude Code uses, as far as its tool
-   * calls showed it; `null` while unknown. Absent from older servers.
+   * The Chrome browser the session's Claude Code used last, as far as its
+   * tool calls showed it, with the account it used then (it counts only
+   * for that account); `null` while unknown. Absent from older servers.
    */
   chromeBrowser?: SessionChromeBrowserDto | null;
   /**
-   * The account whose Chrome browsers the session's Claude Code sees: the
-   * one its process runs with (which may still differ from `accountId`
-   * until a pending restart), `null` for other engines. Absent from older
-   * servers.
+   * The account the session's running Claude Code process uses (which may
+   * still differ from `accountId` until a pending restart); `null` without
+   * a process (then the session's effective account) and for other
+   * engines. Absent from older servers.
    */
   chromeAccountId?: string | null;
 }
