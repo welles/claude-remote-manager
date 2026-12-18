@@ -12,6 +12,7 @@ import {
 import type { Subscription } from 'rxjs';
 import type { RawData, WebSocket } from 'ws';
 import {
+  HEARTBEAT_MS,
   SESSION_PROTOCOL_VERSION,
   type ClientMessage,
   type ServerMessage,
@@ -32,6 +33,8 @@ export const SESSIONS_WS_PATH = '/api/ws';
 
 interface ClientState {
   subscriptions: Set<string>;
+  /** Answered the last WebSocket ping (see {@link SessionsGateway.heartbeat}). */
+  alive: boolean;
 }
 
 /**
@@ -46,6 +49,7 @@ export class SessionsGateway
   private readonly logger = new Logger(SessionsGateway.name);
   private readonly clients = new Map<WebSocket, ClientState>();
   private readonly subscriptions: Subscription[];
+  private readonly heartbeatTimer: ReturnType<typeof setInterval>;
 
   constructor(
     private readonly sessions: SessionsService,
@@ -53,6 +57,8 @@ export class SessionsGateway
     private readonly presence: ViewerPresence,
     @Optional() accounts?: AccountsService,
   ) {
+    this.heartbeatTimer = setInterval(() => this.heartbeat(), HEARTBEAT_MS);
+    this.heartbeatTimer.unref?.();
     this.subscriptions = [
       sessions.events$.subscribe(({ sessionId, event }) => {
         for (const [client, state] of this.clients) {
@@ -84,7 +90,11 @@ export class SessionsGateway
   }
 
   handleConnection(client: WebSocket): void {
-    this.clients.set(client, { subscriptions: new Set() });
+    const state: ClientState = { subscriptions: new Set(), alive: true };
+    this.clients.set(client, state);
+    client.on('pong', () => {
+      state.alive = true;
+    });
     client.on('message', (data) => void this.handleFrame(client, data));
     this.send(client, {
       type: 'hello',
@@ -101,7 +111,30 @@ export class SessionsGateway
     }
   }
 
+  /**
+   * Sends every client a `ping` frame (the browser's page sees it and knows
+   * the connection works) and a WebSocket ping; a client that did not
+   * answer the previous one is gone (e.g. a proxy dropped it) and is
+   * closed, which ends its subscriptions.
+   */
+  heartbeat(): void {
+    for (const [client, state] of this.clients) {
+      if (!state.alive) {
+        client.terminate();
+        continue;
+      }
+      state.alive = false;
+      try {
+        client.ping();
+      } catch {
+        // Closing already: its close event cleans up.
+      }
+      this.send(client, { type: 'ping' });
+    }
+  }
+
   onModuleDestroy(): void {
+    clearInterval(this.heartbeatTimer);
     for (const subscription of this.subscriptions) {
       subscription.unsubscribe();
     }

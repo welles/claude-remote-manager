@@ -6,7 +6,7 @@ import {
   type SessionDto,
 } from '@claude-remote-manager/shared-types';
 import { startTestApp, type TestApp } from '../testing/test-app';
-import { SESSIONS_WS_PATH } from './sessions.gateway';
+import { SessionsGateway, SESSIONS_WS_PATH } from './sessions.gateway';
 import {
   flush,
   resultMessage,
@@ -109,6 +109,25 @@ describe('SessionsGateway', () => {
       type: 'hello',
       protocolVersion: SESSION_PROTOCOL_VERSION,
     });
+  });
+
+  it('sends heartbeats and closes a client that stopped answering', async () => {
+    await client.next('hello');
+    // A client whose connection was dropped on the way: no pongs.
+    const silent = new WebSocket(`ws://${testApp.host}${SESSIONS_WS_PATH}`, {
+      autoPong: false,
+    });
+    await new Promise((resolve) => silent.once('open', resolve));
+    const closed = new Promise((resolve) => silent.once('close', resolve));
+    const gateway = testApp.app.get(SessionsGateway);
+    gateway.heartbeat();
+    expect(await client.next('ping')).toEqual({ type: 'ping' });
+    // The live client answered the WebSocket ping, the silent one did not.
+    await flush();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    gateway.heartbeat();
+    await closed;
+    expect(await client.next('ping')).toEqual({ type: 'ping' });
   });
 
   it('sends the history on subscribe, then live events', async () => {

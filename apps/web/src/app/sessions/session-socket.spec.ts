@@ -1,5 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import {
+  HEARTBEAT_MS,
+  HEARTBEAT_TIMEOUT_MS,
   SESSION_PROTOCOL_VERSION,
   type ServerMessage,
 } from '@claude-remote-manager/shared-types';
@@ -82,6 +84,36 @@ describe('SessionSocket', () => {
     expect(FakeWebSocket.last.sent).toEqual([
       { type: 'subscribe', sessionId: 's1' },
     ]);
+  });
+
+  it('connects again when the server stays silent (a dropped connection)', () => {
+    const received: ServerMessage[] = [];
+    socket.messages$.subscribe((message) => received.push(message));
+    const changes: boolean[] = [];
+    socket.connectedChanges$.subscribe((open) => changes.push(open));
+    socket.subscribe('s1');
+    const first = FakeWebSocket.last;
+    first.open();
+    // Heartbeats keep it: they reach no subscriber.
+    for (let i = 0; i < 4; i++) {
+      vi.advanceTimersByTime(HEARTBEAT_MS);
+      first.receive({ type: 'ping' });
+    }
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(received).toEqual([]);
+    expect(socket.connected()).toBe(true);
+    // Silent: given up, and a new connection subscribes again.
+    vi.advanceTimersByTime(HEARTBEAT_TIMEOUT_MS + HEARTBEAT_MS);
+    expect(first.readyState).toBe(WebSocket.CLOSED);
+    expect(socket.connected()).toBe(false);
+    expect(changes).toEqual([true, false]);
+    vi.advanceTimersByTime(RECONNECT_DELAYS[0]);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    FakeWebSocket.last.open();
+    expect(FakeWebSocket.last.sent).toEqual([
+      { type: 'subscribe', sessionId: 's1' },
+    ]);
+    expect(changes).toEqual([true, false, true]);
   });
 
   it('resubscribes from the position the subscriber reports', () => {

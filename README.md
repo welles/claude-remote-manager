@@ -512,6 +512,10 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
 `GET /api/workspace/orphans`, `POST /api/workspace/orphans/remove`,
 `POST /api/workspace/missing/forget`. WebSocket: `/api/ws` with the versioned protocol in
 `libs/shared-types/src/lib/session-events.ts`.
+The server sends a `ping` frame every 25 s and a WebSocket ping, and closes a client that did not
+answer the previous one. Proxies such as Cloudflare drop an idle WebSocket without the browser
+noticing: a page that hears nothing for 70 s connects again, and its session list and accounts
+load afresh.
 
 ### Diffs
 

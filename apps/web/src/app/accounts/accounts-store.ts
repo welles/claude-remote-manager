@@ -41,6 +41,15 @@ export class AccountsStore {
         this.accounts.set(message.accounts);
       }
     });
+    // Changes while the connection was down (e.g. a login's URL) come
+    // only with a fresh list.
+    let wasConnected = false;
+    this.socket.connectedChanges$.subscribe((open) => {
+      if (open && wasConnected) {
+        this.load();
+      }
+      wasConnected ||= open;
+    });
     this.load();
   }
 

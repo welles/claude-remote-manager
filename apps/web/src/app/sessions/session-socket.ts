@@ -2,6 +2,8 @@ import { Injectable, InjectionToken, inject, signal } from '@angular/core';
 import { Subject } from 'rxjs';
 import { AccessSession } from '../pwa/access-session';
 import {
+  HEARTBEAT_MS,
+  HEARTBEAT_TIMEOUT_MS,
   SESSION_PROTOCOL_VERSION,
   type ClientMessage,
   type LogPosition,
@@ -35,6 +37,9 @@ export class SessionSocket {
   private readonly incoming = new Subject<ServerMessage>();
   private readonly connectedChanges = new Subject<boolean>();
   private readonly access = inject(AccessSession);
+  /** When the open connection last brought a frame (see `watch`). */
+  private lastFrameAt = 0;
+  private watchdog: ReturnType<typeof setInterval> | null = null;
 
   /** Whether the connection is open. */
   readonly connected = signal(false);
@@ -56,6 +61,7 @@ export class SessionSocket {
     let opened = false;
     socket.onopen = () => {
       opened = true;
+      this.watch(socket);
       this.attempt = 0;
       this.connected.set(true);
       this.access.reachable();
@@ -65,6 +71,7 @@ export class SessionSocket {
       }
     };
     socket.onmessage = (event: MessageEvent<string>) => {
+      this.lastFrameAt = Date.now();
       let message: ServerMessage;
       try {
         message = JSON.parse(event.data) as ServerMessage;
@@ -79,12 +86,16 @@ export class SessionSocket {
         socket.close();
         return;
       }
+      if (message.type === 'ping') {
+        return;
+      }
       this.incoming.next(message);
     };
     socket.onclose = () => {
       if (this.socket !== socket) {
         return;
       }
+      this.stopWatching();
       this.socket = null;
       this.connected.set(false);
       if (opened) {
@@ -130,6 +141,40 @@ export class SessionSocket {
         ? { type: 'subscribe', sessionId, after }
         : { type: 'subscribe', sessionId },
     );
+  }
+
+  /**
+   * The server sends a frame at least every {@link HEARTBEAT_MS}: a
+   * connection that stays silent much longer was dropped on the way (a
+   * proxy closes idle ones without telling the browser), and the browser's
+   * own close would take minutes. It is given up, and the socket connects
+   * again (its subscribers load what they missed).
+   */
+  private watch(socket: WebSocket): void {
+    this.stopWatching();
+    this.lastFrameAt = Date.now();
+    this.watchdog = setInterval(() => {
+      if (
+        this.socket !== socket ||
+        Date.now() - this.lastFrameAt < HEARTBEAT_TIMEOUT_MS
+      ) {
+        return;
+      }
+      this.stopWatching();
+      // As if closed: the late close event of this socket is ignored.
+      this.socket = null;
+      socket.close();
+      this.connected.set(false);
+      this.connectedChanges.next(false);
+      this.scheduleReconnect();
+    }, HEARTBEAT_MS);
+  }
+
+  private stopWatching(): void {
+    if (this.watchdog) {
+      clearInterval(this.watchdog);
+      this.watchdog = null;
+    }
   }
 
   private scheduleReconnect(): void {
