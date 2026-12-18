@@ -413,14 +413,14 @@
     }
     <section class="panel-section" id="details-usage">
       <h3 class="app-section-label">Usage</h3>
-      <p
-        class="m-0 type-body-medium"
-        data-testid="usage"
-        title="In {{ formatTokens(s.usage.inputTokens) }} · Out {{ formatTokens(s.usage.outputTokens) }} · Cache write {{ formatTokens(s.usage.cacheCreationInputTokens) }} · Cache read {{ formatTokens(s.usage.cacheReadInputTokens) }}. The cost is theoretical: what the tokens would cost at API prices."
-      >
-        {{ formatTokens(totalTokens(s.usage)) }} tokens · {{
-        formatCost(s.usage.costUsd) }}
-      </p>
+      <div class="type-body-medium">
+        <app-tap-details [lines]="usageDetails()"
+          ><span data-testid="usage"
+            >{{ formatTokens(totalTokens(s.usage)) }} tokens · {{
+            formatCost(s.usage.costUsd) }}</span
+          ></app-tap-details
+        >
+      </div>
     </section>
     @if (panelOpen() || docked()) {
     <section class="panel-section" id="details-limits">
