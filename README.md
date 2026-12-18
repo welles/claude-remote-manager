@@ -513,7 +513,7 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
 `POST /api/workspace/missing/forget`. WebSocket: `/api/ws` with the versioned protocol in
 `libs/shared-types/src/lib/session-events.ts`.
 The server sends a `ping` frame every 25 s and a WebSocket ping, and closes a client that did not
-answer the previous one. Proxies such as Cloudflare drop an idle WebSocket without the browser
+answer the previous one (as far as a proxy passes WebSocket pings on). Proxies such as Cloudflare drop an idle WebSocket without the browser
 noticing: a page that has heard nothing for 70 s connects again (checked every 25 s, and a
 second after it becomes visible, goes online or gets the focus); whenever a connection opens,
 the session list, the accounts, the limits and the app badge load afresh.

@@ -266,23 +266,23 @@ export class SessionList implements OnInit {
     // What frames change while the list loads: newer than the list.
     const touched = new Map<string, SessionDto | null>();
     this.inFlight.add(touched);
+    const sequence = ++this.loadsStarted;
     this.api.list(archived).subscribe({
       next: ({ sessions }) => {
         this.inFlight.delete(touched);
-        if (archived !== this.archived()) {
-          return; // switched meanwhile
+        if (archived !== this.archived() || sequence < this.loadApplied) {
+          return; // switched meanwhile, or a newer list is shown already
         }
+        this.loadApplied = sequence;
+        // Frames during the load are newer than the list.
         const map = new Map(sessions.map((session) => [session.id, session]));
-        if (this.staleSince() === null && !this.switched) {
-          for (const [id, session] of touched) {
-            if (session) {
-              map.set(id, session);
-            } else {
-              map.delete(id);
-            }
+        for (const [id, session] of touched) {
+          if (session) {
+            map.set(id, session);
+          } else {
+            map.delete(id);
           }
         }
-        this.switched = false;
         this.staleSince.set(null);
         this.sessionMap.set(map);
         this.loading.set(false);
@@ -309,8 +309,9 @@ export class SessionList implements OnInit {
     });
   }
 
-  /** The list was switched (current/archived): do not merge the old one. */
-  private switched = false;
+  /** Loads started, and the newest whose list is shown. */
+  private loadsStarted = 0;
+  private loadApplied = 0;
   /** Per load in flight: sessions frames changed (`null`: deleted). */
   private readonly inFlight = new Set<Map<string, SessionDto | null>>();
 
@@ -329,7 +330,8 @@ export class SessionList implements OnInit {
           replaceUrl: true,
         }));
     if (wasArchived !== this.archived()) {
-      this.switched = true;
+      // Frames for the other list do not belong into loads still running.
+      this.inFlight.clear();
       this.sessionMap.set(new Map());
       this.load();
     }

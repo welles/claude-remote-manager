@@ -240,12 +240,18 @@ describe('SessionList', () => {
     ).toContain('Offline: the sessions as of');
     expect(rows(fixture)[0]).toContain('Known before');
 
-    // Back online: the real list replaces it.
+    // Back online: the real list replaces it, with a frame during the
+    // load on top.
     FakeWebSocket.last.open();
+    FakeWebSocket.last.receive({
+      type: 'session.updated',
+      session: sessionDto({ id: 's9', title: 'Started meanwhile' }),
+    });
     reloadedAfterOpen([sessionDto({ title: 'Current' })]);
     await fixture.whenStable();
     expect(element.querySelector('[data-testid="stale-list"]')).toBeNull();
-    expect(rows(fixture)[0]).toContain('Current');
+    expect(rows(fixture).join(' | ')).toContain('Current');
+    expect(rows(fixture).join(' | ')).toContain('Started meanwhile');
     expect(localStorage.getItem(SESSION_LIST_KEY)).toContain('Current');
   });
 
