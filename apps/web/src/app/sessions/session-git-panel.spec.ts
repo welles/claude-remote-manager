@@ -453,6 +453,13 @@ describe('SessionGitPanel', () => {
       ],
     });
     const { element, fixture, all } = await render(session);
+    // One card names the repository once, its clones by their branch.
+    expect(all('git-repository')).toHaveLength(1);
+    expect(all('clone-count')).toEqual(['2 clones']);
+    expect(
+      words(element).match(/acme\/app/g)?.length,
+      'the repository is named once',
+    ).toBe(1);
     expect(all('git-clone')).toHaveLength(2);
     expect(all('clone-branch')).toEqual([
       'claude/reply-with-pong-abc123',

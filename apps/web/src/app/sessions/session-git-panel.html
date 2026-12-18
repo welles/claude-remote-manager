@@ -22,133 +22,163 @@
 </section>
 } @if (clones().length > 0 || retiredPullRequests().length > 0) {
 <section class="flex flex-col gap-2" data-testid="git-panel">
-  @for (clone of clones(); track clone.key) {
+  @for (repository of repositories(); track repository.key) { @let several =
+  repository.clones.length > 1;
   <div
     class="flex flex-col gap-1.5 rounded-sm border border-outline-variant px-3 py-2.5"
-    data-testid="git-clone"
+    [class.gap-2.5]="several"
+    data-testid="git-repository"
   >
-    <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-      <strong class="order-[-2] basis-full type-title-small wrap-anywhere"
-        >{{ clone.name }}</strong
+    <div class="flex flex-wrap items-baseline gap-x-2">
+      <strong class="type-title-small wrap-anywhere"
+        >{{ repository.name }}</strong
       >
-      @if (clone.showBranch) {
-      <code data-testid="clone-branch">{{ clone.branch }}</code>
-      } @if (clones().length > 1 && clone.directory.role === 'main') {
+      @if (several) {
+      <span
+        class="type-body-small text-on-surface-variant"
+        data-testid="clone-count"
+        >{{ repository.clones.length }} clones</span
+      >
+      } @else if (clones().length > 1 && repository.clones[0].directory.role ===
+      'main') {
       <span
         class="type-body-small text-on-surface-variant"
         data-testid="clone-working-directory"
         >working directory</span
       >
-      } @if (clone.directory.pushedCommit; as pushed) {
-      <span
-        class="order-[-1] -mt-1 basis-full type-body-small text-on-surface-variant"
-        data-testid="pushed"
-        >pushed <code>{{ pushed.slice(0, 7) }}</code> @if
-        (clone.directory.pushedAt) { {{ clone.directory.pushedAt | appDate }}
-        }</span
-      >
-      }
-      <button
-        matButton
-        type="button"
-        (click)="push(clone)"
-        [disabled]="busy() !== null || clone.directory.state !== 'ready'"
-        data-testid="push"
-      >
-        Push
-      </button>
-      @if (clone.github) {
-      <button
-        matButton
-        type="button"
-        (click)="compose(clone)"
-        [disabled]="busy() !== null || clone.directory.state !== 'ready'"
-        data-testid="create-pr"
-      >
-        Create PR
-      </button>
       }
     </div>
-    @if (composing() === clone.key) {
-    <form
-      class="flex flex-col gap-2 py-2"
-      (ngSubmit)="createPullRequest(clone)"
-      data-testid="pr-form"
+    @for (clone of repository.clones; track clone.key) {
+    <div
+      class="flex flex-col gap-1.5"
+      [class]="several ? 'border-l-2 border-outline-variant pl-2.5' : ''"
+      [class.border-primary]="several && clone.directory.role === 'main'"
+      data-testid="git-clone"
     >
-      <mat-form-field appearance="outline" subscriptSizing="dynamic">
-        <mat-label>Title</mat-label>
-        <input
-          matInput
-          name="title"
-          [(ngModel)]="title"
-          data-testid="pr-title"
-        />
-      </mat-form-field>
-      <mat-form-field appearance="outline" subscriptSizing="dynamic">
-        <mat-label>Description</mat-label>
-        <textarea
-          matInput
-          name="body"
-          [(ngModel)]="body"
-          cdkTextareaAutosize
-          cdkAutosizeMinRows="3"
-          data-testid="pr-body"
-        ></textarea>
-      </mat-form-field>
-      <div class="flex flex-wrap items-center gap-2">
+      @if (clone.showBranch || several) {
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+        @if (clone.showBranch) {
+        <code class="min-w-0 wrap-anywhere" data-testid="clone-branch"
+          >{{ clone.branch }}</code
+        >
+        } @if (several && clone.directory.role === 'main') {
+        <span class="badge" data-testid="clone-working-directory"
+          >working directory</span
+        >
+        }
+      </div>
+      }
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        @if (clone.directory.pushedCommit; as pushed) {
+        <span
+          class="basis-full type-body-small text-on-surface-variant"
+          data-testid="pushed"
+          >pushed <code>{{ pushed.slice(0, 7) }}</code> @if
+          (clone.directory.pushedAt) { {{ clone.directory.pushedAt | appDate }}
+          }</span
+        >
+        }
+        <button
+          matButton
+          type="button"
+          (click)="push(clone)"
+          [disabled]="busy() !== null || clone.directory.state !== 'ready'"
+          data-testid="push"
+        >
+          Push
+        </button>
+        @if (clone.github) {
+        <button
+          matButton
+          type="button"
+          (click)="compose(clone)"
+          [disabled]="busy() !== null || clone.directory.state !== 'ready'"
+          data-testid="create-pr"
+        >
+          Create PR
+        </button>
+        }
+      </div>
+      @if (composing() === clone.key) {
+      <form
+        class="flex flex-col gap-2 py-2"
+        (ngSubmit)="createPullRequest(clone)"
+        data-testid="pr-form"
+      >
         <mat-form-field appearance="outline" subscriptSizing="dynamic">
-          <mat-label>Base branch</mat-label>
+          <mat-label>Title</mat-label>
           <input
             matInput
-            name="base"
-            [(ngModel)]="base"
-            data-testid="pr-base"
+            name="title"
+            [(ngModel)]="title"
+            data-testid="pr-title"
           />
         </mat-form-field>
-        <mat-checkbox name="draft" [(ngModel)]="draft">Draft</mat-checkbox>
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          matButton="filled"
-          type="submit"
-          [disabled]="busy() !== null"
-          data-testid="pr-submit"
-        >
-          {{ isPushed(clone) ? 'Create pull request' : 'Push and create pull
-          request' }}
-        </button>
-        <button matButton type="button" (click)="composing.set(null)">
-          Cancel
-        </button>
-      </div>
-    </form>
-    } @if (messages()[clone.key]; as message) {
-    <p
-      class="my-1 type-body-small"
-      [class.text-error]="message.error"
-      data-testid="git-message"
-    >
-      {{ message.text }}
-    </p>
-    } @if (clone.pullRequests.length > 0) {
-    <ul
-      class="m-0 flex list-none flex-col gap-1 border-t border-outline-variant p-0 pt-1.5"
-    >
-      @for (pull of clone.pullRequests; track pull.id) {
-      <li
-        class="flex min-w-0 flex-wrap items-baseline gap-2"
-        data-testid="pull-request"
+        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+          <mat-label>Description</mat-label>
+          <textarea
+            matInput
+            name="body"
+            [(ngModel)]="body"
+            cdkTextareaAutosize
+            cdkAutosizeMinRows="3"
+            data-testid="pr-body"
+          ></textarea>
+        </mat-form-field>
+        <div class="flex flex-wrap items-center gap-2">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+            <mat-label>Base branch</mat-label>
+            <input
+              matInput
+              name="base"
+              [(ngModel)]="base"
+              data-testid="pr-base"
+            />
+          </mat-form-field>
+          <mat-checkbox name="draft" [(ngModel)]="draft">Draft</mat-checkbox>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            matButton="filled"
+            type="submit"
+            [disabled]="busy() !== null"
+            data-testid="pr-submit"
+          >
+            {{ isPushed(clone) ? 'Create pull request' : 'Push and create pull
+            request' }}
+          </button>
+          <button matButton type="button" (click)="composing.set(null)">
+            Cancel
+          </button>
+        </div>
+      </form>
+      } @if (messages()[clone.key]; as message) {
+      <p
+        class="my-1 type-body-small"
+        [class.text-error]="message.error"
+        data-testid="git-message"
       >
-        @let isDraft = pull.draft && pull.state === 'open';
-        <span
-          class="badge tone-{{ isDraft ? 'draft' : pull.state }}"
-          data-testid="pull-request-state"
-          >{{ isDraft ? 'Draft' : stateLabels[pull.state] }}</span
+        {{ message.text }}
+      </p>
+      } @if (clone.pullRequests.length > 0) {
+      <ul
+        class="m-0 flex list-none flex-col gap-1 border-t border-outline-variant p-0 pt-1.5"
+      >
+        @for (pull of clone.pullRequests; track pull.id) {
+        <li
+          class="flex min-w-0 flex-wrap items-baseline gap-2"
+          data-testid="pull-request"
         >
-        @if (pull.state === 'open' && pull.mergeQueue; as queue) {
-        <span
-          class="badge tone-draft"
-          [title]="
+          @let isDraft = pull.draft && pull.state === 'open';
+          <span
+            class="badge tone-{{ isDraft ? 'draft' : pull.state }}"
+            data-testid="pull-request-state"
+            >{{ isDraft ? 'Draft' : stateLabels[pull.state] }}</span
+          >
+          @if (pull.state === 'open' && pull.mergeQueue; as queue) {
+          <span
+            class="badge tone-draft"
+            [title]="
             'In the merge queue of ' +
             pull.baseBranch +
             ' since ' +
@@ -156,51 +186,53 @@
             (queue.state ? ' (' + queue.state + ')' : '') +
             ': GitHub merges it once the queue\'s checks pass'
           "
-          data-testid="pull-request-queue"
-          >In queue{{ queue.position === null ? '' : ' #' + queue.position
-          }}</span
-        >
-        } @if (pull.state === 'open' && pull.mergeConflict) {
-        <span
-          class="badge tone-error"
-          [title]="
+            data-testid="pull-request-queue"
+            >In queue{{ queue.position === null ? '' : ' #' + queue.position
+            }}</span
+          >
+          } @if (pull.state === 'open' && pull.mergeConflict) {
+          <span
+            class="badge tone-error"
+            [title]="
             'Merge conflicts with ' +
             pull.baseBranch +
             ': the branch has to be rebased before it can be merged'
           "
-          data-testid="pull-request-conflict"
-          >Conflicts</span
-        >
+            data-testid="pull-request-conflict"
+            >Conflicts</span
+          >
+          }
+          <a
+            class="min-w-0 flex-[1_1_12rem] wrap-anywhere"
+            [href]="pull.url"
+            target="_blank"
+            rel="noopener"
+            >#{{ pull.number }} {{ pull.title }}</a
+          >
+          @if (pull.headBranch !== clone.directory.branch && clone.showBranch) {
+          <code class="min-w-0 wrap-anywhere" data-testid="pull-request-branch"
+            >{{ pull.headBranch }}</code
+          >
+          }
+          <span
+            class="basis-full type-body-small text-on-surface-variant empty:hidden"
+            >{{ pull.createdBy === 'claude' ? 'by ' + agent() : '' }}</span
+          >
+          @if (pull.state === 'open') { @if (pull.checks; as checks) {
+          <app-pull-request-checks class="basis-full" [checks]="checks" />
+          }
+          <app-pull-request-automation
+            class="basis-full"
+            [sessionId]="session().id"
+            [pull]="pull"
+            [agent]="agent()"
+          />
+          }
+        </li>
         }
-        <a
-          class="min-w-0 flex-[1_1_12rem] wrap-anywhere"
-          [href]="pull.url"
-          target="_blank"
-          rel="noopener"
-          >#{{ pull.number }} {{ pull.title }}</a
-        >
-        @if (pull.headBranch !== clone.directory.branch && clone.showBranch) {
-        <code class="min-w-0 wrap-anywhere" data-testid="pull-request-branch"
-          >{{ pull.headBranch }}</code
-        >
-        }
-        <span
-          class="basis-full type-body-small text-on-surface-variant empty:hidden"
-          >{{ pull.createdBy === 'claude' ? 'by ' + agent() : '' }}</span
-        >
-        @if (pull.state === 'open') { @if (pull.checks; as checks) {
-        <app-pull-request-checks class="basis-full" [checks]="checks" />
-        }
-        <app-pull-request-automation
-          class="basis-full"
-          [sessionId]="session().id"
-          [pull]="pull"
-          [agent]="agent()"
-        />
-        }
-      </li>
+      </ul>
       }
-    </ul>
+    </div>
     }
   </div>
   } @for (group of retiredPullRequests(); track group.key) {

@@ -21,7 +21,7 @@ describe('sessionSubtitle', () => {
       ],
     });
     expect(sessionSubtitle(switched)).toBe(
-      'acme/app + acme/app · claude/reply-with-pong-abc123-2',
+      'acme/app ×2 · claude/reply-with-pong-abc123-2',
     );
   });
 });

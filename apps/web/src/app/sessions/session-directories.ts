@@ -25,6 +25,54 @@ export function directoryName(directory: SessionDirectoryDto): string {
 }
 
 /**
+ * The names of directories, each once in their order: further clones of a
+ * repository (add_branch) are counted, `acme/app ×2`.
+ */
+export function directoryNames(
+  directories: SessionDirectoryDto[],
+  nameOf: (directory: SessionDirectoryDto) => string = directoryName,
+): string[] {
+  const counts = new Map<string, number>();
+  for (const directory of directories) {
+    const name = nameOf(directory);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return [...counts].map(([name, count]) =>
+    count > 1 ? `${name} ×${count}` : name,
+  );
+}
+
+/** The directories of one repository (or one other directory). */
+export interface DirectoryGroup {
+  key: string;
+  name: string;
+  directories: SessionDirectoryDto[];
+}
+
+/**
+ * Directories grouped by repository, in the order of their first
+ * directory: the clones of add_branch appear under one name.
+ */
+export function groupDirectories(
+  directories: SessionDirectoryDto[],
+): DirectoryGroup[] {
+  const groups = new Map<string, DirectoryGroup>();
+  for (const directory of directories) {
+    const key = directory.repository
+      ? `repository:${directory.repository.id}`
+      : `path:${directory.path}`;
+    const group = groups.get(key) ?? {
+      key,
+      name: directoryName(directory),
+      directories: [],
+    };
+    group.directories.push(directory);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+/**
  * A path of the session, short: relative to the working directory, or the
  * repository's name and the path in its clone; other paths unchanged.
  */
@@ -79,7 +127,10 @@ export function relativePaths(
   return result;
 }
 
-/** The directories of a session (collapsed: repository names). */
+/**
+ * The directories of a session (collapsed: repository names), by
+ * repository: further clones of one are listed under its name.
+ */
 @Component({
   selector: 'app-session-directories',
   host: { class: 'block' },
@@ -87,12 +138,12 @@ export function relativePaths(
 })
 export class SessionDirectories {
   readonly directories = input.required<SessionDirectoryDto[]>();
-  protected readonly directoryName = directoryName;
   protected readonly additionLabels = ADDITION_LABELS;
   /** Repository names (or project) for the collapsed list. */
   protected readonly summary = computed(() =>
-    this.directories()
-      .map((directory) => directoryName(directory))
-      .join(' + '),
+    directoryNames(this.directories()).join(' + '),
+  );
+  protected readonly groups = computed(() =>
+    groupDirectories(this.directories()),
   );
 }

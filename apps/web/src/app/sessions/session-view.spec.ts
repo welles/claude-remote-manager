@@ -691,7 +691,7 @@ describe('SessionView', () => {
     expect(text('status')).toBe('Preparing');
     expect(text('directories')).toContain('acme/app + acme/lib');
     const directories = [
-      ...element.querySelectorAll('[data-testid="directory"]'),
+      ...element.querySelectorAll('[data-testid="directory-group"]'),
     ].map((node) => words(node));
     expect(directories).toEqual([
       'acme/app working directory claude/reply-with-pong-abc123 from main at 0123456789ab /workspace/sessions/reply-with-pong-abc123/acme/app',
