@@ -159,6 +159,13 @@ export class ClaudeAccountDirectories {
       : join(this.mainDir, ACCOUNTS_DIRECTORY, directory);
   }
 
+  /** Claude Code's state file of an account (`null`: the main one). */
+  stateFile(directory: string | null): string {
+    return directory === null
+      ? this.mainStateFile
+      : join(this.path(directory), '.claude.json');
+  }
+
   /**
    * Creates the directory of a further account (or completes it): the
    * shared entries as symlinks, the user's MCP servers in its state file.

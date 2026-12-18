@@ -3,6 +3,7 @@ import type { SessionEnvironmentDto } from './environments';
 import type { MessageReferenceRequest } from './github-references';
 import type { PendingRequestSummary } from './pending-requests';
 import type { MergeQueueDto, PullRequestAutomationDto } from './pr-automation';
+import type { SessionChromeBrowserDto } from './chrome';
 import type { PreviewDto } from './previews';
 import type { RepositoryAdditionDto } from './repository-additions';
 import type { SessionReviewDto } from './reviews';
@@ -527,6 +528,11 @@ export interface SessionDto {
    * now (see `SessionReviewDto`). Absent from older servers.
    */
   review?: SessionReviewDto;
+  /**
+   * The Chrome browser the session's Claude Code uses, as far as its tool
+   * calls showed it; `null` while unknown. Absent from older servers.
+   */
+  chromeBrowser?: SessionChromeBrowserDto | null;
 }
 
 /** A repository a new session works on. */

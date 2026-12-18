@@ -6,6 +6,7 @@ import type {
   MessageReferenceRequest,
 } from './github-references';
 import type { AccountsChangedMessage } from './accounts';
+import type { ChromeBrowsersChangedMessage } from './chrome';
 import type { AgentEngineId } from './engines';
 import type { AccountLimits } from './limits';
 import type { PreviewDto, PreviewStopper } from './previews';
@@ -727,6 +728,7 @@ export type ServerMessage =
   | SessionDeletedMessage
   | AccountLimitsMessage
   | AccountsChangedMessage
+  | ChromeBrowsersChangedMessage
   | ErrorMessage
   | AckMessage;
 

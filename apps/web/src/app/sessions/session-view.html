@@ -401,7 +401,18 @@
         }
       </dl>
     </section>
-    @if (hasRepositories()) {
+    @if (showChrome()) {
+    <section
+      class="panel-section"
+      id="details-chrome"
+      data-testid="details-chrome"
+    >
+      <app-session-chrome-panel
+        [account]="chromeAccount()"
+        [inUse]="s.chromeBrowser ?? null"
+      />
+    </section>
+    } @if (hasRepositories()) {
     <section class="panel-section" id="details-review">
       <app-session-review-panel
         [session]="s"
