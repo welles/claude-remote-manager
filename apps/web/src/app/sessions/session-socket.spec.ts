@@ -1,5 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import {
+  HEARTBEAT_MS,
+  HEARTBEAT_TIMEOUT_MS,
   SESSION_PROTOCOL_VERSION,
   type ServerMessage,
 } from '@claude-remote-manager/shared-types';
@@ -82,6 +84,64 @@ describe('SessionSocket', () => {
     expect(FakeWebSocket.last.sent).toEqual([
       { type: 'subscribe', sessionId: 's1' },
     ]);
+  });
+
+  it('connects again when the server stays silent (a dropped connection)', () => {
+    const received: ServerMessage[] = [];
+    socket.messages$.subscribe((message) => received.push(message));
+    const changes: boolean[] = [];
+    socket.connectedChanges$.subscribe((open) => changes.push(open));
+    socket.subscribe('s1');
+    const first = FakeWebSocket.last;
+    first.open();
+    // Heartbeats keep it: they reach no subscriber.
+    for (let i = 0; i < 4; i++) {
+      vi.advanceTimersByTime(HEARTBEAT_MS);
+      first.receive({ type: 'ping' });
+    }
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(received).toEqual([]);
+    expect(socket.connected()).toBe(true);
+    // Silent: given up, and a new connection subscribes again.
+    vi.advanceTimersByTime(HEARTBEAT_TIMEOUT_MS + HEARTBEAT_MS);
+    expect(first.readyState).toBe(WebSocket.CLOSED);
+    expect(socket.connected()).toBe(false);
+    expect(changes).toEqual([true, false]);
+    vi.advanceTimersByTime(RECONNECT_DELAYS[0]);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    FakeWebSocket.last.open();
+    expect(FakeWebSocket.last.sent).toEqual([
+      { type: 'subscribe', sessionId: 's1' },
+    ]);
+    expect(changes).toEqual([true, false, true]);
+  });
+
+  it('checks the connection soon after the page comes back, then stops listening', () => {
+    socket.connect();
+    const first = FakeWebSocket.last;
+    first.open();
+    // Asleep longer than the timeout: no timer tick has noticed yet.
+    vi.setSystemTime(Date.now() + HEARTBEAT_TIMEOUT_MS + 1);
+    window.dispatchEvent(new Event('focus'));
+    expect(first.readyState).toBe(WebSocket.OPEN);
+    vi.advanceTimersByTime(1000);
+    expect(first.readyState).toBe(WebSocket.CLOSED);
+    expect(socket.connected()).toBe(false);
+    vi.advanceTimersByTime(RECONNECT_DELAYS[0]);
+    const second = FakeWebSocket.last;
+    expect(second).not.toBe(first);
+    second.open();
+    second.close();
+    vi.advanceTimersByTime(RECONNECT_DELAYS[0]);
+    const third = FakeWebSocket.last;
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    // The closed one's listeners are gone: the still connecting third one
+    // is left alone.
+    vi.setSystemTime(Date.now() + HEARTBEAT_TIMEOUT_MS + 1);
+    window.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(1000);
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    expect(third.readyState).toBe(WebSocket.CONNECTING);
   });
 
   it('resubscribes from the position the subscriber reports', () => {

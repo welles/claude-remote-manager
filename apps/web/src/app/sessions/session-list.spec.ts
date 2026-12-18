@@ -33,6 +33,15 @@ describe('SessionList', () => {
 
   afterEach(() => http.verify());
 
+  /** A connection opened: the stores load what they may have missed. */
+  const reloadedAfterOpen = (sessions: unknown[] | null) => {
+    if (sessions) {
+      http.expectOne('/api/sessions').flush({ sessions });
+    }
+    http.expectOne('/api/limits').flush({ accounts: [] });
+    http.expectOne('/api/accounts').flush(mainAccountList());
+  };
+
   const render = async () => {
     const fixture = TestBed.createComponent(SessionList);
     fixture.detectChanges();
@@ -79,6 +88,15 @@ describe('SessionList', () => {
     expect(rows(fixture)[1]).toContain('Finished');
 
     FakeWebSocket.last.open();
+    reloadedAfterOpen([
+      sessionDto(),
+      sessionDto({
+        id: 's2',
+        title: 'Older',
+        updatedAt: '2025-12-01T00:00:00.000Z',
+        status: 'finished',
+      }),
+    ]);
     FakeWebSocket.last.receive({
       type: 'session.updated',
       session: sessionDto({
@@ -92,6 +110,53 @@ describe('SessionList', () => {
     // In progress below the ready session of the same repository.
     expect(rows(fixture)[1]).toContain('Older');
     expect(rows(fixture)[1]).toContain('Running');
+  });
+
+  it('takes changes and deletions it missed from the list after a reconnect', async () => {
+    const fixture = await render();
+    http.expectOne('/api/sessions').flush({
+      sessions: [
+        sessionDto({ title: 'Old title' }),
+        sessionDto({ id: 's2', title: 'Deleted meanwhile' }),
+      ],
+    });
+    FakeWebSocket.last.open();
+    reloadedAfterOpen([
+      sessionDto({ title: 'Old title' }),
+      sessionDto({ id: 's2', title: 'Deleted meanwhile' }),
+    ]);
+    await fixture.whenStable();
+    // Dropped; meanwhile s1 changed and s2 was deleted.
+    FakeWebSocket.last.close();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    FakeWebSocket.last.open();
+    // A frame during the reload is newer than the list.
+    FakeWebSocket.last.receive({
+      type: 'session.updated',
+      session: sessionDto({ id: 's3', title: 'Created during the load' }),
+    });
+    reloadedAfterOpen([sessionDto({ title: 'New title' })]);
+    await fixture.whenStable();
+    const text = rows(fixture).join(' | ');
+    expect(text).toContain('New title');
+    expect(text).toContain('Created during the load');
+    expect(text).not.toContain('Old title');
+    expect(text).not.toContain('Deleted meanwhile');
+  });
+
+  it('keeps the list shown when a reload after a reconnect fails', async () => {
+    const fixture = await render();
+    http.expectOne('/api/sessions').flush({
+      sessions: [sessionDto({ title: 'Shown' })],
+    });
+    FakeWebSocket.last.open();
+    http.expectOne('/api/sessions').error(new ProgressEvent('error'));
+    http.expectOne('/api/limits').flush({ accounts: [] });
+    http.expectOne('/api/accounts').flush(mainAccountList());
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(rows(fixture)[0]).toContain('Shown');
+    expect(element.textContent).not.toContain('could not be loaded');
   });
 
   const rows = (fixture: { nativeElement: unknown }) =>
@@ -155,6 +220,20 @@ describe('SessionList', () => {
       });
     await fixture.whenStable();
     FakeWebSocket.last.open();
+    http
+      .expectOne((request) => request.params.get('archived') === 'only')
+      .flush({
+        sessions: [
+          sessionDto({
+            id: 'old',
+            title: 'Old one',
+            status: 'finished',
+            archivedAt: '2026-01-02T00:00:00.000Z',
+          }),
+        ],
+      });
+    reloadedAfterOpen(null);
+    await fixture.whenStable();
     // Unarchived elsewhere: it leaves the archive.
     FakeWebSocket.last.receive({
       type: 'session.updated',
@@ -308,14 +387,18 @@ describe('SessionList', () => {
     ).toContain('Offline: the sessions as of');
     expect(rows(fixture)[0]).toContain('Known before');
 
-    // Back online: the real list replaces it.
+    // Back online: the real list replaces it, with a frame during the
+    // load on top.
     FakeWebSocket.last.open();
-    http.expectOne('/api/sessions').flush({
-      sessions: [sessionDto({ title: 'Current' })],
+    FakeWebSocket.last.receive({
+      type: 'session.updated',
+      session: sessionDto({ id: 's9', title: 'Started meanwhile' }),
     });
+    reloadedAfterOpen([sessionDto({ title: 'Current' })]);
     await fixture.whenStable();
     expect(element.querySelector('[data-testid="stale-list"]')).toBeNull();
-    expect(rows(fixture)[0]).toContain('Current');
+    expect(rows(fixture).join(' | ')).toContain('Current');
+    expect(rows(fixture).join(' | ')).toContain('Started meanwhile');
     expect(localStorage.getItem(SESSION_LIST_KEY)).toContain('Current');
   });
 

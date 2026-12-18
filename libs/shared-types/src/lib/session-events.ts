@@ -631,6 +631,20 @@ export interface HelloMessage {
   protocolVersion: number;
 }
 
+/**
+ * How often the server sends `ping`. Proxies such as Cloudflare close an
+ * idle WebSocket without the browser noticing; the ping keeps it busy, and
+ * a client that hears nothing for {@link HEARTBEAT_TIMEOUT_MS} connects
+ * again.
+ */
+export const HEARTBEAT_MS = 25_000;
+export const HEARTBEAT_TIMEOUT_MS = 70_000;
+
+/** Heartbeat of the server, see {@link HEARTBEAT_MS}; carries nothing. */
+export interface PingMessage {
+  type: 'ping';
+}
+
 /** Text of an assistant block that is still streaming. */
 export interface AssistantDraft {
   messageId: string;
@@ -706,6 +720,7 @@ export interface AckMessage {
 
 export type ServerMessage =
   | HelloMessage
+  | PingMessage
   | SessionHistoryMessage
   | SessionEventMessage
   | SessionUpdatedMessage

@@ -41,6 +41,14 @@ export class AccountsStore {
         this.accounts.set(message.accounts);
       }
     });
+    // Changes while the connection was not open (e.g. a login's URL,
+    // also before the first connection after failed attempts) come only
+    // with a fresh list.
+    this.socket.connectedChanges$.subscribe((open) => {
+      if (open) {
+        this.load();
+      }
+    });
     this.load();
   }
 

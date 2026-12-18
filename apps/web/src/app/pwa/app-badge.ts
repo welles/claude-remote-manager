@@ -72,6 +72,24 @@ export class AppBadge {
       },
       error: () => undefined,
     });
+    // Every open, also the first (failed attempts before it may have
+    // missed changes): a fresh list replaces the known sessions (deleted
+    // ones go).
+    this.socket.connectedChanges$.subscribe((open) => {
+      if (!open) {
+        return;
+      }
+      this.api.list().subscribe({
+        next: ({ sessions }) => {
+          this.sessions.clear();
+          for (const session of sessions) {
+            this.sessions.set(session.id, session);
+          }
+          this.publish();
+        },
+        error: () => undefined,
+      });
+    });
   }
 
   private publish(): void {

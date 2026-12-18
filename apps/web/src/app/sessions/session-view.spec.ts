@@ -1596,14 +1596,22 @@ describe('SessionView', () => {
     const serve = (engines: AgentEngineId[]) => {
       const http = TestBed.inject(HttpTestingController);
       flushEngines(http, ...engines);
-      http.expectOne('/api/accounts').flush({
-        accounts: [
-          accountDto(),
-          accountDto({ id: 'a1', name: 'Work', isDefault: false, position: 1 }),
-          chatgpt('c1', 'Personal', true),
-          chatgpt('c2', 'Team'),
-        ],
-      });
+      // The first load, and the one after the socket opened.
+      for (const request of http.match('/api/accounts')) {
+        request.flush({
+          accounts: [
+            accountDto(),
+            accountDto({
+              id: 'a1',
+              name: 'Work',
+              isDefault: false,
+              position: 1,
+            }),
+            chatgpt('c1', 'Personal', true),
+            chatgpt('c2', 'Team'),
+          ],
+        });
+      }
       return http;
     };
     type View = {
