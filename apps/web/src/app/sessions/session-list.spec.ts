@@ -114,6 +114,38 @@ describe('SessionList', () => {
     expect(rows()[1]).toContain('Running');
   });
 
+  it('takes changes and deletions it missed from the list after a reconnect', async () => {
+    const fixture = await render();
+    http.expectOne('/api/sessions').flush({
+      sessions: [
+        sessionDto({ title: 'Old title' }),
+        sessionDto({ id: 's2', title: 'Deleted meanwhile' }),
+      ],
+    });
+    FakeWebSocket.last.open();
+    reloadedAfterOpen([
+      sessionDto({ title: 'Old title' }),
+      sessionDto({ id: 's2', title: 'Deleted meanwhile' }),
+    ]);
+    await fixture.whenStable();
+    // Dropped; meanwhile s1 changed and s2 was deleted.
+    FakeWebSocket.last.close();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    FakeWebSocket.last.open();
+    // A frame during the reload is newer than the list.
+    FakeWebSocket.last.receive({
+      type: 'session.updated',
+      session: sessionDto({ id: 's3', title: 'Created during the load' }),
+    });
+    reloadedAfterOpen([sessionDto({ title: 'New title' })]);
+    await fixture.whenStable();
+    const text = rows(fixture).join(' | ');
+    expect(text).toContain('New title');
+    expect(text).toContain('Created during the load');
+    expect(text).not.toContain('Old title');
+    expect(text).not.toContain('Deleted meanwhile');
+  });
+
   const rows = (fixture: { nativeElement: unknown }) =>
     [
       ...(fixture.nativeElement as HTMLElement).querySelectorAll(

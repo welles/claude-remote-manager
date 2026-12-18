@@ -263,16 +263,23 @@ export class SessionList implements OnInit {
     this.loading.set(true);
     this.loadError.set(null);
     const archived = this.archived();
+    // What frames change while the list loads: newer than the list.
+    const touched = new Map<string, SessionDto | null>();
+    this.inFlight.add(touched);
     this.api.list(archived).subscribe({
       next: ({ sessions }) => {
+        this.inFlight.delete(touched);
         if (archived !== this.archived()) {
           return; // switched meanwhile
         }
-        // Keep updates that arrived while the list was loading.
         const map = new Map(sessions.map((session) => [session.id, session]));
         if (this.staleSince() === null && !this.switched) {
-          for (const [id, session] of this.sessionMap()) {
-            map.set(id, session);
+          for (const [id, session] of touched) {
+            if (session) {
+              map.set(id, session);
+            } else {
+              map.delete(id);
+            }
           }
         }
         this.switched = false;
@@ -282,6 +289,7 @@ export class SessionList implements OnInit {
         this.now.set(Date.now());
       },
       error: () => {
+        this.inFlight.delete(touched);
         if (archived) {
           this.loadError.set('The archived sessions could not be loaded.');
           this.loading.set(false);
@@ -303,6 +311,8 @@ export class SessionList implements OnInit {
 
   /** The list was switched (current/archived): do not merge the old one. */
   private switched = false;
+  /** Per load in flight: sessions frames changed (`null`: deleted). */
+  private readonly inFlight = new Set<Map<string, SessionDto | null>>();
 
   protected setFilter(filter: SessionFilter): void {
     const wasArchived = this.archived();
@@ -326,6 +336,9 @@ export class SessionList implements OnInit {
   }
 
   private drop(id: string): void {
+    for (const touched of this.inFlight) {
+      touched.set(id, null);
+    }
     if (this.sessionMap().has(id)) {
       this.sessionMap.update((map) => {
         const next = new Map(map);
@@ -357,6 +370,9 @@ export class SessionList implements OnInit {
   }
 
   private upsert(session: SessionDto): void {
+    for (const touched of this.inFlight) {
+      touched.set(session.id, session);
+    }
     this.sessionMap.update((map) => new Map(map).set(session.id, session));
   }
 }

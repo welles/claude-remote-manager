@@ -74,7 +74,10 @@ export class AppBadge {
     });
     // Reconnected: what changed meanwhile comes with a fresh list, which
     // replaces the known sessions (deleted ones go).
-    let first = true;
+    // Already open when this starts (the chunk loads later): that open
+    // may have been a reconnect, so only a first open still to come is
+    // skipped.
+    let first = !this.socket.connected();
     this.socket.connectedChanges$.subscribe((open) => {
       if (!open) {
         return;
