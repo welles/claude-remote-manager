@@ -1087,6 +1087,16 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Autoclose started or stopped waiting for the CI of a merge commit of
+   * the session: a session whose turn is over waits for it (`background`,
+   * `CI after merging #12`) or no longer. Publishes like
+   * {@link reviewChanged}.
+   */
+  mergeCiChanged(id: string): void {
+    this.reviewChanged(id);
+  }
+
+  /**
    * Creates a session in status `preparing` and returns it; its clones (or
    * scratch directory) and setup scripts are prepared in the background,
    * then the prompt goes to Claude.
@@ -4892,7 +4902,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * What the session waits for, while it shows `background`: what Claude
    * said (`set_waiting_state` with `work`), else the independent review
    * that runs (`Reviewing`), else the CI of its pull requests (`CI of
-   * #12`) unless background tasks are what it waits for (the client shows
+   * #12`) or, after a merge, the CI autoclose waits for (`CI after merging
+   * #12`), unless background tasks are what it waits for (the client shows
    * their number).
    */
   private waitingReason(record: SessionRecord): string | null {
@@ -4901,15 +4912,14 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
     const live = this.live.get(record.id);
     const review = this.reviewRuns(record.id) ? REVIEW_WAIT_LABEL : null;
+    const ci = this.ciWaitLabel(record) ?? mergeCiWaitLabel(record);
     if (live?.claudeWait?.on === 'work') {
-      return live.claudeWait.reason ?? review ?? this.ciWaitLabel(record);
+      return live.claudeWait.reason ?? review ?? ci;
     }
     if (review) {
       return review;
     }
-    return live && this.waitsForBackground(live)
-      ? null
-      : this.ciWaitLabel(record);
+    return live && this.waitsForBackground(live) ? null : ci;
   }
 
   /**
@@ -6058,6 +6068,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
             ? 'setup'
             : this.waitsForBackgroundById(record.id) ||
                 this.ciWaitLabel(record) !== null ||
+                mergeCiWaitLabel(record) !== null ||
                 this.reviewRuns(record.id)
               ? 'background'
               : 'message',
@@ -6833,6 +6844,27 @@ export function reportCommand(text: string, ok: boolean): string {
       : text;
   const encoded = Buffer.from(`${bounded}\n`, 'utf8').toString('base64');
   return `printf '%s' '${encoded}' | base64 -d${ok ? '' : '; false'}`;
+}
+
+/**
+ * What autoclose waits for after a merge (`CI after merging #12`): the CI
+ * of merge commits that still runs or has not shown up yet, while
+ * autoclose is on and has not ended the session; `null` if nothing. A
+ * failure does not count: the session stays open then and Claude is told.
+ */
+function mergeCiWaitLabel(record: SessionRecord): string | null {
+  if (
+    record.autoclosedAt ||
+    !record.pullRequests.some((pull) => pull.autoclose)
+  ) {
+    return null;
+  }
+  const labels = record.pullRequests
+    .filter((pull) => pull.mergeCiState === 'waiting')
+    .map((pull) => `#${pull.number}`);
+  return labels.length > 0
+    ? `CI after merging ${[...new Set(labels)].join(', ')}`
+    : null;
 }
 
 const statusKey = (status: {

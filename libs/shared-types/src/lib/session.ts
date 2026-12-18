@@ -62,7 +62,8 @@ export type SessionStatus =
  * What Claude says with `set_waiting_state` comes first: `user` makes a
  * session with background tasks `message`, `work` one without them
  * `background` (for at most `CLAUDE_WAIT_LIMIT_MINUTES`). Running CI of
- * its pull requests makes it `background` even after `user`.
+ * its pull requests, and the CI of a merge commit autoclose waits for,
+ * make it `background` even after `user`.
  */
 export type SessionWaitingFor =
   | 'message'
@@ -431,6 +432,7 @@ export interface SessionDto {
    * With `waitingFor: 'background'`: what Claude said it waits for (e.g.
    * "CI of PR #12"), when it did, else `Reviewing` while an independent
    * review runs, else the CI of its pull requests it waits for ("CI of
+   * #12") or the CI after a merge autoclose waits for ("CI after merging
    * #12") unless background tasks are what it waits for; `null`
    * otherwise. Absent from older servers.
    */
