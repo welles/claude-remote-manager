@@ -329,6 +329,25 @@ export interface PullRequestDto {
    * GitHub has not computed it, or when not known.
    */
   mergeConflict?: boolean | null;
+  /**
+   * The CI of the merge commit autoclose watches after the merge; `null`
+   * (or absent from older servers) when it does not. Its checks are in
+   * `checks` (with `headSha` the merge commit) once read.
+   */
+  mergeCi?: MergeCiDto | null;
+}
+
+/**
+ * State of the CI of a merge commit autoclose watches: `waiting` (checks
+ * run or have not shown up yet), `failed`, `passed`, `none` (no check
+ * showed up, or they could not be read).
+ */
+export type MergeCiState = 'waiting' | 'failed' | 'passed' | 'none';
+
+export interface MergeCiDto {
+  /** The merge commit on the base branch. */
+  commit: string;
+  state: MergeCiState;
 }
 
 /**
@@ -352,12 +371,16 @@ export interface PullRequestCheckDto {
 }
 
 /**
- * The checks of a pull request's head commit, failed first, then running,
+ * The checks of a pull request's head commit (after a merge autoclose
+ * watches: of its merge commit), failed first, then running,
  * then the rest (by name each). Re-read after pushes and, while
  * the session is viewed, every 30 seconds while checks run.
  */
 export interface PullRequestChecksDto {
-  /** The commit they belong to (an older head's checks until re-read). */
+  /**
+   * The commit they belong to (an older head's checks until re-read; the
+   * merge commit for `mergeCi`).
+   */
   headSha: string;
   readAt: string;
   checks: PullRequestCheckDto[];

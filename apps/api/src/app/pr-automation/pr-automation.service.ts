@@ -3174,9 +3174,10 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     // after the build): nothing counts as passed or absent before this.
     const early =
       Date.now() - since < (this.timing.mergeCiStartMs ?? MERGE_CI_START_MS);
-    let states: ReturnType<typeof checkState>[];
+    let results: CheckResult[];
+    const readAt = new Date();
     try {
-      states = (await this.feedback.checks(repository, sha)).map(checkState);
+      results = await this.feedback.checks(repository, sha);
     } catch (error) {
       if (error instanceof GitHubRateLimitError) {
         throw error;
@@ -3202,6 +3203,9 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       // Handled meanwhile (another read).
       return;
     }
+    // For the view: what autoclose waits for.
+    this.checksView?.storeMergeCommit(pull.id, sha, results, readAt);
+    const states = results.map(checkState);
     if (states.length === 0) {
       if (early) {
         return;

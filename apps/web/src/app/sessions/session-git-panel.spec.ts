@@ -211,6 +211,57 @@ describe('SessionGitPanel', () => {
     expect(link.href).toBe('https://github.com/acme/app/runs/1');
   });
 
+  it('shows the CI of the merge commit autoclose waits for after a merge', async () => {
+    const merge = 'c'.repeat(40);
+    const { all } = await render(
+      githubSession({
+        pullRequests: [
+          pull({
+            state: 'merged',
+            mergeCi: { commit: merge, state: 'waiting' },
+            checks: {
+              headSha: merge,
+              readAt: '2026-01-01T10:00:00.000Z',
+              checks: [
+                { name: 'deploy', state: 'pending', url: null },
+                { name: 'build', state: 'success', url: null },
+              ],
+            },
+          }),
+          // Not read yet: still the head commit's checks.
+          pull({
+            id: 2,
+            number: 8,
+            state: 'merged',
+            mergeCi: { commit: 'd'.repeat(40), state: 'waiting' },
+            checks: {
+              headSha: 'b'.repeat(40),
+              readAt: '2026-01-01T10:00:00.000Z',
+              checks: [{ name: 'build', state: 'success', url: null }],
+            },
+          }),
+          // Not watched by autoclose.
+          pull({
+            id: 3,
+            number: 9,
+            state: 'merged',
+            checks: {
+              headSha: 'e'.repeat(40),
+              readAt: '2026-01-01T10:00:00.000Z',
+              checks: [{ name: 'build', state: 'success', url: null }],
+            },
+          }),
+        ],
+      }),
+    );
+    expect(all('pr-checks-summary')).toEqual([
+      'CI of the merge (ccccccc): 1 running, 1 passed',
+    ]);
+    expect(all('merge-ci-state')).toEqual([
+      'CI of the merge (ddddddd): waiting for checks',
+    ]);
+  });
+
   describe('PR automation', () => {
     const automation = (
       overrides: Partial<PullRequestDto['automation']> = {},

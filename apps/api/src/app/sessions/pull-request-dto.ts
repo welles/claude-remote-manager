@@ -1,5 +1,6 @@
 import type {
   AutofixTrigger,
+  MergeCiDto,
   PullRequestDto,
   ReviewLoopPhase,
 } from '@claude-remote-manager/shared-types';
@@ -64,5 +65,24 @@ export function pullRequestDto(pull: PullRequestRecord): PullRequestDto {
           }
         : null,
     mergeConflict: pull.state === 'open' ? pull.mergeConflict : null,
+    mergeCi: mergeCiDto(pull),
   };
+}
+
+/** The CI of the merge commit autoclose watches, if it does. */
+function mergeCiDto(pull: PullRequestRecord): MergeCiDto | null {
+  if (pull.state !== 'merged' || !pull.mergeCommitSha) {
+    return null;
+  }
+  switch (pull.mergeCiState) {
+    case 'waiting':
+    case 'failed':
+    case 'passed':
+    case 'none':
+      return { commit: pull.mergeCommitSha, state: pull.mergeCiState };
+    case 'reported':
+      return { commit: pull.mergeCommitSha, state: 'failed' };
+    default:
+      return null;
+  }
 }

@@ -15,7 +15,7 @@ import {
 import { errorMessage } from '../repositories/repositories-api';
 import { DiscardCloneDialog } from './discard-clone-dialog';
 import { PullRequestAutomation } from './pull-request-automation';
-import { PullRequestChecks } from './pull-request-checks';
+import { MergeCi, PullRequestChecks } from './pull-request-checks';
 import { SessionsApi } from './sessions-api';
 import { agentName, engineOf } from '../engines/engines-store';
 
@@ -61,6 +61,7 @@ export const PULL_REQUEST_STATE_LABELS: Record<
     MatInputModule,
     PullRequestAutomation,
     PullRequestChecks,
+    MergeCi,
     TextFieldModule,
   ],
   templateUrl: './session-git-panel.html',

@@ -1,7 +1,9 @@
 import { Component, computed, input, signal } from '@angular/core';
 import type {
+  MergeCiState,
   PullRequestCheckState,
   PullRequestChecksDto,
+  PullRequestDto,
 } from '@claude-remote-manager/shared-types';
 import { AppIcon, type IconName } from '../ui/icon';
 
@@ -49,10 +51,18 @@ export function overallCheckState(
   return 'success';
 }
 
-/** E.g. "Checks: 1 failed, 2 running, 5 passed". */
-export function checksSummary(checks: PullRequestChecksDto): string {
+/**
+ * E.g. "Checks: 1 failed, 2 running, 5 passed" (`label` instead of
+ * "Checks").
+ */
+export function checksSummary(
+  checks: PullRequestChecksDto,
+  label = 'Checks',
+): string {
   if (checks.checks.length === 0) {
-    return 'No checks reported';
+    return label === 'Checks'
+      ? 'No checks reported'
+      : `${label}: no checks reported`;
   }
   const parts = SUMMARY_PARTS.map(([label, states]) => {
     const count = checks.checks.filter((check) =>
@@ -60,7 +70,7 @@ export function checksSummary(checks: PullRequestChecksDto): string {
     ).length;
     return count > 0 ? `${count} ${label}` : null;
   }).filter((part) => part !== null);
-  return `Checks: ${parts.join(', ')}`;
+  return `${label}: ${parts.join(', ')}`;
 }
 
 let nextId = 0;
@@ -142,6 +152,8 @@ let nextId = 0;
 })
 export class PullRequestChecks {
   readonly checks = input.required<PullRequestChecksDto>();
+  /** What the summary starts with. */
+  readonly label = input('Checks');
 
   protected readonly icons = CHECK_STATE_ICONS;
   protected readonly labels = CHECK_STATE_LABELS;
@@ -157,5 +169,57 @@ export class PullRequestChecks {
   protected readonly open = signal(false);
   protected readonly listId = `pr-checks-${nextId++}`;
   protected readonly overall = computed(() => overallCheckState(this.checks()));
-  protected readonly summary = computed(() => checksSummary(this.checks()));
+  protected readonly summary = computed(() =>
+    checksSummary(this.checks(), this.label()),
+  );
+}
+
+/** The state of merge CI before its checks were read. */
+const MERGE_CI_LABELS: Record<MergeCiState, string> = {
+  waiting: 'waiting for checks',
+  failed: 'failed',
+  passed: 'passed',
+  none: 'no checks',
+};
+
+/**
+ * The CI of the merge commit autoclose watches after a merge
+ * (`PullRequestDto.mergeCi`): its checks like those of an open pull
+ * request, or its state until they were read. Empty when not watched.
+ */
+@Component({
+  selector: 'app-merge-ci',
+  imports: [PullRequestChecks],
+  host: { class: 'block min-w-0 empty:hidden' },
+  template: `
+    @if (pull().mergeCi; as mergeCi) {
+      @if (checks(); as checks) {
+        <app-pull-request-checks [checks]="checks" [label]="label()" />
+      } @else {
+        <span
+          class="inline-flex min-h-7 max-w-full items-center type-body-small text-on-surface-variant pointer-coarse:min-h-9"
+          data-testid="merge-ci-state"
+          >{{ label() }}: {{ stateLabels[mergeCi.state] }}</span
+        >
+      }
+    }
+  `,
+})
+export class MergeCi {
+  readonly pull = input.required<PullRequestDto>();
+
+  protected readonly stateLabels = MERGE_CI_LABELS;
+  protected readonly label = computed(() => {
+    const commit = this.pull().mergeCi?.commit;
+    return commit
+      ? `CI of the merge (${commit.slice(0, 7)})`
+      : 'CI of the merge';
+  });
+  /** The stored checks, if they are the merge commit's. */
+  protected readonly checks = computed(() => {
+    const pull = this.pull();
+    return pull.mergeCi && pull.checks?.headSha === pull.mergeCi.commit
+      ? pull.checks
+      : null;
+  });
 }
