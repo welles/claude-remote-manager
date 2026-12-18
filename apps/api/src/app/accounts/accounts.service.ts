@@ -658,6 +658,17 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
     return this.inUse(id) || (this.leases.get(id) ?? 0) > 0;
   }
 
+  /**
+   * Claude Code's state file (`.claude.json`) of a Claude account, `null`
+   * for an unknown account or one of another provider. Only for reading.
+   */
+  claudeStateFile(accountId: string): string | null {
+    const row = this.row(accountId);
+    return row && row.provider === 'claude'
+      ? this.directories.stateFile(row.directory)
+      : null;
+  }
+
   /** The account a session effectively uses (`null`: the default). */
   effectiveId(
     accountId: string | null,

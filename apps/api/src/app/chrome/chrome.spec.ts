@@ -1,0 +1,286 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type {
+  ChromeBrowsersResponse,
+  SessionDto,
+} from '@claude-remote-manager/shared-types';
+import { startTestApp, type TestApp } from '../testing/test-app';
+import {
+  flush,
+  waitFor,
+  type FakeAgentRunner,
+} from '../sessions/testing/fake-agent';
+import {
+  chromeBrowserTool,
+  parseBrowserList,
+  parseSelectedName,
+  selectedDeviceId,
+} from './chrome-tool-results';
+import { pairedOf } from './chrome-browsers.service';
+
+const TOOL = 'mcp__claude-in-chrome__';
+const LAPTOP = 'a1b2c3d4-0000-4000-8000-00000000c21e';
+const DEVBOX = 'e5f6a7b8-0000-4000-8000-000000007b44';
+
+/** A `list_connected_browsers` result as Claude Code writes it. */
+function listResult(inUse: string | null): string {
+  return JSON.stringify([
+    {
+      deviceId: LAPTOP,
+      name: 'Work laptop',
+      osPlatform: 'Windows',
+      isLocal: false,
+      ...(inUse === LAPTOP ? { inUse: true } : {}),
+    },
+    {
+      deviceId: DEVBOX,
+      name: 'Devbox Chrome',
+      osPlatform: 'Linux',
+      isLocal: true,
+      ...(inUse === DEVBOX ? { inUse: true } : {}),
+    },
+  ]);
+}
+
+describe('Claude in Chrome tool results', () => {
+  it('knows the browser tools only', () => {
+    expect(chromeBrowserTool(`${TOOL}list_connected_browsers`)).toBe(
+      'list_connected_browsers',
+    );
+    expect(chromeBrowserTool(`${TOOL}select_browser`)).toBe('select_browser');
+    expect(chromeBrowserTool(`${TOOL}switch_browser`)).toBe('switch_browser');
+    expect(chromeBrowserTool(`${TOOL}navigate`)).toBeNull();
+    expect(chromeBrowserTool('list_connected_browsers')).toBeNull();
+  });
+
+  it('reads the list and the browser in use, with the hint text after it', () => {
+    const parsed = parseBrowserList(
+      `${listResult(DEVBOX)}\n2 browsers are connected; "Devbox Chrome" (deviceId ${DEVBOX}) is the one in use for this session.`,
+    );
+    expect(parsed).toEqual({
+      browsers: [
+        { deviceId: LAPTOP, name: 'Work laptop', osPlatform: 'Windows' },
+        { deviceId: DEVBOX, name: 'Devbox Chrome', osPlatform: 'Linux' },
+      ],
+      inUse: { deviceId: DEVBOX, name: 'Devbox Chrome', osPlatform: 'Linux' },
+    });
+    expect(parseBrowserList('[]')).toEqual({ browsers: [], inUse: null });
+  });
+
+  it('ignores what is not a list', () => {
+    expect(parseBrowserList('Browser extension is not connected.')).toBeNull();
+    expect(parseBrowserList('[not json')).toBeNull();
+    expect(parseBrowserList('{"a":1}')).toBeNull();
+    expect(
+      parseBrowserList(JSON.stringify([{ name: 'no id' }, 3, null])),
+    ).toEqual({ browsers: [], inUse: null });
+  });
+
+  it('reads the picked name and device ID', () => {
+    expect(parseSelectedName('Selected browser "Work laptop".')).toBe(
+      'Work laptop',
+    );
+    expect(parseSelectedName('No browser responded within the timeout.')).toBe(
+      null,
+    );
+    expect(selectedDeviceId({ deviceId: LAPTOP })).toBe(LAPTOP);
+    expect(selectedDeviceId({})).toBeNull();
+    expect(selectedDeviceId('x')).toBeNull();
+  });
+
+  it('reads the browser remembered in the state file', () => {
+    expect(
+      pairedOf({
+        chromeExtension: { pairedDeviceId: LAPTOP, pairedDeviceName: 'Work' },
+      }),
+    ).toEqual({ deviceId: LAPTOP, name: 'Work' });
+    expect(pairedOf({ chromeExtension: { pairedDeviceId: LAPTOP } })).toEqual({
+      deviceId: LAPTOP,
+      name: null,
+    });
+    expect(pairedOf({ chromeExtension: null })).toBeNull();
+    expect(pairedOf({})).toBeNull();
+  });
+});
+
+describe('Claude in Chrome browsers', () => {
+  let testApp: TestApp;
+  let runner: FakeAgentRunner;
+  let url: string;
+
+  beforeEach(async () => {
+    testApp = await startTestApp({ chromeBridge: true });
+    runner = testApp.runner;
+    url = `http://${testApp.host}`;
+  });
+
+  afterEach(() => testApp.close());
+
+  let projects = 0;
+  const createSession = async (): Promise<SessionDto> => {
+    const runs = runner.runs.length;
+    const response = await fetch(`${url}/api/sessions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Open a page',
+        newProject: { name: `project-${++projects}` },
+      }),
+    });
+    expect(response.status).toBe(201);
+    await waitFor(() => runner.runs.length > runs);
+    await flush();
+    return (await response.json()) as SessionDto;
+  };
+
+  const chrome = async (): Promise<ChromeBrowsersResponse> =>
+    (await (await fetch(`${url}/api/chrome`)).json()) as ChromeBrowsersResponse;
+
+  const session = async (id: string): Promise<SessionDto> =>
+    (await (await fetch(`${url}/api/sessions/${id}`)).json()) as SessionDto;
+
+  /** A browser tool call of the session's last process and its result. */
+  const call = (
+    run: (typeof runner.runs)[number],
+    id: string,
+    tool: string,
+    input: unknown,
+    result: string,
+    isError = false,
+  ) => {
+    run.emit(
+      {
+        type: 'assistant',
+        parent_tool_use_id: null,
+        message: {
+          id: `m-${id}`,
+          content: [{ type: 'tool_use', id, name: `${TOOL}${tool}`, input }],
+        },
+      },
+      {
+        type: 'user',
+        parent_tool_use_id: null,
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: id,
+              is_error: isError,
+              content: [{ type: 'text', text: result }],
+            },
+          ],
+        },
+      },
+    );
+  };
+
+  it('is on with the bridge and knows nothing at first', async () => {
+    const response = await chrome();
+    expect(response.enabled).toBe(true);
+    expect(response.accounts.every((account) => account.list === null)).toBe(
+      true,
+    );
+    const created = await createSession();
+    expect(created.chromeBrowser).toBeNull();
+  });
+
+  it('keeps the latest list per account and the browser per session', async () => {
+    const first = await createSession();
+    const second = await createSession();
+    const [firstRun, secondRun] = runner.runs;
+
+    call(firstRun, 't1', 'list_connected_browsers', {}, listResult(DEVBOX));
+    await waitFor(async () => (await session(first.id)).chromeBrowser != null);
+    expect((await session(first.id)).chromeBrowser).toMatchObject({
+      deviceId: DEVBOX,
+      name: 'Devbox Chrome',
+    });
+    const [account] = (await chrome()).accounts.filter((a) => a.list);
+    expect(account.accountId).toBe(first.accountId ?? account.accountId);
+    expect(account.list?.browsers.map((b) => b.name)).toEqual([
+      'Work laptop',
+      'Devbox Chrome',
+    ]);
+
+    // Another session of the account picks another browser: the list is
+    // the account's, the browser in use each session's own.
+    call(
+      secondRun,
+      't2',
+      'select_browser',
+      { deviceId: LAPTOP },
+      'Selected browser "Work laptop".',
+    );
+    await waitFor(async () => (await session(second.id)).chromeBrowser != null);
+    expect((await session(second.id)).chromeBrowser).toMatchObject({
+      deviceId: LAPTOP,
+      name: 'Work laptop',
+    });
+    expect((await session(first.id)).chromeBrowser?.deviceId).toBe(DEVBOX);
+
+    // switch_browser only names it: the ID comes from the list.
+    call(
+      firstRun,
+      't3',
+      'switch_browser',
+      {},
+      'Selected browser "Work laptop".',
+    );
+    await waitFor(
+      async () => (await session(first.id)).chromeBrowser?.deviceId === LAPTOP,
+    );
+
+    // An empty list replaces the old one.
+    call(secondRun, 't4', 'list_connected_browsers', {}, '[]');
+    await waitFor(async () =>
+      (await chrome()).accounts.some((a) => a.list?.browsers.length === 0),
+    );
+  });
+
+  it('ignores failed calls and other tools', async () => {
+    const created = await createSession();
+    const [run] = runner.runs;
+    call(run, 't1', 'list_connected_browsers', {}, listResult(LAPTOP), true);
+    call(run, 't2', 'navigate', { url: 'x' }, listResult(LAPTOP));
+    call(
+      run,
+      't3',
+      'select_browser',
+      { deviceId: LAPTOP },
+      `No connected browser has deviceId "${LAPTOP}".`,
+    );
+    // A call that counts, after them: the ones before changed nothing.
+    call(
+      run,
+      't4',
+      'select_browser',
+      { deviceId: DEVBOX },
+      'Selected browser "Devbox Chrome".',
+    );
+    await waitFor(
+      async () => (await session(created.id)).chromeBrowser != null,
+    );
+    expect((await session(created.id)).chromeBrowser?.deviceId).toBe(DEVBOX);
+    expect((await chrome()).accounts.every((a) => a.list === null)).toBe(true);
+  });
+
+  it('shows the browser Claude Code remembers for the account', async () => {
+    const file = join(testApp.dir, 'claude', '.claude.json');
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      JSON.stringify({
+        chromeExtension: {
+          pairedDeviceId: LAPTOP,
+          pairedDeviceName: 'Work laptop',
+        },
+      }),
+    );
+    const response = await chrome();
+    expect(response.accounts.map((account) => account.paired)).toContainEqual({
+      deviceId: LAPTOP,
+      name: 'Work laptop',
+    });
+  });
+});

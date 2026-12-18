@@ -17,6 +17,7 @@ import {
   type ServerMessage,
 } from '@claude-remote-manager/shared-types';
 import { AccountsService } from '../accounts/accounts.service';
+import { ChromeBrowsersService } from '../chrome/chrome-browsers.service';
 import { LimitsService } from '../limits/limits.service';
 import {
   parseClientFrame,
@@ -52,6 +53,7 @@ export class SessionsGateway
     limits: LimitsService,
     private readonly presence: ViewerPresence,
     @Optional() accounts?: AccountsService,
+    @Optional() chrome?: ChromeBrowsersService,
   ) {
     this.subscriptions = [
       sessions.events$.subscribe(({ sessionId, event }) => {
@@ -77,6 +79,13 @@ export class SessionsGateway
         ? [
             accounts.changes$.subscribe((list) =>
               this.broadcast({ type: 'accounts.changed', accounts: list }),
+            ),
+          ]
+        : []),
+      ...(chrome
+        ? [
+            chrome.changes$.subscribe((account) =>
+              this.broadcast({ type: 'chrome.browsers', account }),
             ),
           ]
         : []),

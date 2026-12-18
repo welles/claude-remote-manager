@@ -2,6 +2,7 @@
 export * from './lib/accounts';
 export * from './lib/app-messages';
 export * from './lib/attachments';
+export * from './lib/chrome';
 export * from './lib/commits';
 export * from './lib/desktop';
 export * from './lib/diffs';

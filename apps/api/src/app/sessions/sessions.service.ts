@@ -136,6 +136,7 @@ import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import { LimitsService } from '../limits/limits.service';
 import { AgentEngines } from '../agent/agent-engines';
 import { AccountsService } from '../accounts/accounts.service';
+import { ChromeBrowserRepository } from '../chrome/chrome-browser.repository';
 import {
   SessionWorkspaceService,
   type AdditionOutcome,
@@ -813,7 +814,25 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     // every comment of the owner).
     @Optional()
     private readonly turns?: SessionTurnRepository,
+    // Without it sessions show no Chrome browser.
+    @Optional()
+    private readonly chromeBrowsers?: ChromeBrowserRepository,
   ) {}
+
+  /**
+   * The account whose Chrome browsers a session's Claude Code sees (the
+   * one its process runs with); `null` for an unknown session or one of
+   * another engine.
+   */
+  chromeAccountOf(sessionId: string): string | null {
+    const record = this.sessions.get(sessionId);
+    if (!record || this.providerOf(record) !== 'claude') {
+      return null;
+    }
+    return (
+      this.live.get(sessionId)?.accountId || this.accountOf(record) || null
+    );
+  }
 
   /**
    * The account a session effectively uses (its own, else the default);
@@ -6787,6 +6806,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         effort: record.reviewEffort,
         running: this.automation?.runningReview?.(record.id) ?? null,
       },
+      chromeBrowser: this.chromeBrowsers?.forSession(record.id) ?? null,
     };
   }
 }

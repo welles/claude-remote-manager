@@ -11,6 +11,7 @@ import {
 import type {
   AccountProvider,
   AgentEngineId,
+  ChromeBrowserDto,
   PreviewStopper,
   PullRequestChecksDto,
   PullRequestCreator,
@@ -858,6 +859,32 @@ export const searchSessions = sqliteTable('search_sessions', {
     .references(() => sessions.id, { onDelete: 'cascade' }),
   source: text('source').notNull(),
   indexedAt: timestamp('indexed_at').notNull(),
+});
+
+/**
+ * Claude in Chrome: the latest list of connected browsers a session of
+ * the account got from `list_connected_browsers` (JSON array of
+ * `ChromeBrowserDto`). No foreign key: the main account has no row.
+ */
+export const chromeBrowserLists = sqliteTable('chrome_browser_lists', {
+  accountId: text('account_id').primaryKey(),
+  browsers: text('browsers', { mode: 'json' })
+    .$type<ChromeBrowserDto[]>()
+    .notNull(),
+  seenAt: timestamp('seen_at').notNull(),
+});
+
+/**
+ * Claude in Chrome: the browser a session's Claude Code uses, as its tool
+ * calls showed it (`device_id` is null when only the name is known).
+ */
+export const sessionChromeBrowsers = sqliteTable('session_chrome_browsers', {
+  sessionId: text('session_id')
+    .primaryKey()
+    .references(() => sessions.id, { onDelete: 'cascade' }),
+  deviceId: text('device_id'),
+  name: text('name').notNull(),
+  at: timestamp('at').notNull(),
 });
 
 export type RepositoryRow = typeof repositories.$inferSelect;

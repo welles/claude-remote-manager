@@ -1,5 +1,7 @@
 import { Logger, Module } from '@nestjs/common';
 import { AttachmentsModule } from '../attachments/attachments.module';
+import { ChromeModule } from '../chrome/chrome.module';
+import { ChromeBrowsersService } from '../chrome/chrome-browsers.service';
 import { GitHubReferencesModule } from '../github-references/github-references.module';
 import { MessageContextRepository } from './message-context.repository';
 import { MessageTimeRepository } from './message-time.repository';
@@ -77,6 +79,7 @@ const logger = new Logger('SessionsModule');
 @Module({
   imports: [
     AttachmentsModule,
+    ChromeModule,
     GitHubReferencesModule,
     LimitsModule,
     PreviewsModule,
@@ -184,6 +187,7 @@ export class SessionsModule {
     commits: SessionCommitsService,
     accounts: AccountsService,
     engines: AgentEngines,
+    chrome: ChromeBrowsersService,
   ) {
     // Files shown by the app's tool belong in the session's log.
     shownFiles.shown$.subscribe(({ sessionId, toolUseId, file }) =>
@@ -212,6 +216,12 @@ export class SessionsModule {
         );
       }
     });
+    // Claude in Chrome: the browsers the sessions' tool calls show.
+    chrome.attach(sessions);
+    sessions.events$.subscribe(({ sessionId, event }) =>
+      chrome.observe(sessionId, event),
+    );
+    sessions.deletions$.subscribe((sessionId) => chrome.forget(sessionId));
     // Pushes and pull requests change what the session view shows.
     git.changes$.subscribe((id) => sessions.publishUpdate(id));
     // Limits are also read when no session runs (see LimitsService).

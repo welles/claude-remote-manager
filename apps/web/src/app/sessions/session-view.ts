@@ -42,6 +42,7 @@ import {
   PERMISSION_MODE_OVERRIDE_INFO,
   DANGEROUS_PERMISSION_MODES,
   ENGINE_PROVIDERS,
+  MAIN_ACCOUNT_ID,
   type ContextUsage,
   type LogPosition,
   type PermissionRequestEvent,
@@ -61,6 +62,8 @@ import {
 } from './conversation';
 import { groupPreparation } from './preparation';
 import { AccountsStore } from '../accounts/accounts-store';
+import { ChromeStore } from '../chrome/chrome-store';
+import { SessionChromePanel } from '../chrome/session-chrome-panel';
 import { EnginesStore, agentName, engineOf } from '../engines/engines-store';
 import { formatCost, formatTokens, needLabel, totalTokens } from './format';
 import {
@@ -104,6 +107,7 @@ const MENTION_TOKEN = /^@(?:"[^"\n]{1,4096}"|[^\s"]{1,4096})$/;
   selector: 'app-session-view',
   host: { class: 'block' },
   imports: [
+    SessionChromePanel,
     AddRepository,
     AdditionBanners,
     AppDialog,
@@ -180,6 +184,18 @@ export class SessionView implements OnInit {
     );
   });
   private readonly host = inject(ElementRef);
+  private readonly chromeStore = inject(ChromeStore);
+  /** Claude in Chrome: for Claude Code sessions where it is on. */
+  protected readonly showChrome = computed(
+    () => this.chromeStore.enabled() && this.provider() === 'claude',
+  );
+  /** What the app knows of the browsers of the session's account. */
+  protected readonly chromeAccount = computed(
+    () =>
+      this.chromeStore
+        .accounts()
+        .get(this.sessionAccount()?.id ?? MAIN_ACCOUNT_ID) ?? null,
+  );
 
   /** The permission modes of the session's engine. */
   protected readonly modes = computed(
@@ -512,6 +528,7 @@ export class SessionView implements OnInit {
   private stickToBottom = true;
 
   constructor() {
+    this.chromeStore.start();
     // The models of the session's engine (Claude Code's load in any case).
     effect(() => {
       const engine = this.engine();
