@@ -18,20 +18,27 @@ import {
 } from '@claude-remote-manager/shared-types';
 import { errorMessage } from '../repositories/repositories-api';
 import { AppDialog } from '../ui/dialog';
+import { directoryNames } from './session-directories';
 import { AppIcon } from '../ui/icon';
 import { SessionsApi } from './sessions-api';
 import { agentName, engineOf } from '../engines/engines-store';
 
-/** `acme/app + acme/lib · claude/fix-…`, `Scratch`, or empty. */
+/**
+ * `acme/app + acme/lib · claude/fix-…` (`acme/app ×2` with a further clone
+ * of it), `Scratch`, or empty.
+ */
 export function sessionSubtitle(session: SessionDto): string {
-  const names = session.directories
-    .filter(isActiveDirectory)
-    .map((directory) =>
+  const names = directoryNames(
+    session.directories.filter(
+      (directory) =>
+        isActiveDirectory(directory) &&
+        (directory.kind === 'scratch' || directory.repository),
+    ),
+    (directory) =>
       directory.kind === 'scratch'
         ? 'Scratch'
-        : (directory.repository?.fullName ?? null),
-    )
-    .filter((name): name is string => name !== null);
+        : (directory.repository?.fullName ?? ''),
+  );
   // The branch of the clone Claude Code works in.
   const branch = workingDirectoryOf(session)?.branch;
   return [names.join(' + '), branch].filter(Boolean).join(' · ');

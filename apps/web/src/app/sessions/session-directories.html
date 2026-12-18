@@ -3,53 +3,73 @@
     {{ summary() }}
   </summary>
   <ul class="mt-1 mb-0 list-none p-0">
-    @for (directory of directories(); track directory.path) {
+    @for (group of groups(); track group.key) {
     <li
-      class="flex flex-col gap-0.5 border-t border-outline-variant py-1.5"
-      data-testid="directory"
+      class="flex flex-col gap-1 border-t border-outline-variant py-1.5"
+      data-testid="directory-group"
     >
+      @let several = group.directories.length > 1;
       <span class="flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere">
-        <strong>{{ directoryName(directory) }}</strong>
-        <span class="badge"
-          >{{ directory.role === 'main' ? 'working directory' : 'additional'
-          }}</span
-        >
-        @if (directory.repository?.local) {
-        <span class="badge">local project</span>
-        } @if (directory.addition; as addition) {
-        <span
-          class="badge"
-          [class.tone-error]="addition.state === 'failed' || addition.state === 'held'"
-          data-testid="addition-state"
-          >{{ additionLabels[addition.state] }}</span
-        >
-        } @else if (directory.state !== 'ready') {
-        <span
-          class="badge"
-          [class.tone-error]="directory.state === 'failed' || directory.state === 'removed'"
-          >{{ directory.state }}</span
-        >
-        } @if (directory.setupStatus !== 'none') {
-        <span
-          class="badge"
-          [class.tone-error]="directory.setupStatus === 'failed' || directory.setupStatus === 'timed_out'"
-          >setup {{ directory.setupStatus.replace('_', ' ') }}</span
+        <strong>{{ group.name }}</strong>
+        @if (several) {
+        <span class="text-on-surface-variant"
+          >{{ group.directories.length }} clones</span
         >
         }
       </span>
-      @if (directory.branch) {
-      <span class="text-on-surface-variant wrap-anywhere">
-        <code>{{ directory.branch }}</code>
-        @if (directory.baseBranch) { from
-        <code>{{ directory.baseBranch }}</code>
-        } @if (directory.baseCommit) { at
-        <code>{{ directory.baseCommit.slice(0, 12) }}</code>
-        }
-      </span>
-      }
-      <code class="text-on-surface-variant wrap-anywhere"
-        >{{ directory.path }}</code
+      @for (directory of group.directories; track directory.path) {
+      <div
+        class="flex flex-col gap-0.5"
+        [class]="several ? 'border-l-2 border-outline-variant pl-2' : ''"
+        data-testid="directory"
       >
+        <span class="flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere">
+          @if (several && directory.branch) {
+          <code data-testid="directory-branch">{{ directory.branch }}</code>
+          }
+          <span class="badge"
+            >{{ directory.role === 'main' ? 'working directory' : 'additional'
+            }}</span
+          >
+          @if (directory.repository?.local) {
+          <span class="badge">local project</span>
+          } @if (directory.addition; as addition) {
+          <span
+            class="badge"
+            [class.tone-error]="addition.state === 'failed' || addition.state === 'held'"
+            data-testid="addition-state"
+            >{{ additionLabels[addition.state] }}</span
+          >
+          } @else if (directory.state !== 'ready') {
+          <span
+            class="badge"
+            [class.tone-error]="directory.state === 'failed' || directory.state === 'removed'"
+            >{{ directory.state }}</span
+          >
+          } @if (directory.setupStatus !== 'none') {
+          <span
+            class="badge"
+            [class.tone-error]="directory.setupStatus === 'failed' || directory.setupStatus === 'timed_out'"
+            >setup {{ directory.setupStatus.replace('_', ' ') }}</span
+          >
+          }
+        </span>
+        @if (directory.branch) {
+        <span class="text-on-surface-variant wrap-anywhere">
+          @if (!several) {
+          <code>{{ directory.branch }}</code>
+          } @if (directory.baseBranch) { from
+          <code>{{ directory.baseBranch }}</code>
+          } @if (directory.baseCommit) { at
+          <code>{{ directory.baseCommit.slice(0, 12) }}</code>
+          }
+        </span>
+        }
+        <code class="text-on-surface-variant wrap-anywhere"
+          >{{ directory.path }}</code
+        >
+      </div>
+      }
     </li>
     }
   </ul>

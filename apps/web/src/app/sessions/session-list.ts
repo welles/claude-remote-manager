@@ -39,6 +39,7 @@ import { formatCost, formatTokens, needLabel, totalTokens } from './format';
 import { ModelsStore, modelLabel } from './models-store';
 import { EnginesStore, engineOf } from '../engines/engines-store';
 import { loadSessionList, saveSessionList } from './session-list-cache';
+import { directoryNames } from './session-directories';
 import { SessionSearch } from './session-search';
 import { SessionSocket } from './session-socket';
 import { SessionsApi } from './sessions-api';
@@ -389,14 +390,32 @@ export class SessionList implements OnInit {
 
   /**
    * The session's further repositories besides the main one (which names
-   * its group), e.g. `+ acme/lib`; empty for a single one.
+   * its group), e.g. `+ acme/lib`; further clones of the main one
+   * (add_branch) are counted, `+ 2 clones`; empty for a single one.
    */
   protected extraLabel(session: SessionDto): string {
     const main = workingDirectoryOf(session);
-    const others = session.directories
-      .filter((directory) => directory !== main && isActiveDirectory(directory))
-      .map(directoryLabel);
-    return others.length > 0 ? `+ ${others.join(' + ')}` : '';
+    const others = session.directories.filter(
+      (directory) => directory !== main && isActiveDirectory(directory),
+    );
+    const siblings = others.filter(
+      (directory) =>
+        main?.repository && directory.repository?.id === main.repository.id,
+    ).length;
+    const labels = [
+      ...(siblings > 0
+        ? [siblings === 1 ? '1 clone' : `${siblings} clones`]
+        : []),
+      ...directoryNames(
+        others.filter(
+          (directory) =>
+            !main?.repository ||
+            directory.repository?.id !== main.repository.id,
+        ),
+        directoryLabel,
+      ),
+    ];
+    return labels.length > 0 ? `+ ${labels.join(' + ')}` : '';
   }
 
   /**

@@ -490,7 +490,12 @@ describe('SessionList', () => {
         sessionDto({
           id: 'l1',
           title: 'Lib with app',
-          directories: [repo('acme/lib'), repo('acme/app', 'additional')],
+          directories: [
+            repo('acme/lib'),
+            // A further clone of the main repository (add_branch).
+            { ...repo('acme/lib', 'additional'), path: '/work/acme/lib-2' },
+            repo('acme/app', 'additional'),
+          ],
           updatedAt: at(55),
         }),
         sessionDto({
@@ -538,8 +543,9 @@ describe('SessionList', () => {
         states: [{ state: 'ready', titles: ['Notes'] }],
       },
     ]);
-    // The main repository names the group; the row names only the others.
-    expect(rows(fixture)[0]).toContain('+ acme/app');
+    // The main repository names the group; the row names only the others,
+    // further clones of it counted.
+    expect(rows(fixture)[0]).toContain('+ 1 clone + acme/app');
     expect(rows(fixture)[1]).not.toContain('acme/app');
     // What the session needs, not only that it needs the user.
     expect(rows(fixture)[1]).toContain('2 questions');

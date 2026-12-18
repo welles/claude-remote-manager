@@ -134,6 +134,27 @@ export class SessionGitPanel {
   });
 
   /**
+   * The clones by repository, in the order of their first clone: the
+   * repository is named once, its clones (add_branch) by their branch.
+   */
+  protected readonly repositories = computed(() => {
+    const groups = new Map<
+      string,
+      { key: string; name: string; clones: PushableClone[] }
+    >();
+    for (const clone of this.clones()) {
+      const group = groups.get(clone.repositoryId) ?? {
+        key: clone.repositoryId,
+        name: clone.name,
+        clones: [],
+      };
+      group.clones.push(clone);
+      groups.set(clone.repositoryId, group);
+    }
+    return [...groups.values()];
+  });
+
+  /**
    * Pull requests of repositories without a current clone (all of them were
    * removed after their pull requests), by repository, with their branch.
    */
