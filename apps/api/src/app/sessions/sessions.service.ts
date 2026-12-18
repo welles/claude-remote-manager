@@ -396,7 +396,10 @@ interface LiveSession {
   contextResults: number;
   /** Status and `waitingFor` last published (`status/waitingFor`). */
   publishedStatus: string;
-  /** The pending requests' summary last published (JSON). */
+  /**
+   * The pending requests' summary and `waitingReason` last published
+   * (JSON).
+   */
   publishedPending: string;
   /** Why the current process is being closed on purpose. */
   closing: 'idle' | 'shutdown' | 'end' | null;
@@ -2322,7 +2325,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       order: Promise.resolve(),
       contextResults: 0,
       publishedStatus: '',
-      publishedPending: 'null',
+      publishedPending: JSON.stringify([null, null]),
       closing: null,
       idleTimer: null,
       consuming: null,
@@ -6077,10 +6080,15 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const record = this.requireRecord(live.id);
     const effective = this.effectiveStatus(record);
     const key = statusKey(effective);
-    const pending = JSON.stringify(this.pendingSummary(record));
+    const pending = JSON.stringify([
+      this.pendingSummary(record),
+      this.waitingReason(record),
+    ]);
     if (key === live.publishedStatus) {
       if (pending !== live.publishedPending) {
-        // Another request came or one was answered: same status, but the
+        // Another request came or one was answered, or the session waits
+        // for something else in the background (e.g. Claude's wait ended
+        // while autoclose waits for merge CI): same status, but the
         // session list says what it waits for.
         live.publishedPending = pending;
         this.updates.next(this.toDto(record));
