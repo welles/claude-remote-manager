@@ -3,12 +3,15 @@ import {
   ConflictException,
   Controller,
   Get,
+  InternalServerErrorException,
   Post,
 } from '@nestjs/common';
 import type { SshKeyDto } from '@claude-remote-manager/shared-types';
 import {
+  SshKeyCommandError,
   SshKeyExistsError,
   SshKeyGitHubError,
+  SshKeyGitHubUnavailableError,
   SshKeyMissingError,
   SshKeys,
 } from './ssh-keys';
@@ -19,12 +22,16 @@ export const SSH_KEY_COMMENT = 'claude-remote-manager';
 function mapped(error: unknown): never {
   if (
     error instanceof SshKeyExistsError ||
-    error instanceof SshKeyMissingError
+    error instanceof SshKeyMissingError ||
+    error instanceof SshKeyGitHubUnavailableError
   ) {
     throw new ConflictException(error.message);
   }
   if (error instanceof SshKeyGitHubError) {
     throw new BadGatewayException(error.message);
+  }
+  if (error instanceof SshKeyCommandError) {
+    throw new InternalServerErrorException(error.message);
   }
   throw error;
 }

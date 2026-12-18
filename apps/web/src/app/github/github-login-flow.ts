@@ -9,7 +9,7 @@ import {
 } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import type { GitHubLoginDto } from '@claude-remote-manager/shared-types';
-import type { Observable } from 'rxjs';
+import type { Observable, Subscription } from 'rxjs';
 import { errorMessage } from '../repositories/repositories-api';
 import { AppIcon } from '../ui/icon';
 import { Toasts } from '../ui/toasts';
@@ -29,9 +29,19 @@ export const LOGIN_POLL_MS = 2000;
   template: `
     @let login = state();
     @if (login?.status === 'starting') {
-      <p class="m-0" data-testid="github-login-starting">
-        Starting the login …
-      </p>
+      <div class="flex flex-wrap items-center gap-2">
+        <p class="m-0" data-testid="github-login-starting">
+          Starting the login …
+        </p>
+        <button
+          matButton
+          type="button"
+          (click)="cancel()"
+          data-testid="github-login-cancel"
+        >
+          Cancel
+        </button>
+      </div>
     } @else if (login?.status === 'waiting') {
       <div class="flex flex-col gap-2" data-testid="github-login-flow">
         <p class="m-0">
@@ -113,14 +123,20 @@ export class GitHubLoginFlow implements OnInit {
   protected readonly state = signal<GitHubLoginDto | null>(null);
   protected readonly busy = signal(false);
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** The poll on its way; a newer request makes its answer stale. */
+  private poll: Subscription | null = null;
+  private destroyed = false;
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.stopPolling());
+    inject(DestroyRef).onDestroy(() => {
+      this.destroyed = true;
+      this.stopPolling();
+    });
   }
 
   ngOnInit(): void {
     // A login started earlier (another tab, a reload) shows here too.
-    this.api.loginState().subscribe({
+    this.poll = this.api.loginState().subscribe({
       next: (state) => this.show(state, false),
       error: () => undefined,
     });
@@ -149,6 +165,7 @@ export class GitHubLoginFlow implements OnInit {
   }
 
   private call(request: Observable<GitHubLoginDto>, failure: string): void {
+    this.stopPolling();
     this.busy.set(true);
     request.subscribe({
       next: (state) => {
@@ -170,6 +187,9 @@ export class GitHubLoginFlow implements OnInit {
    * took part in it, so that only its end reports `loggedIn`.
    */
   private show(state: GitHubLoginDto, fresh: boolean): void {
+    if (this.destroyed) {
+      return;
+    }
     const running = state.status === 'starting' || state.status === 'waiting';
     if (!fresh && !running) {
       // An old result of an earlier login: not news.
@@ -180,14 +200,13 @@ export class GitHubLoginFlow implements OnInit {
     this.state.set(state);
     this.stopPolling();
     if (running) {
-      this.timer = setTimeout(
-        () =>
-          this.api.loginState().subscribe({
-            next: (next) => this.show(next, true),
-            error: () => this.show(state, true),
-          }),
-        LOGIN_POLL_MS,
-      );
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        this.poll = this.api.loginState().subscribe({
+          next: (next) => this.show(next, true),
+          error: () => this.show(state, true),
+        });
+      }, LOGIN_POLL_MS);
     } else if (state.status === 'done' && previous?.status !== 'done') {
       this.loggedIn.emit();
     } else if (
@@ -204,5 +223,7 @@ export class GitHubLoginFlow implements OnInit {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    this.poll?.unsubscribe();
+    this.poll = null;
   }
 }

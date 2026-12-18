@@ -19,6 +19,8 @@ export const LOGIN_SCOPES: readonly string[] = [
 
 /** GitHub's device codes expire after 15 minutes. */
 export const GITHUB_LOGIN_TIMEOUT_MS = 15 * 60_000;
+/** How long gh may take to print the device code. */
+export const DEVICE_CODE_TIMEOUT_MS = 60_000;
 const SETUP_GIT_TIMEOUT_MS = 30_000;
 const MAX_OUTPUT = 64 * 1024;
 
@@ -53,7 +55,9 @@ function lastLines(output: string): string {
  * the user the API runs as (the same login `gh` in a terminal and the
  * sessions use), shows its device code, and after the owner entered it on
  * GitHub sets git up to use the login for HTTPS (`gh auth setup-git`).
- * One login at a time; a new start replaces a failed or finished one.
+ * One login at a time (until its git setup ended too); a new start
+ * replaces a failed or finished one. Each login has a generation number,
+ * so that a replaced or cancelled one never writes the state again.
  */
 export class GitHubLogin {
   private status: GitHubLoginStatus = 'idle';
@@ -61,12 +65,16 @@ export class GitHubLogin {
   private userCode: string | null = null;
   private error: string | null = null;
   private child: ChildProcess | null = null;
+  /** A login runs: gh, or the git setup after it. */
+  private busy = false;
+  private generation = 0;
 
   constructor(
     private readonly executable: string,
     /** After a successful login, e.g. to forget the cached token. */
     private readonly loggedIn: () => void,
     private readonly timeoutMs = GITHUB_LOGIN_TIMEOUT_MS,
+    private readonly codeTimeoutMs = DEVICE_CODE_TIMEOUT_MS,
   ) {}
 
   state(): GitHubLoginDto {
@@ -80,9 +88,12 @@ export class GitHubLogin {
 
   /** Starts a login, or returns the one already running. */
   start(): GitHubLoginDto {
-    if (this.child) {
+    if (this.busy) {
       return this.state();
     }
+    const generation = ++this.generation;
+    const current = () => this.generation === generation;
+    this.busy = true;
     this.status = 'starting';
     this.url = null;
     this.userCode = null;
@@ -114,9 +125,10 @@ export class GitHubLogin {
     child.stdin?.on('error', () => undefined);
     child.stdin?.end('\n');
     let output = '';
+    let noCode = false;
     const collect = (chunk: Buffer) => {
       output = (output + chunk.toString('utf8')).slice(-MAX_OUTPUT);
-      if (this.child !== child || this.status !== 'starting') {
+      if (!current() || this.status !== 'starting') {
         return;
       }
       const code = deviceCode(output);
@@ -130,25 +142,41 @@ export class GitHubLogin {
     child.stdout?.on('data', collect);
     child.stderr?.on('data', collect);
     const timer = setTimeout(() => child.kill('SIGTERM'), this.timeoutMs);
+    // A gh that prints no code (hangs, or words it differently) ends too.
+    const codeTimer = setTimeout(() => {
+      if (current() && this.status === 'starting') {
+        noCode = true;
+        child.kill('SIGTERM');
+      }
+    }, this.codeTimeoutMs);
     const finish = (error: string | null) => {
       clearTimeout(timer);
-      if (this.child !== child) {
+      clearTimeout(codeTimer);
+      if (!current() || this.child !== child) {
         return;
       }
       this.child = null;
       if (error !== null) {
+        this.busy = false;
         this.fail(error);
         return;
       }
       this.setupGit().then(
         () => {
-          this.status = 'done';
+          // Logged in: also when the login was cancelled meanwhile.
           this.loggedIn();
+          if (current()) {
+            this.busy = false;
+            this.status = 'done';
+          }
         },
         (problem: Error) => {
           // Logged in all the same: the API's own git uses the token.
           this.loggedIn();
-          this.fail(`logged in, but ${problem.message}`);
+          if (current()) {
+            this.busy = false;
+            this.fail(`logged in, but ${problem.message}`);
+          }
         },
       );
     };
@@ -157,9 +185,11 @@ export class GitHubLogin {
       finish(
         code === 0
           ? null
-          : signal
-            ? `the code was not entered in time (${signal})`
-            : lastLines(output) || `gh auth login failed (exit code ${code})`,
+          : noCode
+            ? 'gh printed no device code'
+            : signal
+              ? `the code was not entered in time (${signal})`
+              : lastLines(output) || `gh auth login failed (exit code ${code})`,
       ),
     );
     return this.state();
@@ -167,10 +197,8 @@ export class GitHubLogin {
 
   /** Stops a running login. */
   cancel(): GitHubLoginDto {
-    const child = this.child;
-    if (child) {
-      this.child = null;
-      child.kill('SIGTERM');
+    if (this.busy) {
+      this.stop();
       this.status = 'idle';
       this.url = null;
       this.userCode = null;
@@ -179,8 +207,10 @@ export class GitHubLogin {
     return this.state();
   }
 
-  /** Ends a running login (the API stops). */
+  /** Ends a running login (also when the API stops). */
   stop(): void {
+    this.generation++;
+    this.busy = false;
     this.child?.kill('SIGTERM');
     this.child = null;
   }

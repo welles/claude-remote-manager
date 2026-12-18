@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import {
   GITHUB_KEY_TITLE,
   SshKeyExistsError,
-  SshKeyGitHubError,
+  SshKeyGitHubUnavailableError,
   SshKeyMissingError,
   SshKeys,
   keyMaterial,
@@ -48,7 +48,8 @@ if [ -e "${dir}/no-login" ]; then
   exit 4
 fi
 if [ -e "${dir}/no-scope" ]; then
-  echo "gh: This API operation needs the \\"admin:public_key\\" scope. (HTTP 404)" >&2
+  echo "gh: Not Found (HTTP 404)" >&2
+  echo "This API operation needs the \\"admin:public_key\\" scope. To request it, run:  gh auth refresh -h github.com -s admin:public_key" >&2
   exit 1
 fi
 case "$1 $2" in
@@ -121,7 +122,9 @@ esac
     expect(status.gitHubProblem).toBe(
       'the GitHub login lacks the scope admin:public_key; log in to GitHub again',
     );
-    await expect(keys.addToGitHub()).rejects.toBeInstanceOf(SshKeyGitHubError);
+    await expect(keys.addToGitHub()).rejects.toBeInstanceOf(
+      SshKeyGitHubUnavailableError,
+    );
   });
 
   it('says when gh is not logged in', async () => {
@@ -131,17 +134,47 @@ esac
     expect((await keys.status()).gitHubProblem).toBe('GitHub is not logged in');
   });
 
+  it('creates one key for concurrent requests', async () => {
+    const keys = new SshKeys(home, gh);
+    const results = await Promise.allSettled([
+      keys.create('crm-test'),
+      keys.create('crm-test'),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ]);
+    const rejected = results.find(
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
+    );
+    expect(rejected?.reason).toBeInstanceOf(SshKeyExistsError);
+  });
+
+  it('passes other GitHub errors on', async () => {
+    const keys = new SshKeys(home, gh);
+    await keys.create('crm-test');
+    writeFileSync(
+      gh,
+      '#!/bin/sh\necho "gh: Resource protected by organization SAML enforcement (HTTP 403)" >&2\nexit 1\n',
+    );
+    expect((await keys.status()).gitHubProblem).toBe(
+      'gh: Resource protected by organization SAML enforcement (HTTP 403)',
+    );
+  });
+
   it('works without GitHub', async () => {
     const keys = new SshKeys(home, null);
     const created = await keys.create('crm-test');
     expect(created.onGitHub).toBeNull();
     expect(created.gitHubProblem).toBe('GitHub is off');
-    await expect(keys.addToGitHub()).rejects.toBeInstanceOf(SshKeyGitHubError);
+    await expect(keys.addToGitHub()).rejects.toBeInstanceOf(
+      SshKeyGitHubUnavailableError,
+    );
   });
 
   it('refuses to add a key that does not exist', async () => {
-    await expect(new SshKeys(home, gh).addToGitHub()).rejects.toBeInstanceOf(
-      SshKeyMissingError,
+    await expect(new SshKeys(home, gh).addToGitHub()).rejects.toThrow(
+      new SshKeyMissingError('There is no SSH key yet'),
     );
   });
 
