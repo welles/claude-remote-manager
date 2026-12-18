@@ -58,7 +58,7 @@ export function backgroundTaskKind(task: BackgroundTaskDto): string {
           >
             <button
               type="button"
-              class="min-w-0 flex-1 cursor-pointer border-0 bg-transparent px-0 py-1 text-left text-inherit"
+              class="min-w-0 flex-1 cursor-pointer border-0 bg-transparent px-0 py-1 text-left text-inherit [font:inherit]"
               [attr.aria-expanded]="expanded().has(task.id)"
               [title]="tooltip(task)"
               (click)="toggle(task.id)"
@@ -66,7 +66,7 @@ export function backgroundTaskKind(task: BackgroundTaskDto): string {
             >
               <span class="flex items-baseline gap-2">
                 <span
-                  class="min-w-0 flex-1 font-mono text-[0.92em]"
+                  class="type-code min-w-0 flex-1"
                   [class.truncate]="!expanded().has(task.id)"
                   [class.wrap-anywhere]="expanded().has(task.id)"
                   data-testid="background-task-text"
@@ -160,7 +160,13 @@ export class BackgroundTasksPanel {
     });
     effect(() => {
       const ids = new Set(this.tasks().map((task) => task.id));
-      // Ended tasks: a task that runs again under its ID can be stopped.
+      // Ended tasks: a task that runs again under its ID can be stopped,
+      // and starts collapsed.
+      this.expanded.update((expanded) =>
+        [...expanded].every((id) => ids.has(id))
+          ? expanded
+          : new Set([...expanded].filter((id) => ids.has(id))),
+      );
       this.stopping.update((stopping) =>
         [...stopping].every((id) => ids.has(id))
           ? stopping
