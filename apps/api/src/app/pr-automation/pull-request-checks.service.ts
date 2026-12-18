@@ -387,6 +387,75 @@ export class PullRequestChecksService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Checks read (starting at `readAt`) for the merge commit of a merged
+   * pull request whose CI autoclose watches: stored for the view (unless
+   * newer ones are), a change published. They do not make the session
+   * wait: the PR automation decides that (`mergeCiState`).
+   */
+  storeMergeCommit(
+    pullRequestId: number,
+    mergeCommitSha: string,
+    checks: CheckResult[],
+    readAt: Date,
+  ): void {
+    const pull = this.records.pullRequest(pullRequestId);
+    if (
+      !pull ||
+      pull.state !== 'merged' ||
+      pull.mergeCommitSha !== mergeCommitSha ||
+      pull.mergeCiState === null
+    ) {
+      return;
+    }
+    const stored = pull.checks ?? null;
+    if (
+      stored?.headSha === mergeCommitSha &&
+      Date.parse(stored.readAt) > readAt.getTime()
+    ) {
+      return;
+    }
+    const dto = checksDto(mergeCommitSha, checks, readAt);
+    this.records.setPullRequestChecks(pull.id, dto);
+    if (!sameChecks(stored, dto)) {
+      this.sessions.publishUpdate(pull.sessionId);
+    }
+  }
+
+  /**
+   * Re-reads the checks of a merge commit autoclose waits for, for a
+   * session someone looks at (the PR automation reads them less often).
+   * Errors other than the rate limit are logged.
+   */
+  private async readMergeCommit(pull: PullRequestRecord): Promise<void> {
+    const sha = pull.mergeCommitSha;
+    const repository = this.repositories.get(pull.repositoryId);
+    if (!sha || !repository || !isGitHubRepository(repository)) {
+      return;
+    }
+    const readAt = new Date();
+    try {
+      const checks = await this.feedback.checks(
+        {
+          githubRepositoryId: repository.githubRepositoryId,
+          fullName: `${repository.owner}/${repository.name}`,
+        },
+        sha,
+      );
+      if (!this.stopped) {
+        this.storeMergeCommit(pull.id, sha, checks, readAt);
+      }
+    } catch (error) {
+      if (error instanceof GitHubRateLimitError) {
+        this.pausedUntil = error.resetAt.getTime();
+        return;
+      }
+      this.logger.warn(
+        `Reading the checks of the merge commit of pull request ${pull.id} failed: ${errorText(error)}`,
+      );
+    }
+  }
+
+  /**
    * Reads a pull request's checks once requests stop coming for {@link
    * PullRequestChecksTiming.debounceMs} (at most {@link
    * PullRequestChecksTiming.maxWaitMs} after the first). The read is
@@ -484,6 +553,17 @@ export class PullRequestChecksService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       const session = this.records.get(sessionId);
+      if (viewed.has(sessionId)) {
+        // After a merge: the CI autoclose waits for.
+        for (const pull of session?.pullRequests ?? []) {
+          if (this.stopped || Date.now() < this.pausedUntil) {
+            return;
+          }
+          if (pull.state === 'merged' && pull.mergeCiState === 'waiting') {
+            await this.readMergeCommit(pull);
+          }
+        }
+      }
       if (!session?.pullRequests.some((pull) => pull.state === 'open')) {
         continue;
       }

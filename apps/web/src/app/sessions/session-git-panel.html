@@ -225,6 +225,8 @@
             [pull]="pull"
             [agent]="agent()"
           />
+          } @else if (pull.mergeCi) {
+          <app-merge-ci class="basis-full" [pull]="pull" />
           }
         </li>
         }
@@ -274,6 +276,9 @@
           class="basis-full type-body-small text-on-surface-variant empty:hidden"
           >{{ pull.createdBy === 'claude' ? 'by ' + agent() : '' }}</span
         >
+        @if (pull.mergeCi) {
+        <app-merge-ci class="basis-full" [pull]="pull" />
+        }
       </li>
       }
     </ul>

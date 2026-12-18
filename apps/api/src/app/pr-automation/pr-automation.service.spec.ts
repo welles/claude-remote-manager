@@ -16,6 +16,7 @@ import type {
   FakeReviewItem,
 } from '../github/testing/fake-github';
 import type { NotificationsService } from '../notifications/notifications.service';
+import { pullRequestDto } from '../sessions/pull-request-dto';
 import { SessionEventRepository } from '../sessions/session-event.repository';
 import { resultMessage, waitFor } from '../sessions/testing/fake-agent';
 import { ViewerPresence } from '../sessions/viewer-presence';
@@ -4210,6 +4211,78 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push origin HEAD`,
       expect(existsSync(clone)).toBe(false);
       expect(notifications.closed.at(-1)?.note).toContain('CI passed');
       expect(toldMessages()).toEqual([]);
+    });
+
+    it('shows the checks of the merge commit it waits for, also polled while viewed', async () => {
+      automation.onModuleDestroy();
+      const presence = new ViewerPresence();
+      const checksView = new PullRequestChecksService(
+        harness.sessions,
+        harness.repositoryRecords,
+        harness.service,
+        harness.sessionGit,
+        harness.github.service,
+        new PullRequestFeedback(harness.github.service, harness.github.http),
+        presence,
+        {
+          pollMs: 0,
+          staleMs: 60_000,
+          debounceMs: 5,
+          maxWaitMs: 50,
+          runningWindowMs: 60_000,
+          emptyWindowMs: 0,
+          headRetryMs: 5,
+          ciStartMs: 0,
+          ciSettleMs: 60_000,
+        },
+      );
+      checksView.onModuleInit();
+      createAutomation(checksView);
+      try {
+        const { session, pull } = await sessionWithPullRequest();
+        automation.updateAutoclose(session.id, { autoclose: true });
+        harness.github.checkRuns.set(mergeSha, [
+          run('in_progress'),
+          run('completed', 'success', 'build'),
+        ]);
+        merge(pull.number);
+
+        await automation.check(pull.id);
+        await waitFor(() => notifications.closed.length === 1);
+        await automation.poll();
+        expect(pullRequestDto(record(pull))).toMatchObject({
+          mergeCi: { commit: mergeSha, state: 'waiting' },
+          checks: {
+            headSha: mergeSha,
+            checks: [
+              { name: 'deploy', state: 'pending' },
+              { name: 'build', state: 'success' },
+            ],
+          },
+        });
+
+        // Viewed: re-read by the checks' own poll, without the automation.
+        harness.github.checkRuns.set(mergeSha, [
+          run('completed', 'failure'),
+          run('completed', 'success', 'build'),
+        ]);
+        presence.update({}, session.id, true);
+        const published: string[] = [];
+        const subscription = harness.service.updates$.subscribe((entry) =>
+          published.push(entry.id),
+        );
+        await checksView.poll();
+        subscription.unsubscribe();
+        expect(published).toContain(session.id);
+        expect(record(pull).checks?.checks[0]).toMatchObject({
+          name: 'deploy',
+          state: 'failure',
+        });
+        // Only the automation decides on the merge CI.
+        expect(record(pull).mergeCiState).toBe('waiting');
+      } finally {
+        checksView.onModuleDestroy();
+      }
     });
 
     it('waits for checks to show up for a while, then closes without them', async () => {
