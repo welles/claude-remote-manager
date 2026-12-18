@@ -26,7 +26,7 @@ export class SshKeyGitHubError extends Error {}
 export class SshKeyCommandError extends Error {}
 
 /** The message `gh` gives when it is not logged in. */
-const NOT_LOGGED_IN = /gh auth login|GH_TOKEN/;
+const NOT_LOGGED_IN = /gh auth login|GH_TOKEN|HTTP 401|Bad credentials/;
 /** gh's hint when the token lacks a scope for an API call. */
 const MISSING_KEY_SCOPE = /needs the "(admin|read|write):public_key" scope/;
 
@@ -138,11 +138,15 @@ export class SshKeys {
 
   async status(): Promise<SshKeyDto> {
     const publicKey = await this.readPublicKey();
-    const exists = publicKey !== null || (await this.isFile(this.privateKey));
+    const hasPrivateKey = await this.isFile(this.privateKey);
+    const exists = publicKey !== null || hasPrivateKey;
     let fingerprint: string | null = null;
     let onGitHub: boolean | null = null;
     let gitHubProblem: string | null = null;
-    if (publicKey) {
+    if (publicKey && !hasPrivateKey) {
+      fingerprint = await this.fingerprint().catch(() => null);
+      gitHubProblem = `${this.privateKey} is missing; this server cannot use the key`;
+    } else if (publicKey) {
       fingerprint = await this.fingerprint().catch(() => null);
       if (!this.gh) {
         gitHubProblem = 'GitHub is off';
@@ -226,6 +230,11 @@ export class SshKeys {
         (await this.isFile(this.privateKey))
           ? `${this.publicKeyPath} is missing (ssh-keygen -y -f ${this.privateKey} restores it)`
           : 'There is no SSH key yet',
+      );
+    }
+    if (!(await this.isFile(this.privateKey))) {
+      throw new SshKeyMissingError(
+        `${this.privateKey} is missing; this server cannot use the key`,
       );
     }
     const keys = await this.gitHubKeys();
