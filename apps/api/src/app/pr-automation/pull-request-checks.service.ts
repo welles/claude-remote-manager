@@ -565,12 +565,12 @@ export class PullRequestChecksService implements OnModuleInit, OnModuleDestroy {
       }
       const session = this.records.get(sessionId);
       if (viewed.has(sessionId)) {
-        // After a merge: the CI autoclose waits for.
+        // After a merge: the CI autoclose watches.
         for (const pull of session?.pullRequests ?? []) {
           if (this.stopped || Date.now() < this.pausedUntil) {
             return;
           }
-          if (pull.state === 'merged' && pull.mergeCiState === 'waiting') {
+          if (this.mergeDue(pull)) {
             await this.readMergeCommit(pull);
           }
         }
@@ -738,6 +738,42 @@ export class PullRequestChecksService implements OnModuleInit, OnModuleDestroy {
       // A wait for the PR automation ends when it looked (or timed out).
       this.sessions.setCiWait(pull.sessionId, pull.id, null);
     }
+  }
+
+  /**
+   * The checks of a merge commit autoclose watches should be read again
+   * for the view: while autoclose waits for them, or while some still run
+   * after it decided (a failure counts at once); like running checks of an
+   * open pull request within {@link PullRequestChecksTiming.runningWindowMs}
+   * of the first read (then after {@link PullRequestChecksTiming.staleMs}),
+   * and not when the PR automation read them within half a poll.
+   */
+  private mergeDue(pull: PullRequestRecord): boolean {
+    const sha = pull.mergeCommitSha;
+    if (pull.state !== 'merged' || !sha || pull.mergeCiState === null) {
+      return false;
+    }
+    const stored = pull.checks?.headSha === sha ? pull.checks : null;
+    const running =
+      stored?.checks.some((check) => check.state === 'pending') ?? false;
+    if (pull.mergeCiState !== 'waiting' && !running) {
+      return false;
+    }
+    if (!stored) {
+      return true;
+    }
+    const now = Date.now();
+    let first = this.firstRead.get(pull.id);
+    if (first?.headSha !== sha) {
+      first = { headSha: sha, at: now };
+      this.firstRead.set(pull.id, first);
+    }
+    const sinceRead = now - Date.parse(stored.readAt);
+    return (
+      (now - first.at < this.timing.runningWindowMs &&
+        sinceRead >= this.timing.pollMs / 2) ||
+      sinceRead >= this.timing.staleMs
+    );
   }
 
   /** The stored checks are not those of the current head commit. */
