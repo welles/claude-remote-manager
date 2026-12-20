@@ -93,6 +93,40 @@ describe('PermissionCard', () => {
     expect(answers).toEqual([{ decision: 'allow' }]);
   });
 
+  it('shows which secret Claude wants and why, and offers it for the session', async () => {
+    const element = await render(
+      permissionRequest({
+        toolName: 'mcp__crm__read_secret',
+        title: 'Claude wants to read the secret CF_TOKEN',
+        description: 'Purge the cache',
+        input: { name: 'CF_TOKEN', reason: 'Purge the cache' },
+        secretRead: {
+          name: 'CF_TOKEN',
+          description: 'Cloudflare zone',
+          reason: 'Purge the cache',
+        },
+        sessionAllow: {
+          rules: ['mcp__crm__read_secret(CF_TOKEN)'],
+          directories: [],
+          mode: null,
+        },
+      }),
+    );
+    expect(
+      element.querySelector('[data-testid="secret-read-name"]')?.textContent,
+    ).toBe('CF_TOKEN');
+    expect(element.textContent).toContain('Cloudflare zone');
+    expect(
+      element.querySelector('[data-testid="secret-read-reason"]')?.textContent,
+    ).toBe('Purge the cache');
+    expect(
+      element.querySelector('[data-testid="session-allow"]')?.textContent,
+    ).toContain('this secret again without asking');
+    expect(element.textContent).not.toContain('Input');
+    await click(element, 'allow-session');
+    expect(answers).toEqual([{ decision: 'allow', scope: 'session' }]);
+  });
+
   it('shows a file change as a diff instead of its raw text', async () => {
     const element = await render(
       permissionRequest({

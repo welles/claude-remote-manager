@@ -7,7 +7,7 @@ import { DESKTOP_CONFIG_VARIABLES } from '../desktop/desktop-config';
  *
  * Secrets are recognized two ways:
  * - by prefix: every variable starting with `CRM_SECRET_` is a secret. New
- *   secrets of the app (VAPID key, environment key, ...) must use this prefix; then a forgotten registration below
+ *   secrets of the app (VAPID key, secrets key, ...) must use this prefix; then a forgotten registration below
  *   still keeps them away from child processes;
  * - by name: {@link SECRET_VARIABLES} lists secrets whose names are given
  *   by others (e.g. Claude Code's own variables).
@@ -72,7 +72,7 @@ export const APP_CONFIG_VARIABLES: ReadonlySet<string> = new Set([
   'FILES_DIR',
   'WORKSPACE_DIR',
   'MEMORY_DIR',
-  'ENVIRONMENT_FILES_DIR',
+  'SECRET_FILES_DIR',
   'SESSION_PATH',
   'SESSION_IDLE_TIMEOUT_MINUTES',
   'SESSION_STALL_MINUTES',
@@ -102,7 +102,7 @@ export const APP_CONFIG_VARIABLES: ReadonlySet<string> = new Set([
   ...DESKTOP_CONFIG_VARIABLES,
   // Pointers to the app's secrets (the secrets themselves are filtered).
   'VAPID_PRIVATE_KEY_FILE',
-  'ENVIRONMENT_KEY_FILE',
+  'SECRETS_KEY_FILE',
   // Set by the image.
   'WEB_ROOT',
   'APP_VERSION',

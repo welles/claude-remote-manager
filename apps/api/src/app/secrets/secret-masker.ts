@@ -26,7 +26,7 @@ function masker(
   return Object.assign(<T>(value: T) => visit(value) as T, { longest, text });
 }
 
-/** Masks nothing (sessions without environment or secrets). */
+/** Masks nothing (sessions without secrets). */
 export const NO_MASKING: SecretMasker = masker(
   (value) => value,
   (text) => text,
@@ -96,7 +96,7 @@ function fileSecrets(content: string): string[] {
 }
 
 /**
- * The strings to mask for the secrets of an environment: each secret
+ * The strings to mask for secrets: each secret
  * variable's value, and for secret files what {@link fileSecrets} finds,
  * all of at least {@link MIN_MASKED_SECRET_LENGTH} characters (shorter
  * ones would mask ordinary text).

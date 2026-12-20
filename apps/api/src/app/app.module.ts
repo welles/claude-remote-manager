@@ -11,7 +11,7 @@ import { ConfigModule } from './config/config.module';
 import { DatabaseModule } from './db/database.module';
 import { SshModule } from './ssh/ssh.module';
 import { DesktopModule } from './desktop/desktop.module';
-import { EnvironmentsModule } from './environments/environments.module';
+import { SecretsModule } from './secrets/secrets.module';
 import { GitHubModule } from './github/github.module';
 import { HealthController } from './health/health.controller';
 import { LimitsModule } from './limits/limits.module';
@@ -43,7 +43,7 @@ const webFiles = new WebFiles(existsSync(webRoot) ? webRoot : null);
     DatabaseModule,
     SecurityModule,
     SettingsModule,
-    EnvironmentsModule,
+    SecretsModule,
     GitHubModule,
     LimitsModule,
     AccountsModule,

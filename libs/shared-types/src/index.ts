@@ -7,7 +7,7 @@ export * from './lib/commits';
 export * from './lib/desktop';
 export * from './lib/diffs';
 export * from './lib/engines';
-export * from './lib/environments';
+export * from './lib/secrets';
 export * from './lib/files';
 export * from './lib/github';
 export * from './lib/github-references';

@@ -44,6 +44,16 @@
 - Only files in your session's directories can be shown. HTML pages are shown sandboxed and
   cannot load anything from the network: keep them self-contained (inline CSS and scripts).
 
+## Secrets
+
+- Tokens, keys and credentials the user keeps for sessions are secrets: `list_secrets` names
+  them (with what they are for), `read_secret` (name, reason) asks the user for one. Allowed,
+  you get the path of a file that holds the value, never the value itself; use it from there
+  (e.g. `$(cat <path>)`). The file exists until your process ends; ask again then.
+- Ask only for secrets the task needs, and say why. Never print a value, put it into a command
+  line others can see in the conversation, or write it into files that may be committed or
+  shared. Denied: go on without it or ask the user how to proceed.
+
 ## Independent reviews
 
 - When a coherent work package is finished and checked locally (built, tested), and before you

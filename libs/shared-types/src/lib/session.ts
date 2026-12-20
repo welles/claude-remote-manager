@@ -1,5 +1,4 @@
 import type { AgentEngineId } from './engines';
-import type { SessionEnvironmentDto } from './environments';
 import type { MessageReferenceRequest } from './github-references';
 import type { PendingRequestSummary } from './pending-requests';
 import type { MergeQueueDto, PullRequestAutomationDto } from './pr-automation';
@@ -511,11 +510,6 @@ export interface SessionDto {
   /** Last error message, e.g. why the session failed. */
   lastError: string | null;
   /**
-   * Environment chosen when the session was created; `null` without (or
-   * after it was deleted). Absent from older servers.
-   */
-  environment?: SessionEnvironmentDto | null;
-  /**
    * Account the session works with (see `AccountDto`); `null`: the
    * default account. Absent from older servers.
    */
@@ -612,11 +606,6 @@ export interface CreateSessionRequest {
   newProject?: { name: string };
   /** Work in an empty scratch directory without repository. */
   scratch?: boolean;
-  /**
-   * Environment of the session (variables, files, instructions, setup
-   * script), fixed for its lifetime.
-   */
-  environmentId?: string;
   /** The agent engine; without it the default one (`DEFAULT_ENGINE`). */
   engine?: AgentEngineId;
   /** Account to work with; without it the default account (or the next

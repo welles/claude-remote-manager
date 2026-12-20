@@ -33,11 +33,9 @@ export const appRoutes: Route[] = [
       import('./repositories/repository-list').then((m) => m.RepositoryList),
   },
   {
-    path: 'environments',
+    path: 'secrets',
     loadComponent: () =>
-      import('./environments/environments-page').then(
-        (m) => m.EnvironmentsPage,
-      ),
+      import('./secrets/secrets-page').then((m) => m.SecretsPage),
   },
   {
     path: 'settings',

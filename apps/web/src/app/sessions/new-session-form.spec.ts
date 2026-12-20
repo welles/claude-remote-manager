@@ -10,12 +10,10 @@ import { provideRouter } from '@angular/router';
 import type {
   AccountDto,
   AgentEngineId,
-  EnvironmentDto,
   RepositoryDto,
   SessionDto,
 } from '@claude-remote-manager/shared-types';
 import { flushEngines } from '../engines/testing/engines';
-import { enginePresets } from '../environments/testing/environments';
 import { NewSessionForm, type RepositoryChoice } from './new-session-form';
 import { sessionDto } from './testing/session-dto';
 import { EditorDriver } from '../testing/editor';
@@ -67,8 +65,6 @@ interface FormInternals {
   canAddRepository(): boolean;
   setRegistering(key: number, busy: boolean): void;
   images: AttachmentDrafts;
-  environmentId(): string;
-  chooseEnvironment(id: string): void;
   touched: boolean;
   engine(): AgentEngineId;
   pickEngine(engine: AgentEngineId): void;
@@ -101,7 +97,6 @@ describe('NewSessionForm', () => {
 
   const render = async (
     repositories: RepositoryDto[],
-    environments: EnvironmentDto[] = [],
     {
       engines = ['claude-code'],
       accounts = mainAccountList().accounts,
@@ -136,7 +131,6 @@ describe('NewSessionForm', () => {
     http
       .expectOne('/api/repositories')
       .flush({ repositories, strayDirectories: [] });
-    http.expectOne('/api/environments').flush({ environments });
     await fixture.whenStable();
     const form = fixture.componentInstance as unknown as FormInternals;
     const element = fixture.nativeElement as HTMLElement;
@@ -398,115 +392,6 @@ describe('NewSessionForm', () => {
     ).toMatchObject({ accountId: 'a1' });
   });
 
-  it("names the environment's account as the preselected choice and leaves it to the server", async () => {
-    const { form, fixture, element } = await render(
-      [],
-      [
-        environment({
-          isDefault: true,
-          presets: enginePresets({ accountId: 'a1' }),
-        }),
-      ],
-      {
-        accounts: [
-          accountDto(),
-          accountDto({ id: 'a1', name: 'Work', isDefault: false, position: 1 }),
-        ],
-      },
-    );
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    const select = element.querySelector('[data-testid="account"]');
-    expect(select?.textContent).toContain('Environment (Work)');
-    form.prompt = 'Hi';
-    form.setMode('scratch');
-    form.create();
-    const body = http.expectOne({ method: 'POST', url: '/api/sessions' })
-      .request.body;
-    expect(body.environmentId).toBe('e1');
-    // The server prefers it, or passes it over while its limit is used up.
-    expect(body.accountId).toBeUndefined();
-  });
-
-  it('keeps an account picked before the default environment arrives', async () => {
-    const fixture = TestBed.createComponent(NewSessionForm);
-    fixture.detectChanges();
-    flushEngines(http, 'claude-code');
-    http.expectOne('/api/accounts').flush({
-      accounts: [
-        accountDto(),
-        accountDto({ id: 'a1', name: 'Work', isDefault: false, position: 1 }),
-      ],
-    });
-    http
-      .expectOne('/api/models')
-      .flush({ models: [], source: 'claude-code', updatedAt: null });
-    http
-      .expectOne('/api/repositories')
-      .flush({ repositories: [], strayDirectories: [] });
-    await fixture.whenStable();
-    fixture.detectChanges();
-    const element = fixture.nativeElement as HTMLElement;
-    const form = fixture.componentInstance as unknown as FormInternals;
-    // As the select does on a pick.
-    const select = fixture.debugElement.query(
-      (node) => node.attributes['data-testid'] === 'account',
-    );
-    select.triggerEventHandler('ngModelChange', 'main');
-    expect(element.querySelector('[data-testid="account"]')).not.toBeNull();
-    http.expectOne('/api/environments').flush({
-      environments: [
-        environment({
-          isDefault: true,
-          presets: enginePresets({ accountId: 'a1' }),
-        }),
-      ],
-    });
-    await fixture.whenStable();
-    expect(form.environmentId()).toBe('');
-    expect(form.accountId).toBe('main');
-  });
-
-  it("goes back to an environment's account when the environment is chosen", async () => {
-    const { form, fixture, element } = await render(
-      [],
-      [
-        environment({ id: 'e0', name: 'Plain', isDefault: true }),
-        environment({ presets: enginePresets({ accountId: 'a1' }) }),
-      ],
-      {
-        accounts: [
-          accountDto(),
-          accountDto({
-            id: 'a1',
-            name: 'Work',
-            isDefault: false,
-            position: 1,
-            loggedIn: false,
-          }),
-        ],
-      },
-    );
-    form.accountId = 'main';
-    form.chooseEnvironment('e1');
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(form.accountId).toBe('');
-    expect(
-      element.querySelector('[data-testid="account"]')?.textContent,
-    ).toContain('Environment (Claude; Work logged out)');
-    // Without a preset: the default again.
-    form.chooseEnvironment('e0');
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(
-      element.querySelector('[data-testid="account"]')?.textContent,
-    ).toContain('Default (Claude)');
-  });
-
   it('starts a scratch session without repository', async () => {
     const { form } = await render([repository('r1', 'acme/app')]);
     form.prompt = 'Quick question';
@@ -629,27 +514,6 @@ describe('NewSessionForm', () => {
         pending.flush({ message: 'x' }, { status: 404, statusText: 'x' }),
       );
   });
-  const environment = (
-    overrides: Partial<EnvironmentDto> = {},
-  ): EnvironmentDto => ({
-    id: 'e1',
-    name: 'Staging',
-    instructions: null,
-    setupScript: null,
-    presetEngine: null,
-    presets: enginePresets(),
-    model: null,
-    permissionMode: null,
-    repositories: [],
-    isDefault: false,
-    variables: [],
-    files: [],
-    sessions: [],
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-    ...overrides,
-  });
-
   it('does not offer accounts near their limit for new sessions', async () => {
     const { fixture, element } = await render([]);
     TestBed.inject(AccountsStore).accounts.set([
@@ -701,7 +565,7 @@ describe('NewSessionForm', () => {
       updatedAt: null,
     });
     const label = async (accounts: AccountDto[]) => {
-      const { form } = await render([], [], { accounts });
+      const { form } = await render([], { accounts });
       return (
         form as unknown as { automaticAccount(): { label: string } }
       ).automaticAccount().label;
@@ -747,41 +611,10 @@ describe('NewSessionForm', () => {
     });
   });
 
-  it("names the account that stands in for the environment's account near its limit", async () => {
-    const { fixture, element } = await render(
-      [],
-      [
-        environment({
-          isDefault: true,
-          presets: enginePresets({ accountId: 'a1' }),
-        }),
-      ],
-      {
-        accounts: [
-          accountDto(),
-          accountDto({
-            id: 'a1',
-            name: 'Work',
-            isDefault: false,
-            position: 1,
-            blockedForNewSessions: true,
-          }),
-        ],
-      },
-    );
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(
-      element.querySelector('[data-testid="account"]')?.textContent,
-    ).toContain('Environment (Claude; Work near limit)');
-  });
-
   it('marks the fields whose values differ from their defaults', async () => {
-    const { form, fixture, element } = await render(
-      [repository('r1', 'acme/app')],
-      [environment()],
-    );
+    const { form, fixture, element } = await render([
+      repository('r1', 'acme/app'),
+    ]);
     TestBed.inject(AccountsStore).accounts.set([
       accountDto(),
       accountDto({ id: 'a1', name: 'Work', isDefault: false, position: 1 }),
@@ -792,13 +625,7 @@ describe('NewSessionForm', () => {
       .flush({ defaultBranch: 'main', branches: ['main', 'release'] });
     fixture.detectChanges();
     const changed = () =>
-      [
-        'environment-select',
-        'branch-select',
-        'account',
-        'model',
-        'permission-mode',
-      ].filter((id) =>
+      ['branch-select', 'account', 'model', 'permission-mode'].filter((id) =>
         element
           .querySelector(`[data-testid="${id}"]`)
           ?.closest('mat-form-field')
@@ -806,14 +633,12 @@ describe('NewSessionForm', () => {
       );
     expect(changed()).toEqual([]);
 
-    form.chooseEnvironment('e1');
     form.chooseBaseBranch(0, 'release');
     form.accountId = 'a1';
     form.model = 'haiku';
     form.permissionMode = 'plan';
     fixture.detectChanges();
     expect(changed()).toEqual([
-      'environment-select',
       'branch-select',
       'account',
       'model',
@@ -821,111 +646,12 @@ describe('NewSessionForm', () => {
     ]);
 
     // Back to the defaults; the default branch picked by name is no change.
-    form.chooseEnvironment('');
     form.chooseBaseBranch(0, 'main');
     form.accountId = '';
     form.model = '';
     form.permissionMode = 'auto';
     fixture.detectChanges();
     expect(changed()).toEqual([]);
-  });
-
-  it('marks values an environment presets as changed, its account too', async () => {
-    const { form, fixture, element } = await render(
-      [repository('r1', 'acme/app')],
-      [
-        environment({
-          presets: enginePresets({
-            model: 'haiku',
-            permissionMode: 'plan',
-            accountId: 'a1',
-          }),
-        }),
-      ],
-    );
-    TestBed.inject(AccountsStore).accounts.set([
-      accountDto(),
-      accountDto({ id: 'a1', name: 'Work', isDefault: false, position: 1 }),
-    ]);
-    form.chooseEnvironment('e1');
-    fixture.detectChanges();
-    const marked = (id: string) =>
-      element
-        .querySelector(`[data-testid="${id}"]`)
-        ?.closest('mat-form-field')
-        ?.classList.contains('field-changed');
-    // The environment's account is left to the server, but still marked.
-    expect(form.accountId).toBe('');
-    expect(marked('account')).toBe(true);
-    expect(marked('model')).toBe(true);
-    expect(marked('permission-mode')).toBe(true);
-  });
-
-  it('preselects the default environment with its presets and sends it', async () => {
-    const { form, fixture, element } = await render(
-      [repository('r1', 'acme/app'), repository('r2', 'acme/lib')],
-      [
-        environment({ id: 'e0', name: 'Other' }),
-        environment({
-          isDefault: true,
-          presets: enginePresets({ model: 'haiku', permissionMode: 'plan' }),
-          repositories: [
-            { repositoryId: 'r2', baseBranch: 'release' },
-            { repositoryId: 'r1' },
-          ],
-        }),
-      ],
-    );
-    http
-      .expectOne('/api/repositories/r2/branches')
-      .flush({ defaultBranch: 'main', branches: ['main', 'release'] });
-    http
-      .expectOne('/api/repositories/r1/branches')
-      .flush({ defaultBranch: 'main', branches: ['main'] });
-    fixture.detectChanges();
-    expect(
-      element.querySelector('[data-testid="environment-select"]'),
-    ).not.toBeNull();
-    expect(form.environmentId()).toBe('e1');
-    expect(form.model).toBe('haiku');
-    expect(form.permissionMode).toBe('plan');
-    expect(plain(form.choices())).toEqual([
-      { repositoryId: 'r2', baseBranch: 'release' },
-      { repositoryId: 'r1', baseBranch: '' },
-    ]);
-    // Still editable.
-    form.permissionMode = 'auto';
-    form.prompt = 'Check the API';
-    form.create();
-    const request = http.expectOne({ method: 'POST', url: '/api/sessions' });
-    expect(request.request.body).toEqual({
-      prompt: 'Check the API',
-      model: 'haiku',
-      permissionMode: 'auto',
-      repositories: [
-        { repositoryId: 'r2', baseBranch: 'release' },
-        { repositoryId: 'r1' },
-      ],
-      environmentId: 'e1',
-    });
-    request.flush(sessionDto({ id: 'new', status: 'preparing' }));
-  });
-
-  it('starts without environment when None is chosen', async () => {
-    const { form } = await render(
-      [repository('r1', 'acme/app')],
-      [environment({ isDefault: true })],
-    );
-    form.chooseEnvironment('');
-    form.prompt = 'Go';
-    form.chooseRepository(0, 'r1');
-    http
-      .expectOne('/api/repositories/r1/branches')
-      .flush({ defaultBranch: 'main', branches: ['main'] });
-    form.create();
-    const request = http.expectOne({ method: 'POST', url: '/api/sessions' });
-    expect(request.request.body.environmentId).toBeUndefined();
-    request.flush(sessionDto({ id: 'new', status: 'preparing' }));
   });
 
   /** Starts the form and answers the model list; the rest is up to the test. */
@@ -942,64 +668,6 @@ describe('NewSessionForm', () => {
     const form = fixture.componentInstance as unknown as FormInternals;
     return { fixture, form };
   };
-
-  it('does not apply the default environment over choices the user made', async () => {
-    const { fixture, form } = start();
-    http.expectOne('/api/repositories').flush({
-      repositories: [
-        repository('r1', 'acme/app'),
-        repository('r2', 'acme/lib'),
-      ],
-      strayDirectories: [],
-    });
-    form.chooseRepository(0, 'r1');
-    http
-      .expectOne('/api/repositories/r1/branches')
-      .flush({ defaultBranch: 'main', branches: ['main'] });
-    http.expectOne('/api/environments').flush({
-      environments: [
-        environment({
-          isDefault: true,
-          presets: enginePresets({ model: 'haiku' }),
-          repositories: [{ repositoryId: 'r2' }],
-        }),
-      ],
-    });
-    await fixture.whenStable();
-    expect(form.touched).toBe(true);
-    expect(form.environmentId()).toBe('');
-    expect(form.model).toBe('');
-    expect(plain(form.choices())).toEqual([
-      { repositoryId: 'r1', baseBranch: '' },
-    ]);
-  });
-
-  it('drops preset repositories that are no longer registered', async () => {
-    const { fixture, form } = start();
-    http.expectOne('/api/environments').flush({
-      environments: [
-        environment({
-          isDefault: true,
-          repositories: [{ repositoryId: 'gone' }, { repositoryId: 'r1' }],
-        }),
-      ],
-    });
-    http
-      .expectOne('/api/repositories/gone/branches')
-      .flush({ message: 'x' }, { status: 404, statusText: 'x' });
-    http
-      .expectOne('/api/repositories/r1/branches')
-      .flush({ defaultBranch: 'main', branches: ['main'] });
-    expect(form.environmentId()).toBe('e1');
-    http.expectOne('/api/repositories').flush({
-      repositories: [repository('r1', 'acme/app')],
-      strayDirectories: [],
-    });
-    await fixture.whenStable();
-    expect(plain(form.choices())).toEqual([
-      { repositoryId: 'r1', baseBranch: '' },
-    ]);
-  });
 
   describe('with several engines', () => {
     const chatgpt = (overrides: Partial<AccountDto> = {}) =>
@@ -1045,7 +713,7 @@ describe('NewSessionForm', () => {
     });
 
     it('switches accounts, models and modes to the chosen engine', async () => {
-      const { form, fixture, element } = await render([], [], {
+      const { form, fixture, element } = await render([], {
         engines: ['claude-code', 'codex'],
         accounts: [
           accountDto(),
@@ -1112,7 +780,7 @@ describe('NewSessionForm', () => {
     });
 
     it('names Claude Code when it is chosen among several', async () => {
-      const { form } = await render([], [], {
+      const { form } = await render([], {
         engines: ['claude-code', 'codex'],
         accounts: [accountDto(), chatgpt()],
       });
@@ -1124,188 +792,8 @@ describe('NewSessionForm', () => {
       ).toMatchObject({ engine: 'claude-code', permissionMode: 'auto' });
     });
 
-    it("applies the environment's presets of the engine in use", async () => {
-      const { form } = await render(
-        [],
-        [
-          environment({
-            isDefault: true,
-            presets: enginePresets(
-              { model: 'haiku', permissionMode: 'plan' },
-              { model: 'gpt-5', permissionMode: 'on-request' },
-            ),
-          }),
-        ],
-        {
-          engines: ['claude-code', 'codex'],
-          accounts: [accountDto(), chatgpt()],
-        },
-      );
-      expect(form.engine()).toBe('claude-code');
-      expect(form.model).toBe('haiku');
-      expect(form.permissionMode).toBe('plan');
-
-      form.pickEngine('codex');
-      codexModels();
-      expect(form.model).toBe('gpt-5');
-      expect(form.permissionMode).toBe('on-request');
-
-      form.pickEngine('claude-code');
-      expect(form.model).toBe('haiku');
-      expect(form.permissionMode).toBe('plan');
-    });
-
-    it("preselects the environment's engine with its presets", async () => {
-      const { form } = await render(
-        [],
-        [
-          environment({
-            isDefault: true,
-            presetEngine: 'codex',
-            presets: enginePresets(
-              { model: 'haiku' },
-              { permissionMode: 'never' },
-            ),
-          }),
-        ],
-        {
-          engines: ['claude-code', 'codex'],
-          accounts: [accountDto(), chatgpt()],
-        },
-      );
-      codexModels();
-      expect(form.engine()).toBe('codex');
-      expect(form.model).toBe('');
-      expect(form.permissionMode).toBe('never');
-      form.prompt = 'Hi';
-      form.setMode('scratch');
-      form.create();
-      expect(
-        http.expectOne({ method: 'POST', url: '/api/sessions' }).request.body,
-      ).toMatchObject({
-        engine: 'codex',
-        permissionMode: 'never',
-        environmentId: 'e1',
-      });
-    });
-
-    it('keeps the engine the user picked and ignores engines the server lacks', async () => {
-      const { form } = await render([], [], {
-        engines: ['claude-code', 'codex'],
-        accounts: [accountDto(), chatgpt()],
-      });
-      form.pickEngine('codex');
-      codexModels();
-      // Picked by the user: an environment's engine does not change it.
-      (
-        form as unknown as { environments: { set(v: EnvironmentDto[]): void } }
-      ).environments.set([
-        environment({
-          presetEngine: 'claude-code',
-          presets: enginePresets({ model: 'haiku' }, { model: 'gpt-5' }),
-        }),
-      ]);
-      form.chooseEnvironment('e1');
-      expect(form.engine()).toBe('codex');
-      expect(form.model).toBe('gpt-5');
-    });
-
-    it('goes back to the default engine when the next environment has none', async () => {
-      const { form } = await render(
-        [],
-        [
-          environment({
-            isDefault: true,
-            presetEngine: 'codex',
-            presets: enginePresets({}, { model: 'gpt-5' }),
-          }),
-          environment({
-            id: 'e2',
-            name: 'Plain',
-            presets: enginePresets({ model: 'haiku' }),
-          }),
-        ],
-        {
-          engines: ['claude-code', 'codex'],
-          accounts: [accountDto(), chatgpt()],
-        },
-      );
-      codexModels();
-      expect(form.engine()).toBe('codex');
-      expect(form.model).toBe('gpt-5');
-      form.chooseEnvironment('e2');
-      expect(form.engine()).toBe('claude-code');
-      expect(form.model).toBe('haiku');
-      expect(form.permissionMode).toBe('auto');
-    });
-
-    /** Loads everything but the engines, with a default environment for Codex. */
-    const startWithoutEngines = async () => {
-      const fixture = TestBed.createComponent(NewSessionForm);
-      fixture.detectChanges();
-      http
-        .expectOne('/api/accounts')
-        .flush({ accounts: [accountDto(), chatgpt()] });
-      http
-        .expectOne('/api/models')
-        .flush({ models: [], source: 'claude-code', updatedAt: null });
-      http
-        .expectOne('/api/repositories')
-        .flush({ repositories: [], strayDirectories: [] });
-      http.expectOne('/api/environments').flush({
-        environments: [
-          environment({
-            isDefault: true,
-            presetEngine: 'codex',
-            presets: enginePresets({}, { permissionMode: 'never' }),
-          }),
-        ],
-      });
-      await fixture.whenStable();
-      const form = fixture.componentInstance as unknown as FormInternals;
-      // Not known yet: Claude Code meanwhile.
-      expect(form.engine()).toBe('claude-code');
-      return { fixture, form };
-    };
-
-    it("switches to the environment's engine once the engines are known", async () => {
-      const { fixture, form } = await startWithoutEngines();
-      flushEngines(http, 'claude-code', 'codex');
-      fixture.detectChanges();
-      await fixture.whenStable();
-      codexModels();
-      expect(form.engine()).toBe('codex');
-      expect(form.permissionMode).toBe('never');
-    });
-
-    it('does not switch the engine late over changes the user made', async () => {
-      const { fixture, form } = await startWithoutEngines();
-      form.permissionMode = 'default';
-      form.touched = true;
-      flushEngines(http, 'claude-code', 'codex');
-      fixture.detectChanges();
-      await fixture.whenStable();
-      expect(form.engine()).toBe('claude-code');
-      expect(form.permissionMode).toBe('default');
-    });
-
-    it('stays with Claude Code when the server has no Codex', async () => {
-      const { form } = await render(
-        [],
-        [
-          environment({
-            isDefault: true,
-            presetEngine: 'codex',
-            presets: enginePresets({ model: 'haiku' }, { model: 'gpt-5' }),
-          }),
-        ],
-      );
-      expect(form.engine()).toBe('claude-code');
-      expect(form.model).toBe('haiku');
-    });
-
     it('points to the settings while the engine has no account', async () => {
-      const { form, fixture, element } = await render([], [], {
+      const { form, fixture, element } = await render([], {
         engines: ['claude-code', 'codex'],
       });
       form.prompt = 'Hi';

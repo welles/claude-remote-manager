@@ -52,7 +52,6 @@ import {
   type ReviewThreadReplyCall,
   type BackgroundTaskDto,
   type SessionDto,
-  type SessionEnvironmentDto,
   type SessionEvent,
   type SessionDirectoryDto,
   type SessionEventInput,
@@ -108,6 +107,10 @@ import {
   SET_WAITING_STATE_TOOL_NAME,
   REQUEST_REVIEW_TOOL,
   REQUEST_REVIEW_TOOL_NAME,
+  LIST_SECRETS_TOOL,
+  LIST_SECRETS_TOOL_NAME,
+  READ_SECRET_TOOL,
+  READ_SECRET_TOOL_NAME,
 } from './app-tools';
 import type { AgentTool } from '../agent/agent-runner';
 import { zeroTurnMessages } from '../agent/sdk-agent-runner';
@@ -176,12 +179,12 @@ import {
   type SessionRecord,
 } from './session.repository';
 import type { LimitWait } from '../db/schema';
-import { EnvironmentsService } from '../environments/environments.service';
+import { SecretsService } from '../secrets/secrets.service';
 import {
   NO_MASKING,
   StreamMasker,
   type SecretMasker,
-} from '../environments/secret-masker';
+} from '../secrets/secret-masker';
 import { EMPTY_USAGE, UsageRepository } from './usage.repository';
 import { sumUsage, UsageTracker } from './usage-tracker';
 
@@ -411,11 +414,6 @@ interface LiveSession {
   consuming: Promise<void> | null;
   /** Stops the preparation of a repository being added (ending the session). */
   addition: AbortController | null;
-  /**
-   * Masks the secrets of the session's environment in its events; read on
-   * first use and again for each process (see {@link SessionsService.maskFor}).
-   */
-  mask?: SecretMasker;
   /** Streamed text held back until it cannot be part of a secret. */
   stream: StreamMasker;
   /**
@@ -800,7 +798,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     @Optional()
     private readonly slashCommands?: SlashCommandsService,
     @Optional()
-    private readonly environments?: EnvironmentsService,
+    private readonly secrets?: SecretsService,
     @Optional()
     private readonly runningDirectories: RunningDirectories = new RunningDirectories(),
     // Without it every session uses the main account.
@@ -907,34 +905,21 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     return this.engines?.runner(record.engine) ?? this.runner;
   }
 
-  private environmentOf(record: SessionRecord): SessionEnvironmentDto | null {
-    const summary = this.environments?.summary(record.environmentId);
-    return summary
-      ? { ...summary, setupStatus: record.environmentSetupStatus }
-      : null;
-  }
-
   /**
-   * The masker of a session's environment secrets, cached on the live
-   * session. If the secrets cannot be read (e.g. the key changed), events
-   * are not stopped: the error is logged and nothing is masked.
+   * The masker of the secrets a session received (cached by the secrets
+   * service while they are unchanged). If the secrets cannot be read (e.g.
+   * the key changed), events are not stopped: the error is logged and
+   * nothing is masked.
    */
-  private maskFor(live: LiveSession): SecretMasker {
-    if (!live.mask) {
-      const record = this.sessions.get(live.id);
-      try {
-        live.mask =
-          this.environments?.masker(record?.environmentId ?? null) ??
-          NO_MASKING;
-      } catch (error) {
-        this.logger.warn(
-          `Could not read the environment secrets of ${live.id}: ${String(error)}`,
-        );
-        // Not kept: the next event tries again (e.g. after the key was fixed).
-        return NO_MASKING;
-      }
+  private maskFor(live: Pick<LiveSession, 'id'>): SecretMasker {
+    try {
+      return this.secrets?.masker(live.id) ?? NO_MASKING;
+    } catch (error) {
+      this.logger.warn(
+        `Could not read the secrets of ${live.id}: ${String(error)}`,
+      );
+      return NO_MASKING;
     }
-    return live.mask;
   }
 
   /**
@@ -1165,9 +1150,6 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     if (model && !MODEL_PATTERN.test(model)) {
       throw new BadRequestException('model is not a valid model name');
     }
-    const environment = this.environments
-      ? this.environments.requireForSession(body['environmentId'])
-      : null;
     const engine =
       optionalEnum(body, 'engine', AGENT_ENGINES) ?? DEFAULT_ENGINE;
     if (this.engines && !this.engines.has(engine)) {
@@ -1180,11 +1162,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       ENGINE_DEFAULT_PERMISSION_MODE[engine];
     const provider = ENGINE_PROVIDERS[engine];
     const requestedAccount = optionalString(body, 'accountId');
-    const presetAccount = environment
-      ? (this.environments?.presetAccount(environment, engine) ?? null)
-      : null;
     let accountId = this.accounts
-      ? this.accounts.forNewSession(requestedAccount, provider, presetAccount)
+      ? this.accounts.forNewSession(requestedAccount, provider)
       : null;
 
     this.attachmentStore(attachmentIds).check(attachmentIds);
@@ -1197,11 +1176,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       if (requestedAccount !== undefined) {
         throw new ConflictException('The account was removed meanwhile');
       }
-      accountId = this.accounts.forNewSession(
-        undefined,
-        provider,
-        presetAccount,
-      );
+      accountId = this.accounts.forNewSession(undefined, provider);
     }
     let record: SessionRecord;
     try {
@@ -1216,8 +1191,6 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         slug: plan.slug,
         pendingMessage: message,
         directories: plan.directories,
-        environmentId: environment?.id ?? null,
-        environmentSetupStatus: environment?.setupScript ? 'pending' : 'none',
         accountId,
         engine,
       });
@@ -2453,8 +2426,6 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       const images = this.attachments?.forSession(record.id) ?? new Map();
       const contexts = this.contexts?.forSession(record.id) ?? new Map();
       const times = this.messageTimes?.forSession(record.id) ?? new Map();
-      // Freshly, with the environment's current secrets.
-      live.mask = undefined;
       const mask = this.maskFor(live);
       const extras = (event: SessionEventInput) =>
         maskEvent(mask, withContext(withAttachments(event, images), contexts));
@@ -2556,8 +2527,6 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   ): void {
     const preparation = new AbortController();
     live.preparation = preparation;
-    // The scripts get the environment's current secrets: mask those.
-    live.mask = undefined;
     this.track(live, async () => {
       let outcome: SetupOutcome;
       try {
@@ -2644,8 +2613,6 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     live.reportedMode = null;
     live.limitHit = false;
     live.rejectedWindow = null;
-    // A changed secret is masked from this process on.
-    live.mask = undefined;
     // In use from now on: by the account it will pick (see `pickId`); a
     // provider without accounts fails below, in the try.
     live.accountId =
@@ -2726,6 +2693,10 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
             SWITCH_DIRECTORY_TOOL_NAME,
             // Starts only a read-only reviewer, as the review mode allows.
             ...(offersReview ? [REQUEST_REVIEW_TOOL_NAME] : []),
+            // Names only; read_secret asks the user in its handler.
+            ...(this.secrets
+              ? [LIST_SECRETS_TOOL_NAME, READ_SECRET_TOOL_NAME]
+              : []),
           ],
           env: { ...SESSION_ENV, ...extras.env },
           tools: [
@@ -2740,6 +2711,12 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
             ...(offersBranches ? [this.addBranchTool(live)] : []),
             this.switchDirectoryTool(live),
             ...(offersReview ? [this.requestReviewTool(live)] : []),
+            ...(this.secrets
+              ? [
+                  this.listSecretsTool(this.secrets),
+                  this.readSecretTool(live, this.secrets),
+                ]
+              : []),
           ].filter((tool) => allTools || !tool.unavailable),
           usageBaseline: recordedUsage,
           sessionAllows: allowed.rules,
@@ -3212,14 +3189,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       // Masked as the live log would (e.g. commit messages Claude wrote).
-      let mask = NO_MASKING;
-      try {
-        mask = this.environments?.masker(record.environmentId) ?? NO_MASKING;
-      } catch (error) {
-        this.logger.warn(
-          `Could not read the environment secrets of ${sessionId}: ${String(error)}`,
-        );
-      }
+      const mask = this.maskFor({ id: sessionId });
       this.storedEvents.add(sessionId, maskEvent(mask, event), {
         uuid: null,
         userId: null,
@@ -4128,7 +4098,6 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       });
       let outcome: AdditionOutcome;
       try {
-        live.mask = undefined;
         outcome = await this.workspaces.prepareAddition(
           live.id,
           directory.position,
@@ -4446,6 +4415,166 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           this.changeTitle(live.id, title, 'claude');
         }
         return { text: `The session is titled "${title}".` };
+      },
+    };
+  }
+
+  /**
+   * The tool `list_secrets`: the names and descriptions of the secrets,
+   * never their values. No approval.
+   */
+  private listSecretsTool(secrets: SecretsService): AgentTool {
+    return {
+      name: LIST_SECRETS_TOOL,
+      description:
+        'List the secrets the user keeps for sessions (API tokens, keys, credentials): their ' +
+        'names and descriptions, never their values. To use one, call read_secret with its ' +
+        'name; the user has to allow it.',
+      readOnly: true,
+      inputSchema: () => ({}),
+      handler: async () => {
+        const list = secrets.summaries();
+        if (list.length === 0) {
+          return {
+            text: 'There are no secrets. The user can add them on the Secrets page of the session manager.',
+          };
+        }
+        return {
+          text: list
+            .map(
+              (secret) =>
+                `- ${secret.name}${secret.description ? `: ${secret.description}` : ''}`,
+            )
+            .join('\n'),
+        };
+      },
+    };
+  }
+
+  /**
+   * The tool `read_secret`: asks the user (in every permission mode and
+   * engine, also during Autofix runs: the handler waits for the answer
+   * itself), then writes the value into a file of the session's own and
+   * returns only its path, so the value does not enter Claude's context.
+   * Once the user allowed a secret for the session, it is given unasked.
+   */
+  private readSecretTool(
+    live: LiveSession,
+    secrets: SecretsService,
+  ): AgentTool {
+    return {
+      name: READ_SECRET_TOOL,
+      description:
+        'Get one of the secrets list_secrets names, as a file: the user is asked to allow it ' +
+        '(once, or for the rest of the session), then the result gives the path of a file ' +
+        '(readable only by you) that holds the value, never the value itself. Use it from ' +
+        'there, e.g. `curl -H "Authorization: Bearer $(cat <path>)"` or ' +
+        '`export NAME="$(cat <path>)"`. Never print the value, and never write it into ' +
+        'files that may be committed or shared. The file exists until this process ends; ' +
+        'ask again when it is gone. Ask only for secrets the task needs.',
+      inputSchema: (z) => ({
+        name: z
+          .string()
+          .min(1)
+          .max(200)
+          .describe('Name of the secret, as list_secrets gives it'),
+        reason: z
+          .string()
+          .min(1)
+          .max(1000)
+          .describe('What you need it for; shown to the user with the request'),
+      }),
+      handler: async (input, context) => {
+        const name = String(input['name']).trim();
+        const reason = String(input['reason'] ?? '').trim() || null;
+        const row = secrets.byName(name);
+        if (!row) {
+          return {
+            isError: true,
+            text: `There is no secret named ${name}; list_secrets names the secrets there are.`,
+          };
+        }
+        let forSession = secrets.allowedForSession(live.id, row.id);
+        if (!forSession) {
+          const toolUseId = context.toolUseId ?? randomUUID();
+          const decision = await this.approver.decide({
+            sessionId: live.id,
+            toolName: READ_SECRET_TOOL_NAME,
+            input: { name, reason },
+            gitPushes: [],
+            pullRequest: null,
+            secretRead: {
+              name: row.name,
+              description: row.description,
+              reason,
+            },
+            toolUseId,
+            title: `Claude wants to read the secret ${row.name}`,
+            description: reason,
+            displayName: 'Read secret',
+            decisionReason: null,
+            blockedPath: null,
+            agentId: null,
+            mcpServer: { name: APP_MCP_SERVER, source: 'sdk' },
+            suggestions: [
+              {
+                type: 'addRules',
+                rules: [
+                  { toolName: READ_SECRET_TOOL_NAME, ruleContent: row.name },
+                ],
+                behavior: 'allow',
+                destination: 'session',
+              },
+            ],
+            suppressAlwaysAllow: false,
+            // Cancelled with the session's other requests (interrupt, end,
+            // process exit).
+            signal: new AbortController().signal,
+            onRequest: (event) => {
+              this.append(live, event);
+              this.publishStatus(live);
+            },
+            onResolve: (event) => {
+              this.append(live, event);
+              this.publishStatus(live);
+            },
+          });
+          if (decision.behavior === 'deny') {
+            if (decision.interrupt && live.run) {
+              live.interruptRequested ??= 'denied';
+            }
+            return {
+              isError: true,
+              text: `The secret ${row.name} was not given: ${decision.message}`,
+            };
+          }
+          forSession = decision.resolution.scope === 'session';
+        }
+        // The secret may have been changed or removed while the user decided.
+        const current = secrets.byName(name);
+        if (!current) {
+          return {
+            isError: true,
+            text: `The secret ${name} was removed meanwhile.`,
+          };
+        }
+        let path: string;
+        try {
+          path = await secrets.provide(live.id, current, forSession);
+        } catch (error) {
+          return {
+            isError: true,
+            text: `The secret ${name} could not be given: ${errorMessage(error)}`,
+          };
+        }
+        return {
+          text:
+            `The secret ${current.name} is in the file ${path} (readable only by you; it exists until this process ends).` +
+            (forSession
+              ? ' The user allowed it for the rest of the session: asking again does not ask them.'
+              : '') +
+            ' Use it from the file; never print its content or copy it into files that may be committed or shared.',
+        };
       },
     };
   }
@@ -4874,7 +5003,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     live.reportedMode = null;
     this.approver.cancelSession(live.id, 'process_exit');
     this.withdrawQueue(live, QUEUE_WITHDRAWN.failed);
-    // Claude Code's stderr may hold the environment's secrets.
+    // Claude Code's stderr may hold secrets the session received.
     const message = this.maskFor(live).text(errorMessage(error, run));
     this.logger.error(`Session ${live.id} failed: ${message}`);
     this.append(live, { type: 'error', message });
@@ -6237,7 +6366,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const known = new Map(live.runningTasks.map((task) => [task.id, task]));
     const ids = new Set(tasks.map((task) => task.id));
     const now = new Date().toISOString();
-    // A command's description can hold a secret of the environment.
+    // A command's description can hold a secret the session received.
     const mask = this.maskFor(live);
     const next = tasks.map(
       (task): BackgroundTaskDto => ({
@@ -6467,7 +6596,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       raw?: boolean;
     } = {},
   ): SessionEvent | undefined {
-    // Secrets of the environment never reach the log, the database, the
+    // Secrets the session received never reach the log, the database, the
     // clients or the hooks (notifications, search).
     const mask = this.maskFor(live);
     let input = raw ? unmasked : maskEvent(mask, unmasked);
@@ -6837,7 +6966,6 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       autoclose: record.autoclose,
       previews: this.previews?.forSession(record.id) ?? [],
       archivedAt: record.archivedAt?.toISOString() ?? null,
-      environment: this.environmentOf(record),
       review: {
         mode: record.reviewMode,
         engine: record.reviewEngine ?? null,

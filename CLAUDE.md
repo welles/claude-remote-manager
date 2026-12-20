@@ -51,7 +51,7 @@ Instructions for Claude sessions working on this repository. What the app is and
 - Since 2026-12-17 there is no NixOS module or Nix package any more (back from the devbox to
   a container); see the specification's "Container auf dem Heimserver".
 
-## State (2026-12-17)
+## State (2026-12-20)
 
 - Specification steps 1–11 are done and deployed; since then: `auto` and `bypassPermissions`
   modes, sessions without sandbox, `/` autocomplete for slash commands, the file browser;
@@ -74,6 +74,9 @@ Instructions for Claude sessions working on this repository. What the app is and
   through the bridge with `CHROME_BRIDGE=on`, no Desktop page there).
 - Since 2026-12-18: setup entirely in the web UI (GitHub login with `gh auth login --web` and
   `gh auth setup-git`, the SSH key: create, show, add to GitHub).
+- Since 2026-12-20: environments are removed; secrets instead (page Secrets, app tools
+  `list_secrets` and `read_secret`, which asks the owner every time or once for the session and
+  gives the value as a file).
 - Deferred by the owner: **Rewind** (undo a turn with its file changes).
 - Open: previews of dev servers are built but off (no preview domain yet; a
   wildcard two labels below the app's domain needs Cloudflare's Advanced Certificate, or a

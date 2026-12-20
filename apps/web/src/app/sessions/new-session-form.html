@@ -137,7 +137,6 @@
           [repositories]="repositories()"
           [value]="choice.repositoryId"
           [taken]="chosenIds()"
-          (picking)="touched = true"
           (busy)="setRegistering(choice.key, $event)"
           (chosen)="pickRepository(index, $event)"
           data-testid="repository-select"
@@ -200,25 +199,7 @@
     class="mt-3 grid grid-cols-1 items-start gap-3 sm:grid-cols-2 sm:[&>*:last-child:nth-child(odd)]:col-span-2"
     data-testid="session-settings"
   >
-    @if (environments().length > 0) {
-    <mat-form-field
-      appearance="outline"
-      [class.field-changed]="environmentId() !== ''"
-      subscriptSizing="dynamic"
-    >
-      <mat-label>Environment</mat-label>
-      <mat-select
-        [value]="environmentId()"
-        (selectionChange)="pickEnvironment($event.value)"
-        data-testid="environment-select"
-      >
-        <mat-option value="">None</mat-option>
-        @for (environment of environments(); track environment.id) {
-        <mat-option [value]="environment.id">{{ environment.name }}</mat-option>
-        }
-      </mat-select>
-    </mat-form-field>
-    } @if (enginesStore.several()) {
+    @if (enginesStore.several()) {
     <mat-form-field
       appearance="outline"
       [class.field-changed]="engine() !== defaultEngine"
@@ -245,16 +226,11 @@
       <mat-select
         name="accountId"
         [(ngModel)]="accountId"
-        (ngModelChange)="touched = true"
         data-testid="account"
       >
         <mat-option
           value=""
-          [title]="
-            automaticAccount().environment
-              ? 'The environment\'s account, or the next one in order while it is logged out or near its limit'
-              : 'The default account, or the next one in order while it is logged out or near its limit'
-          "
+          title="The default account, or the next one in order while it is logged out or near its limit"
           >{{ automaticAccount().label }}</mat-option
         >
         @for (account of accounts(); track account.id) {
@@ -279,12 +255,7 @@
       subscriptSizing="dynamic"
     >
       <mat-label>Model</mat-label>
-      <mat-select
-        name="model"
-        [(ngModel)]="model"
-        (ngModelChange)="touched = true"
-        data-testid="model"
-      >
+      <mat-select name="model" [(ngModel)]="model" data-testid="model">
         @for (option of modelOptions(); track option.value) {
         <mat-option [value]="option.value" [title]="option.description"
           >{{ option.label }}</mat-option
@@ -301,7 +272,6 @@
       <mat-select
         name="permissionMode"
         [(ngModel)]="permissionMode"
-        (ngModelChange)="touched = true"
         data-testid="permission-mode"
       >
         @for (option of modeOptions(); track option.value) {

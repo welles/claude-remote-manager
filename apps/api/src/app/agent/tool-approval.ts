@@ -13,6 +13,7 @@ import type {
   PullRequestMergeCall,
   RepositoryAdditionCall,
   ReviewThreadReplyCall,
+  SecretReadCall,
 } from '@claude-remote-manager/shared-types';
 
 /** A `permission.request` event before the log assigns `seq` and `at`. */
@@ -57,6 +58,8 @@ export interface ToolApprovalRequest {
   repositoryAddition?: RepositoryAdditionCall | null;
   /** For file changes: the change it would make. */
   diff?: FileDiff | null;
+  /** For the app's `read_secret` tool: the secret and why. */
+  secretRead?: SecretReadCall | null;
   /** The agent's suggestions for not asking again. */
   suggestions: AgentPermissionUpdate[];
   /** Claude Code says not to offer "don't ask again" for this request. */

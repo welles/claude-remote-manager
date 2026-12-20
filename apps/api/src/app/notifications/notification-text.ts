@@ -127,6 +127,16 @@ export function approvalSummary(
       ),
     };
   }
+  if (request.secretRead) {
+    const secret = request.secretRead;
+    return {
+      action: 'Read a secret',
+      detail: shorten(
+        `${secret.name}${secret.reason ? `: ${secret.reason.replace(/\s+/g, ' ').trim()}` : ''}`,
+        DETAIL_LENGTH,
+      ),
+    };
+  }
   if (request.repositoryAddition) {
     const addition = request.repositoryAddition;
     const from =

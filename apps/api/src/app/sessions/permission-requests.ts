@@ -182,6 +182,7 @@ export function describeRequest(
     questions: kind === 'question' ? parseQuestions(request.input) : null,
     plan: kind === 'plan' ? planText(request.input) : null,
     diff: request.diff ?? null,
+    secretRead: request.secretRead ?? null,
   };
 }
 

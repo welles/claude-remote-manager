@@ -114,6 +114,8 @@ describe('session integrations (tools, memory, pushes)', () => {
       'add_repository',
       'add_branch',
       'switch_directory',
+      'list_secrets',
+      'read_secret',
     ]);
     // Showing a file, setting the title and the waiting state, and asking
     // for the owner's decision (it only pauses automerge) never ask.
@@ -157,6 +159,8 @@ describe('session integrations (tools, memory, pushes)', () => {
       'add_repository',
       'add_branch',
       'switch_directory',
+      'list_secrets',
+      'read_secret',
     ]);
   });
 

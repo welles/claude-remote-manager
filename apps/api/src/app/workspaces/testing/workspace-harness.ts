@@ -1,6 +1,6 @@
-import { EnvironmentFiles } from '../../environments/environment-files';
-import { EnvironmentsService } from '../../environments/environments.service';
-import { SecretCipher } from '../../environments/secret-cipher';
+import { SecretCipher } from '../../secrets/secret-cipher';
+import { SecretFiles } from '../../secrets/secret-files';
+import { SecretsService } from '../../secrets/secrets.service';
 import { SessionFileAccess } from '../../files/session-file-access';
 import { ShownFilesService } from '../../shown-files/shown-files.service';
 import { randomUUID } from 'node:crypto';
@@ -99,12 +99,11 @@ export class WorkspaceHarness {
   });
   readonly settings = new SettingsService(this.config);
   readonly approver = new RecordingApprover();
-  readonly environments = new EnvironmentsService(
+  readonly secretFiles = new SecretFiles(this.config.secretFilesDir);
+  readonly secrets = new SecretsService(
     this.db,
-    new SecretCipher(this.config.environmentKeyFile, undefined),
-  );
-  readonly environmentFiles = new EnvironmentFiles(
-    this.config.environmentFilesDir,
+    new SecretCipher(this.config.secretsKeyFile, undefined),
+    this.secretFiles,
   );
   /** Hooks for the PR automation (set by its tests). */
   readonly hooks = new SessionAutomationHooks();
@@ -133,8 +132,6 @@ export class WorkspaceHarness {
       this.git,
       new SetupScriptRunner(),
       this.settings,
-      this.environments,
-      this.environmentFiles,
     );
     this.additions = new RepositoryAdditions(this.repositories);
     this.sessionGit = new SessionGitService(
@@ -157,8 +154,7 @@ export class WorkspaceHarness {
       this.shownFiles,
       undefined,
       this.hooks,
-      this.environments,
-      this.environmentFiles,
+      this.secretFiles,
     );
     this.service = new SessionsService(
       this.config,
@@ -180,7 +176,7 @@ export class WorkspaceHarness {
       undefined,
       this.additions,
       undefined,
-      this.environments,
+      this.secrets,
       undefined,
       undefined,
       undefined,
