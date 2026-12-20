@@ -16,6 +16,8 @@ interface ProcessFiles {
   /** Created (once) when the first secret is written. */
   ready: Promise<void> | null;
   names: Set<string>;
+  /** The process ended: nothing more is written there. */
+  closed: boolean;
 }
 
 /**
@@ -55,6 +57,7 @@ export class SecretFiles {
         dir: join(this.root, `${sessionId}-${randomUUID()}`),
         ready: null,
         names: new Set(),
+        closed: false,
       };
       this.current.set(sessionId, files);
     }
@@ -66,6 +69,9 @@ export class SecretFiles {
       throw error;
     });
     await current.ready;
+    if (current.closed) {
+      throw new Error('The process of the session ended meanwhile');
+    }
     files.names.add(name);
     const path = join(dir, name);
     const temporary = join(dir, `.${name}.${randomUUID()}`);
@@ -75,6 +81,12 @@ export class SecretFiles {
     } catch (error) {
       await rm(temporary, { force: true });
       throw error;
+    }
+    if (current.closed) {
+      // Removed while it was written: not left behind.
+      await rm(path, { force: true });
+      await rmdir(dir).catch(() => undefined);
+      throw new Error('The process of the session ended meanwhile');
     }
     return path;
   }
@@ -86,6 +98,7 @@ export class SecretFiles {
       return;
     }
     this.current.delete(sessionId);
+    files.closed = true;
     await files.ready?.catch(() => undefined);
     for (const name of files.names) {
       await rm(join(files.dir, name), { force: true });
