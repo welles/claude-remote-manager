@@ -21,14 +21,14 @@ export function parseKey(text: string): Buffer {
     : Buffer.from(trimmed, 'base64');
   if (key.length !== KEY_BYTES) {
     throw new Error(
-      'The key of the environments must be 32 bytes, as Base64 or hex',
+      'The key of the secrets must be 32 bytes, as Base64 or hex',
     );
   }
   return key;
 }
 
 /**
- * Encrypts the secrets of environments with AES-256-GCM, bound to the
+ * Encrypts secrets with AES-256-GCM, bound to the
  * entry they belong to (its ID as additional data), so a value cannot be
  * moved to another entry in the database. The key comes from the secret
  * variable, else from the key file, which is created (`0600`) if missing.

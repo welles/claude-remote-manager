@@ -11,7 +11,7 @@ describe('SecretCipher', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it('creates a private key file on first use and round-trips', () => {
-    const file = join(dir, 'db', 'environment.key');
+    const file = join(dir, 'db', 'secrets.key');
     const cipher = new SecretCipher(file, undefined);
     const stored = cipher.encrypt('sk-very-secret', 'entry-1');
     expect(stored).toMatch(/^v1:/);

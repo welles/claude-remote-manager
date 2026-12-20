@@ -76,7 +76,7 @@ const DESTINATIONS: Destination[] = [
     link: '/settings',
     matches: (url) =>
       url.startsWith('/settings') ||
-      url.startsWith('/environments') ||
+      url.startsWith('/secrets') ||
       url.startsWith('/workspace'),
     testId: 'nav-settings',
   },

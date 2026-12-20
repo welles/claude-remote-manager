@@ -147,9 +147,9 @@ session's `CLAUDE_*`/`ANTHROPIC_*` variables and passes them on to the sessions 
 | `SESSION_STALL_MINUTES`        | `15`                                                                                             | A running turn without any event this long "hangs" (notification); `0` never                                                                                                      |
 | `VAPID_PRIVATE_KEY_FILE`       | none (keys generated into `DB_DIR`)                                                              | File with the VAPID private key (base64url), to use own keys                                                                                                                      |
 | `CRM_SECRET_VAPID_PRIVATE_KEY` | none                                                                                             | The VAPID private key itself, instead of the file                                                                                                                                 |
-| `ENVIRONMENT_KEY_FILE`         | `$DB_DIR/environment.key` (created on first use)                                                 | Key (32 bytes, Base64 or hex) of the environments' secrets                                                                                                                        |
-| `CRM_SECRET_ENVIRONMENT_KEY`   | none                                                                                             | The key itself, instead of the file                                                                                                                                               |
-| `ENVIRONMENT_FILES_DIR`        | `$TMPDIR/crm-environment-files`                                                                  | Files of environments per session process; emptied at startup                                                                                                                     |
+| `SECRETS_KEY_FILE`             | `$DB_DIR/secrets.key` (created on first use)                                                     | Key (32 bytes, Base64 or hex) of the secrets                                                                                                                                      |
+| `CRM_SECRET_SECRETS_KEY`       | none                                                                                             | The key itself, instead of the file                                                                                                                                               |
+| `SECRET_FILES_DIR`             | `$TMPDIR/crm-secret-files`                                                                       | Files of secrets sessions received, per session; emptied at startup                                                                                                               |
 | `VAPID_PUBLIC_KEY`             | derived from the private key                                                                     | Optional; checked against the private key                                                                                                                                         |
 | `VAPID_SUBJECT`                | `PUBLIC_URL` if https, else a placeholder `mailto:`                                              | Contact for the push services (`mailto:` or `https:`)                                                                                                                             |
 | `PR_TRUSTED_BOTS`              | none                                                                                             | Bot logins (`name[bot]`, comma-separated) that count like write access (autofix)                                                                                                  |
@@ -796,47 +796,38 @@ resolution back (`alreadyResolved`); session processes cannot call these routes 
   request waits for the user as long as the process lives; the idle timeout does not apply
   while one is pending.
 
-### Environments
+### Secrets
 
-An environment (page **Settings → Environments**, `/api/environments`) bundles what sessions need
-for a kind of work and is chosen in the new-session form (one can be the default); it stays with the
-session. It has:
+Secrets (page **Settings → Secrets**, `/api/secrets`) are tokens, keys and credentials sessions
+get only on request and with the user's approval; they replace the former environments (removed
+with migration 0041, without taking over data). A secret has a name like a shell variable
+(`[A-Za-z_][A-Za-z0-9_]*`, unique), an optional description and a value (a single line or a whole
+file, up to 256 KiB). Values are stored with AES-256-GCM (key from `SECRETS_KEY_FILE` /
+`CRM_SECRET_SECRETS_KEY`, else generated as `secrets.key` next to the database, bound to the
+secret's ID) and never returned by the API (only their length); the UI can replace them.
 
-- **Variables**: any `NAME=value`, set in the Claude Code process and in the setup scripts. Names
-  the session or the app needs (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `NODE_OPTIONS`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, `BASH_ENV`, `ENV`, `GH_TOKEN`, `GITHUB_TOKEN`, `CLAUDE_*`,
-  `ANTHROPIC_*`, `CRM_*`, `GIT_CONFIG_*`) are refused.
-- **Files** (e.g. a service account JSON, a kubeconfig): written for each process into a directory of
-  its own below `ENVIRONMENT_FILES_DIR`, outside the clones, the path in a variable named per file;
-  removed when the process ends. Directories are `0700`, files `0600`; removal unlinks the known
-  files and removes the empty directory, nothing recursive.
-- **Secret switch** per variable and file: secrets are stored with AES-256-GCM (key from
-  `ENVIRONMENT_KEY_FILE` / `CRM_SECRET_ENVIRONMENT_KEY`, else generated next to the database) and
-  never returned by the API (only their length); the UI can replace or remove them. Secret values of
-  at least 6 characters (for files the content, its JSON values, `KEY=value` and `key: value`
-  values, and long lines without spaces) are replaced by `***` in the session's events
-  before they are stored, sent or indexed (also `lastError`, titles set by Claude and streamed
-  text and setup output, which are held back until they cannot be part of a secret), and when an older conversation is loaded from the
-  transcript, with the current values. Claude itself knows the values; diffs, the file browser and
-  shown files are not masked.
-- **Instructions**, appended to the system prompt together with the names (not values) of the
-  variables and files; a **setup script** that runs once after the repositories' scripts, in the
-  working directory, with the same variables and files (retried with them); and **presets** for the
-  form: repositories, and per engine the server has a model and a permission mode in that
-  engine's terms (`presets`; Claude Code's in the columns `model` and `permission_mode`, Codex's
-  in `codex_model` and `codex_permission_mode`), plus an optional engine to preselect
-  (`presetEngine`). The form preselects the environment's engine (if the server has it and the
-  user did not pick one) and applies the presets of the engine chosen, also when the user
-  switches engines. With one engine the editor shows only its presets, as before; the others are
-  kept. Per engine an environment can also name an **account** of the engine's provider
-  (`presets.<engine>.accountId`; columns `claude_account_id` and `codex_account_id`, cleared when
-  the account is removed; the editor offers it when the provider has more than one account). A
-  session of the environment that chooses no account gets it instead of the provider's default,
-  and like the default it is passed over while its limit is exhausted (the form shows it as
-  "Environment (name)"); a save that leaves `accountId` out keeps the stored one.
+Every session (Claude Code and Codex) has two app tools:
 
-Everything except the presets is read again at each process start, so a rotated key applies with
-the next process. An environment cannot be deleted while any session uses it, archived ones included: their
-transcripts hold the secrets, which are masked only while the environment exists.
+- `list_secrets`: the names and descriptions, never values; never asks.
+- `read_secret` (name and reason): asks the user in every permission mode and engine, also in
+  Autofix runs: the handler itself waits for the answer (a `permission.request` with
+  `secretRead`, pushed like any approval), so the engine's own check does not ask (both tools are
+  in `APP_TOOLS_WITHOUT_APPROVAL` and the process's allowed tools). "Allow for this session"
+  (`session_secrets.for_session`) gives that secret to the session again without asking, also to
+  later processes. Allowed, the value is written to `SECRET_FILES_DIR/<session>/<NAME>` (directories
+  `0700`, file `0600`, an existing file unlinked first) and Claude gets only the path. The files of
+  a session are removed when its process ends (unlinking the known files, then the empty
+  directory) and all of them at startup.
+
+A session that received a secret (`session_secrets`) masks its current value in its events like
+other secrets: values of at least 6 characters (for multi-line values the values in them,
+`KEY=value` and `key: value` values, and long lines without spaces) become `***` before events are
+stored, sent or indexed (also `lastError`, titles set by Claude, streamed text, which is held
+back until it cannot be part of a secret), and when an older conversation is loaded from the
+transcript. Claude can still read the file and print the value; diffs, the file browser and
+shown files are not masked. A secret cannot be deleted while any session that received it
+exists, archived ones included (their history may hold the value, masked only while the secret
+exists).
 
 ## Managing sessions
 
@@ -1071,7 +1062,7 @@ notification (`turn_finished`) reads "Usage limit: …" with how long until it c
   threshold too, then any whose limits are not exhausted, then the one that resets first. A
   new session cannot choose an account at the threshold while another account of the
   provider is below it (409; `AccountDto.blockedForNewSessions`, the new-session form shows it
-  as "near limit" and disabled, and its "Default" or "Environment" choice names the account
+  as "near limit" and disabled, and its "Default" choice names the account
   the session starts with instead, e.g. "Default (Work; Personal near limit)"); when every
   account is at it, any can be chosen.
 - **When it continues:** at the reset plus a minute. It reads the plan usage first (the probe
@@ -1285,8 +1276,7 @@ it.
   the page to open and the code to enter there (`AccountLoginDto.userCode`) and waits for
   `account/login/completed`; status and logout are `account/read` and `account/logout`.
 - **Not offered by Codex:** plan mode and slash commands (the UI leaves them out).
-- **Environments:** an environment has Codex presets of its own (model, approval policy,
-  ChatGPT account) and can preselect Codex (see [Environments](#environments)).
+- **Secrets:** `list_secrets` and `read_secret` work the same (see [Secrets](#secrets)).
 - **Reviews:** `CodexRunner.review` runs the independent reviewer with Codex (see
   [Independent review](#independent-review)).
 
@@ -2768,8 +2758,8 @@ All in the web app's Settings page; no shell needed:
 2. **GitHub**: Log in to GitHub, then enter the shown code on GitHub's page; the login has the
    scopes the app needs and git in sessions uses it for HTTPS.
 3. **SSH**: Create SSH key, Add to GitHub, and copy the public key onto the devices sessions
-   should reach. Keys only some sessions need (e.g. for the server itself) go into an
-   [environment](#environments) as secret files instead.
+   should reach. Keys only some sessions need (e.g. for the server itself) go into the
+   [secrets](#secrets) instead; sessions ask for them.
 
 The same works in a shell as `claude` (`docker exec -it -u claude <container> bash`):
 `claude` and `/login`, `gh auth login --insecure-storage` and `gh auth setup-git`,

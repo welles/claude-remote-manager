@@ -32,9 +32,8 @@ same repositories at the same time, in their own clones. These rules apply to al
   update also restarts the Docker daemon below: containers you started there stop unless
   they have a restart policy.
 - The network: you reach the internet and the user's home network. The server itself is
-  `host.docker.internal`. Further SSH keys a task needs (e.g. for the server) may come from the
-  session's environment as files; their paths are in environment variables the environment
-  names.
+  `host.docker.internal`. Further SSH keys a task needs (e.g. for the server) may be secrets:
+  ask for them with `read_secret` (see "Secrets").
 - Docker: `docker`, `docker buildx` and `docker compose` talk to a Docker daemon of this
   container's own (`DOCKER_HOST`, a Unix socket), not the server's, so the server's containers
   are not in `docker ps`. That daemon is privileged: a container started with `--privileged`

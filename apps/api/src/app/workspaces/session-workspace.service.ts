@@ -17,14 +17,6 @@ import type {
   SetupStatus,
 } from '@claude-remote-manager/shared-types';
 import {
-  EnvironmentFiles,
-  type WrittenFiles,
-} from '../environments/environment-files';
-import {
-  EnvironmentsService,
-  type LaunchEnvironment,
-} from '../environments/environments.service';
-import {
   isUuid,
   optionalString,
   requireObject,
@@ -138,10 +130,6 @@ export class SessionWorkspaceService {
     private readonly git: GitService,
     private readonly setup: SetupScriptRunner,
     private readonly settings: SettingsService,
-    @Optional()
-    private readonly environments?: EnvironmentsService,
-    @Optional()
-    private readonly environmentFiles?: EnvironmentFiles,
   ) {}
 
   /**
@@ -307,13 +295,7 @@ export class SessionWorkspaceService {
         `${failures.join('; ')}. The session's other directories were removed again.`,
       );
     }
-    return this.runSetupScripts(
-      sessionId,
-      emit,
-      signal,
-      () => true,
-      (status) => status === 'pending',
-    );
+    return this.runSetupScripts(sessionId, emit, signal, () => true);
   }
 
   /** Runs the setup scripts that failed or timed out once more. */
@@ -329,7 +311,6 @@ export class SessionWorkspaceService {
       (directory) =>
         directory.setupStatus === 'failed' ||
         directory.setupStatus === 'timed_out',
-      (status) => status === 'failed' || status === 'timed_out',
     );
   }
 
@@ -1045,151 +1026,43 @@ export class SessionWorkspaceService {
     emit: Emit,
     signal: AbortSignal,
     select: (directory: SessionDirectoryRecord) => boolean,
-    selectEnvironment: (status: SetupStatus) => boolean = () => false,
   ): Promise<SetupOutcome> {
     const session = this.sessions.require(sessionId);
     const failed: string[] = [];
     const clones = session.directories.filter(
       (entry) => isClone(entry) && select(entry),
     );
-    const environmentSelected = selectEnvironment(
-      session.environmentSetupStatus,
-    );
-    const cloneScripts = clones.some(
-      (directory) =>
-        !!this.repositories.require(directory.repositoryId as string)
-          .setupScript,
-    );
-    // The environment's variables and files, for every script. A problem
-    // with them (e.g. the key changed) fails the environment's setup, not
-    // the repositories' scripts, which run without them.
-    let environment: LaunchEnvironment | null = null;
-    let written: WrittenFiles | null = null;
-    let problem: string | null = null;
-    if (
-      session.environmentId &&
-      this.environments &&
-      (environmentSelected || cloneScripts)
-    ) {
-      try {
-        environment = this.environments.forLaunch(session.environmentId);
-        if (
-          environment &&
-          this.environmentFiles &&
-          (cloneScripts || (environmentSelected && environment.setupScript))
-        ) {
-          written = await this.environmentFiles.write(
-            sessionId,
-            environment.files,
-          );
-        }
-      } catch (error) {
-        problem = errorText(error);
-      }
-    }
-    const environmentName = `environment ${
-      environment?.name ??
-      this.environments?.summary(session.environmentId)?.name ??
-      ''
-    }`.trim();
-    const environmentScript =
-      environmentSelected && environment?.setupScript
-        ? environment.setupScript
-        : null;
-    if (
-      environmentSelected &&
-      !environmentScript &&
-      !problem &&
-      session.environmentSetupStatus !== 'none'
-    ) {
-      // The script was removed from the environment meanwhile.
-      this.sessions.update(sessionId, { environmentSetupStatus: 'none' });
-    }
-    if (problem && environmentSelected) {
-      this.sessions.update(sessionId, { environmentSetupStatus: 'failed' });
-      failed.push(environmentName);
-    }
-    if (problem) {
-      emit({
-        type: 'setup.result',
-        repository: environmentName,
-        path: workingDirectoryOf(session),
-        state: 'failed',
-        exitCode: null,
-        signal: null,
-        durationMs: null,
-        message: `The variables and files of the environment could not be prepared: ${problem}`,
-        outputTail: null,
+    for (const directory of clones) {
+      const repository = this.repositories.require(
+        directory.repositoryId as string,
+      );
+      const name = directory.repositoryName as string;
+      const outcome = await this.runScript({
+        name,
+        path: directory.path,
+        script: repository.setupScript,
+        env: {
+          CRM_SESSION_ID: sessionId,
+          CRM_SESSION_SLUG: session.slug ?? '',
+          CRM_REPOSITORY: name,
+          CRM_CLONE: directory.path,
+        },
+        emit,
+        signal,
+        status: (setupStatus) =>
+          this.sessions.updateDirectory(sessionId, directory.position, {
+            setupStatus,
+          }),
       });
-    }
-    const environmentEnv = problem
-      ? {}
-      : { ...(environment?.variables ?? {}), ...(written?.env ?? {}) };
-    try {
-      for (const directory of clones) {
-        const repository = this.repositories.require(
-          directory.repositoryId as string,
-        );
-        const name = directory.repositoryName as string;
-        const outcome = await this.runScript({
-          name,
-          path: directory.path,
-          script: repository.setupScript,
-          env: {
-            ...environmentEnv,
-            CRM_SESSION_ID: sessionId,
-            CRM_SESSION_SLUG: session.slug ?? '',
-            CRM_REPOSITORY: name,
-            CRM_CLONE: directory.path,
-          },
-          emit,
-          signal,
-          status: (setupStatus) =>
-            this.sessions.updateDirectory(sessionId, directory.position, {
-              setupStatus,
-            }),
-        });
-        if (outcome === 'failed') {
-          failed.push(name);
-        }
-      }
-      if (environmentScript && environment && !problem) {
-        const name = environmentName;
-        const cwd = workingDirectoryOf(session);
-        const outcome = await this.runScript({
-          name,
-          path: cwd,
-          script: environmentScript,
-          env: {
-            ...environmentEnv,
-            CRM_SESSION_ID: sessionId,
-            CRM_SESSION_SLUG: session.slug ?? '',
-          },
-          emit,
-          signal,
-          status: (environmentSetupStatus) =>
-            this.sessions.update(sessionId, { environmentSetupStatus }),
-        });
-        if (outcome === 'failed') {
-          failed.push(name);
-        }
-      }
-    } finally {
-      if (written) {
-        await this.environmentFiles
-          ?.remove(written)
-          .catch((error: unknown) =>
-            this.logger.warn(
-              `Could not remove the environment files ${written.dir}: ${errorText(error)}`,
-            ),
-          );
+      if (outcome === 'failed') {
+        failed.push(name);
       }
     }
     return { failed };
   }
 
   /**
-   * Runs one setup script (of a repository or the environment), with its
+   * Runs one setup script of a repository, with its
    * events and status. `failed`: it failed or timed out (not when the
    * session was ended).
    */

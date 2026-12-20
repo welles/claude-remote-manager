@@ -40,8 +40,6 @@ describe('openDatabase', () => {
       'attachments',
       'chrome_browser_lists',
       'deleted_sessions',
-      'environment_entries',
-      'environments',
       'message_contexts',
       'message_times',
       'previews',
@@ -55,9 +53,11 @@ describe('openDatabase', () => {
       'search_index_docsize',
       'search_index_idx',
       'search_sessions',
+      'secrets',
       'session_chrome_browsers',
       'session_directories',
       'session_events',
+      'session_secrets',
       'session_turns',
       'sessions',
       'shown_files',
@@ -286,6 +286,42 @@ describe('openDatabase', () => {
         )
         .get(),
     ).toEqual({ n: 0 });
+    db.$client.close();
+  });
+
+  it('drops environments and keeps the sessions that used one with their events (migration 0041)', () => {
+    const old = openDatabase(dir, migrationsUpTo(40));
+    const run = (sql: string) => old.$client.prepare(sql).run();
+    run(
+      "INSERT INTO environments (id, name, updated_at) VALUES ('e', 'Env', 1)",
+    );
+    run(
+      "INSERT INTO environment_entries (id, environment_id, position, kind, name, secret, value, length) VALUES ('v', 'e', 0, 'variable', 'A', 0, 'x', 1)",
+    );
+    run(
+      "INSERT INTO sessions (id, status, updated_at, environment_id, environment_setup_status) VALUES ('a', 'waiting', 1, 'e', 'succeeded')",
+    );
+    run(
+      "INSERT INTO session_events (session_id, type, payload) VALUES ('a', 'notice', '{}')",
+    );
+    old.$client.close();
+
+    const db = openDatabase(dir);
+    expect(db.$client.prepare('SELECT id, status FROM sessions').all()).toEqual(
+      [{ id: 'a', status: 'waiting' }],
+    );
+    expect(
+      db.$client.prepare('SELECT count(*) AS n FROM session_events').get(),
+    ).toEqual({ n: 1 });
+    const columns = (
+      db.$client.prepare('PRAGMA table_info(sessions)').all() as {
+        name: string;
+      }[]
+    ).map((column) => column.name);
+    expect(columns).not.toContain('environment_id');
+    expect(columns).not.toContain('environment_setup_status');
+    expect(tables(db)).not.toContain('environments');
+    expect(db.$client.pragma('foreign_key_check')).toEqual([]);
     db.$client.close();
   });
 

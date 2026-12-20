@@ -165,7 +165,7 @@ describe('buildQueryOptions', () => {
       stderr,
       {
         PATH: '/bin',
-        CRM_SECRET_ENVIRONMENT_KEY: 'key',
+        CRM_SECRET_SECRETS_KEY: 'key',
         ANTHROPIC_API_KEY: 'sk',
         CLAUDE_CODE_OAUTH_TOKEN: 'oauth',
       },

@@ -123,6 +123,8 @@ export function requestSummary(
         action = 'Merge a pull request';
       } else if (request.pullRequestAutomation) {
         action = 'Switch the automation of a pull request';
+      } else if (request.secretRead) {
+        action = 'Read a secret';
       } else if (request.reviewThreadReply) {
         const reply = request.reviewThreadReply;
         action =
@@ -140,6 +142,7 @@ export function requestSummary(
         !request.reviewThreadReply &&
         !request.pullRequestMerge &&
         !request.pullRequestAutomation &&
+        !request.secretRead &&
         Object.keys(input).length > 0
       ) {
         add('Input', JSON.stringify(input, null, 2), true);

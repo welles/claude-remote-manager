@@ -251,6 +251,30 @@
       </div>
       } }
     </dl>
+    } @if (r.secretRead; as secret) {
+    <dl class="field-list" data-testid="secret-read">
+      <div>
+        <dt>Secret</dt>
+        <dd><code data-testid="secret-read-name">{{ secret.name }}</code></dd>
+      </div>
+      @if (secret.description) {
+      <div>
+        <dt>Description</dt>
+        <dd>{{ secret.description }}</dd>
+      </div>
+      } @if (secret.reason) {
+      <div>
+        <dt>{{ agent() }}'s reason</dt>
+        <!-- The agent's own words: kept as written, never rendered. -->
+        <!-- prettier-ignore -->
+        <dd class="whitespace-pre-wrap" data-testid="secret-read-reason">{{ secret.reason }}</dd>
+      </div>
+      }
+    </dl>
+    <p class="hint-text">
+      {{ agent() }} gets the value as a file only it can read, not in the
+      conversation; it is masked as *** in this session's history.
+    </p>
     } @if (r.repositoryAddition; as add) {
     <dl class="field-list" data-testid="repository-addition">
       <div>
@@ -350,6 +374,11 @@
       without, {{ agent() }} stops and waits for your message. } @else { With a
       message {{ agent() }} continues with it; without, {{ agent() }} stops and
       waits. }
+    </p>
+    } @else if (r.secretRead && r.sessionAllow) {
+    <p class="hint-text" data-testid="session-allow">
+      "Allow for this session" gives {{ agent() }} this secret again without
+      asking until the session ends.
     </p>
     } @else if (r.sessionAllow; as allowed) {
     <p class="hint-text [&_code]:mr-1" data-testid="session-allow">

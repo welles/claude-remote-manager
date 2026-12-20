@@ -80,6 +80,16 @@ export const REQUEST_OWNER_DECISION_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${REQUE
 export const REQUEST_REVIEW_TOOL = 'request_review';
 export const REQUEST_REVIEW_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${REQUEST_REVIEW_TOOL}`;
 /**
+ * The app's tools for secrets: `list_secrets` names the secrets (never
+ * their values) without asking; `read_secret` asks the user itself, in
+ * its handler, in every permission mode and engine (the owner decided so),
+ * so the engine's own check must not ask as well.
+ */
+export const LIST_SECRETS_TOOL = 'list_secrets';
+export const LIST_SECRETS_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${LIST_SECRETS_TOOL}`;
+export const READ_SECRET_TOOL = 'read_secret';
+export const READ_SECRET_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${READ_SECRET_TOOL}`;
+/**
  * The app's tools that never ask the user: showing a file (reads only the
  * session's directories), exposing or stopping a preview of the session's
  * own dev server (the owner decided so; the user sees each preview and can
@@ -88,8 +98,9 @@ export const REQUEST_REVIEW_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${REQUEST_REVIE
  * (it only pauses automerge), adding a further branch of a repository
  * of the session (the owner decided so; it only clones a repository the
  * session has already), switching the working directory to another of
- * the session's clones, and asking for an independent review (it only
- * starts a read-only reviewer, as the session's review mode allows).
+ * the session's clones, asking for an independent review (it only
+ * starts a read-only reviewer, as the session's review mode allows), and
+ * the tools for secrets (`read_secret` asks in its handler instead).
  */
 export const APP_TOOLS_WITHOUT_APPROVAL: ReadonlySet<string> = new Set([
   SHOW_FILE_TOOL_NAME,
@@ -101,6 +112,8 @@ export const APP_TOOLS_WITHOUT_APPROVAL: ReadonlySet<string> = new Set([
   ADD_BRANCH_TOOL_NAME,
   SWITCH_DIRECTORY_TOOL_NAME,
   REQUEST_REVIEW_TOOL_NAME,
+  LIST_SECRETS_TOOL_NAME,
+  READ_SECRET_TOOL_NAME,
 ]);
 
 /** Commands that run the command after them. */

@@ -27,7 +27,6 @@ import {
   type AccountDto,
   type AgentEngineId,
   type CreateSessionRequest,
-  type EnvironmentDto,
   type RepositoryBranchesResponse,
   type RepositoryDto,
   type SessionDto,
@@ -63,7 +62,6 @@ import {
 } from '../markdown/markdown-toolbar';
 import { SessionsApi } from './sessions-api';
 import { UnsavedWork } from '../pwa/unsaved-work';
-import { EnvironmentsApi } from '../environments/environments-api';
 
 /** The choices of permission modes, in the engine's order. */
 export function permissionModeOptions(
@@ -190,36 +188,20 @@ export class NewSessionForm implements OnInit {
       this.accountsStore.accounts() !== null && this.accounts().length === 0,
   );
   /**
-   * The chosen environment's account for the engine, if it is one of the
-   * engine's accounts: the server prefers it over the default when no
-   * account is chosen.
-   */
-  private readonly environmentAccount = computed(() => {
-    const environment = this.environments().find(
-      (entry) => entry.id === this.environmentId(),
-    );
-    const id = environment?.presets?.[this.engine()]?.accountId;
-    return id
-      ? (this.accounts().find((entry) => entry.id === id) ?? null)
-      : null;
-  });
-  /**
-   * The choice without an account of its own: the environment's account
-   * or the default one, and the one the server starts with instead while
-   * it passes that one over, as `AccountsService.forNewSession` picks:
-   * of the logged-in accounts, the preferred one first, then in order, the
+   * The choice without an account of its own: the default one, and the one
+   * the server starts with instead while it passes that one over, as
+   * `AccountsService.forNewSession` picks: of the logged-in accounts, the
+   * default one first, then in order, the
    * first one below the switch threshold (while one is, those at it are
    * `blockedForNewSessions`), else the first one whose limit is not
    * exhausted. When all are exhausted the server takes the one that resets
    * first; the label keeps the preferred one then.
    */
   protected readonly automaticAccount = computed(() => {
-    const environment = this.environmentAccount();
-    const preferred =
-      environment ?? this.accountsStore.defaultOf(this.provider());
-    const kind = environment ? 'Environment' : 'Default';
+    const preferred = this.accountsStore.defaultOf(this.provider());
+    const kind = 'Default';
     if (!preferred) {
-      return { environment: false, label: kind };
+      return { label: kind };
     }
     const now = Date.now();
     const candidates = [
@@ -232,10 +214,6 @@ export class NewSessionForm implements OnInit {
           !account.blockedForNewSessions && !limitExhausted(account, now),
       ) ??
       candidates.find((account) => !limitExhausted(account, now)) ??
-      // A logged-out preset gives way to the default, as without one.
-      (environment && preferred.loggedIn === false
-        ? this.accountsStore.defaultOf(this.provider())
-        : null) ??
       preferred;
     const reason =
       preferred.loggedIn === false
@@ -251,9 +229,8 @@ export class NewSessionForm implements OnInit {
         : preferred.loggedIn === false
           ? `${preferred.name}, logged out`
           : preferred.name;
-    return { environment: environment !== null, label: `${kind} (${name})` };
+    return { label: `${kind} (${name})` };
   });
-  private readonly environmentsApi = inject(EnvironmentsApi);
 
   /** The session was created. */
   readonly created = output<SessionDto>();
@@ -302,16 +279,6 @@ export class NewSessionForm implements OnInit {
   protected permissionMode: SessionPermissionMode =
     initialPermissionMode(DEFAULT_ENGINE);
   protected projectName = '';
-  protected readonly environments = signal<EnvironmentDto[]>([]);
-  /** Chosen environment; `''` for none. */
-  protected readonly environmentId = signal('');
-  /**
-   * The user changed the workspace, model, mode or environment: the default
-   * environment's presets no longer apply over it.
-   */
-  protected touched = false;
-  /** The user picked the engine: an environment no longer changes it. */
-  private enginePicked = false;
   protected readonly mode = signal<SessionMode>('repository');
   protected readonly choices = signal<RepositoryChoice[]>([emptyChoice()]);
   protected readonly creating = signal(false);
@@ -367,28 +334,6 @@ export class NewSessionForm implements OnInit {
       () => this.promptText().trim() !== '' || this.images.images().length > 0,
       inject(DestroyRef),
     );
-    // An environment chosen before the engines were known: its engine once
-    // they are, unless the user changed the form meanwhile.
-    effect(() => {
-      if (!this.enginesStore.ready()) {
-        return;
-      }
-      untracked(() => {
-        if (this.touched) {
-          return;
-        }
-        const environment = this.environments().find(
-          (entry) => entry.id === this.environmentId(),
-        );
-        if (environment && environment.presetEngine !== this.engine()) {
-          const before = this.engine();
-          this.applyPresetEngine(environment);
-          if (this.engine() !== before) {
-            this.applyAgentPresets();
-          }
-        }
-      });
-    });
     effect(() => {
       const prefill = this.prefill();
       if (prefill) {
@@ -423,25 +368,14 @@ export class NewSessionForm implements OnInit {
       },
       error: () => this.repositoriesLoaded.set(true),
     });
-    this.environmentsApi.list().subscribe({
-      next: ({ environments }) => {
-        this.environments.set(environments);
-        const preset = environments.find((entry) => entry.isDefault);
-        // Not over choices the user made while the list loaded.
-        if (preset && !this.touched && !this.environmentId()) {
-          this.chooseEnvironment(preset.id);
-        }
-      },
-      error: () => undefined,
-    });
   }
 
   /**
-   * The account differs from the default one: chosen, or the environment's
-   * (marked like the other fields off their app defaults).
+   * The account differs from the default one (marked like the other fields
+   * off their app defaults).
    */
   protected accountChanged(): boolean {
-    return this.accountId !== '' || this.environmentAccount() !== null;
+    return this.accountId !== '';
   }
 
   /** The permission mode differs from the engine's initial one. */
@@ -449,25 +383,15 @@ export class NewSessionForm implements OnInit {
     return this.permissionMode !== initialPermissionMode(this.engine());
   }
 
-  /** The user picked an environment (see {@link chooseEnvironment}). */
-  protected pickEnvironment(id: string): void {
-    this.touched = true;
-    this.chooseEnvironment(id);
-  }
-
   /**
    * The user picked an engine: the account, model and permission mode
-   * follow it (its default account, model and mode, or the environment's
-   * presets for it).
+   * follow it (its default account, model and mode).
    */
   protected pickEngine(engine: AgentEngineId): void {
     if (engine === this.engine()) {
       return;
     }
-    this.touched = true;
-    this.enginePicked = true;
     this.setEngine(engine);
-    this.applyAgentPresets();
   }
 
   /** Switches the engine; account, model and mode start at its defaults. */
@@ -479,34 +403,14 @@ export class NewSessionForm implements OnInit {
     this.permissionMode = initialPermissionMode(engine);
   }
 
-  /**
-   * Preselects the environment's engine if this server has it, else the
-   * default one (so that an engine an earlier environment chose does not
-   * stick); not over an engine the user picked.
-   */
-  private applyPresetEngine(environment: EnvironmentDto): void {
-    if (this.enginePicked) {
-      return;
-    }
-    const preset = environment.presetEngine;
-    const engine =
-      preset && this.enginesStore.engines().some((entry) => entry.id === preset)
-        ? preset
-        : DEFAULT_ENGINE;
-    if (engine !== this.engine()) {
-      this.setEngine(engine);
-    }
-  }
-
   /** The user picked a mode (see {@link setMode}). */
   protected pickMode(mode: SessionMode): void {
-    this.touched = true;
     this.setMode(mode);
   }
 
   /**
-   * Removes chosen repositories that are not registered (e.g. presets of
-   * an environment whose repository was removed), once the list is known.
+   * Removes chosen repositories that are not registered (e.g. removed
+   * meanwhile), once the list is known.
    */
   private dropUnknownRepositories(): void {
     const known = new Set(
@@ -525,68 +429,6 @@ export class NewSessionForm implements OnInit {
     });
   }
 
-  /**
-   * Chooses the session's environment and fills in its presets
-   * (repositories, engine, and the model and permission mode for the
-   * engine); all stay editable.
-   */
-  protected chooseEnvironment(id: string): void {
-    this.environmentId.set(id);
-    const environment = this.environments().find((entry) => entry.id === id);
-    if (!environment) {
-      return;
-    }
-    this.applyPresetEngine(environment);
-    this.applyAgentPresets();
-    const known = new Set(
-      this.repositories().map((repository) => repository.id),
-    );
-    const presets = environment.repositories.filter(
-      (repository) =>
-        !this.repositoriesLoaded() || known.has(repository.repositoryId),
-    );
-    if (presets.length > 0) {
-      this.mode.set('repository');
-      this.choices.set(
-        presets.map((repository) => ({
-          repositoryId: repository.repositoryId,
-          baseBranch: repository.baseBranch ?? '',
-          key: ++nextChoiceKey,
-        })),
-      );
-      for (const repository of presets) {
-        this.loadBranches(repository.repositoryId);
-      }
-    }
-  }
-
-  /** The chosen environment's model and mode for the session's engine. */
-  private applyAgentPresets(): void {
-    const environment = this.environments().find(
-      (entry) => entry.id === this.environmentId(),
-    );
-    // Older servers send no presets.
-    const presets = environment?.presets?.[this.engine()];
-    if (!presets) {
-      return;
-    }
-    if (presets.model) {
-      this.model = presets.model;
-    }
-    if (presets.accountId) {
-      // The environment's account (see automaticAccount).
-      this.accountId = '';
-    }
-    if (
-      presets.permissionMode &&
-      this.enginesStore
-        .capabilities(this.engine())
-        .permissionModes.includes(presets.permissionMode)
-    ) {
-      this.permissionMode = presets.permissionMode;
-    }
-  }
-
   protected setMode(mode: SessionMode): void {
     this.mode.set(mode);
     this.choices.update((choices) => {
@@ -601,17 +443,14 @@ export class NewSessionForm implements OnInit {
   }
 
   protected addRepository(): void {
-    this.touched = true;
     this.choices.update((choices) => [...choices, emptyChoice()]);
   }
 
   protected removeRepository(index: number): void {
-    this.touched = true;
     this.choices.update((choices) => choices.filter((_, i) => i !== index));
   }
 
   protected chooseRepository(index: number, repositoryId: string): void {
-    this.touched = true;
     this.updateChoice(index, { repositoryId, baseBranch: '' });
     this.loadBranches(repositoryId);
   }
@@ -666,7 +505,6 @@ export class NewSessionForm implements OnInit {
   }
 
   protected chooseBaseBranch(index: number, baseBranch: string): void {
-    this.touched = true;
     this.updateChoice(index, { baseBranch });
   }
 
@@ -743,7 +581,6 @@ export class NewSessionForm implements OnInit {
         ? { newProject: { name: this.projectName.trim() } }
         : {}),
       ...(this.mode() === 'scratch' ? { scratch: true } : {}),
-      ...(this.environmentId() ? { environmentId: this.environmentId() } : {}),
       ...(this.accountId ? { accountId: this.accountId } : {}),
       // Named whenever there is a choice; a server with one engine gets
       // the requests it always got.

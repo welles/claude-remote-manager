@@ -11,7 +11,6 @@ import { join } from 'node:path';
 import type {
   AccountDto,
   AccountListResponse,
-  EnvironmentListResponse,
   PreviewDto,
   SessionDto,
 } from '@claude-remote-manager/shared-types';
@@ -1392,99 +1391,6 @@ describe('accounts', () => {
       used('main', 100);
       expect(service.forNewSession(undefined)).toBe(work.id);
     });
-  });
-
-  it("prefers an environment's account for new sessions, unless its limit is exhausted", async () => {
-    app.claudeCli.statuses.set(mainDir, loggedIn('main@example.test'));
-    await call('POST', '/api/accounts/main/refresh');
-    const work = await addAccount('Work', 'work@example.test');
-    const environment = (
-      await call('POST', '/api/environments', {
-        name: 'Work',
-        presets: { 'claude-code': { accountId: work.id } },
-      })
-    ).json<{ id: string }>();
-    const create = async (body: Record<string, unknown> = {}) =>
-      (
-        await call('POST', '/api/sessions', {
-          prompt: 'Hi',
-          scratch: true,
-          environmentId: environment.id,
-          ...body,
-        })
-      ).json<SessionDto>();
-
-    expect((await create()).accountId).toBe(work.id);
-    // A choice of the user wins.
-    expect((await create({ accountId: 'main' })).accountId).toBe('main');
-
-    // Exhausted: passed over like the default.
-    app.app
-      .get(LimitsService)
-      .account(work.id)
-      .updateFromRateLimit(
-        claudeRateLimit({
-          status: 'rejected',
-          rateLimitType: 'five_hour',
-          resetsAt: Math.floor((Date.now() + 3_600_000) / 1000),
-        }),
-      );
-    expect((await create()).accountId).toBe('main');
-  });
-
-  it('passes a logged-out environment account over and drops a removed one', async () => {
-    app.claudeCli.statuses.set(mainDir, loggedIn('main@example.test'));
-    await call('POST', '/api/accounts/main/refresh');
-    const work = await addAccount('Work', 'work@example.test');
-    await call('POST', '/api/environments', {
-      name: 'Work',
-      presets: { 'claude-code': { accountId: work.id } },
-    });
-    const environment = (
-      await call('GET', '/api/environments')
-    ).json<EnvironmentListResponse>().environments[0];
-    app.app
-      .get<AppDatabase>(DATABASE)
-      .update(accounts)
-      .set({ loggedIn: false })
-      .where(eq(accounts.id, work.id))
-      .run();
-    const session = (
-      await call('POST', '/api/sessions', {
-        prompt: 'Hi',
-        scratch: true,
-        environmentId: environment.id,
-      })
-    ).json<SessionDto>();
-    expect(session.accountId).toBe('main');
-    // Also when the default is exhausted: wait for it, not for the
-    // logged-out preset.
-    app.app
-      .get(LimitsService)
-      .account('main')
-      .updateFromRateLimit(
-        claudeRateLimit({
-          status: 'rejected',
-          rateLimitType: 'five_hour',
-          resetsAt: Math.floor((Date.now() + 3_600_000) / 1000),
-        }),
-      );
-    expect(
-      (
-        await call('POST', '/api/sessions', {
-          prompt: 'Hi',
-          scratch: true,
-          environmentId: environment.id,
-        })
-      ).json<SessionDto>().accountId,
-    ).toBe('main');
-
-    // Removing it clears the preset.
-    expect((await call('DELETE', `/api/accounts/${work.id}`)).status).toBe(204);
-    const after = (
-      await call('GET', '/api/environments')
-    ).json<EnvironmentListResponse>().environments[0];
-    expect(after.presets['claude-code'].accountId).toBeNull();
   });
 
   it('reads the models again for another default account', async () => {

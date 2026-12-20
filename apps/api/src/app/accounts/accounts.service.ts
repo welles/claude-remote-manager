@@ -687,19 +687,17 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * The account of a new session: the requested one, else the preferred
-   * one (an environment's preset, if it is still an account of the
-   * provider) or the default, unless its limit is at the switch threshold
-   * (see `AccountSwitchingSettings`), then the first one in order below it;
+   * The account of a new session: the requested one, else the default,
+   * unless its limit is at the switch threshold (see
+   * `AccountSwitchingSettings`), then the first one in order below it;
    * when none is, the first one whose limit is not exhausted; when all
-   * are, the one that resets first, else the preferred one or the default.
+   * are, the one that resets first, else the default.
    * A requested account at the threshold is refused (409) while another
    * account of the provider is below it.
    */
   forNewSession(
     requested: string | undefined,
     provider: AccountProvider = 'claude',
-    preferredId: string | null = null,
     now = Date.now(),
   ): string {
     const { threshold } = this.switching();
@@ -717,19 +715,13 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
       }
       return requested;
     }
-    const preferred = this.pick(preferredId, provider);
+    const preferred = this.defaultRow(provider);
     const candidates = [
       preferred,
       ...this.rows().filter(
         (row) => row.id !== preferred.id && row.provider === provider,
       ),
     ].filter((row) => row.loggedIn !== false);
-    // When all are exhausted: the preferred one to wait for, unless it is a
-    // logged-out preset (then the default, as without a preset).
-    const fallback =
-      preferredId !== null && preferred.loggedIn === false
-        ? this.defaultRow(provider)
-        : preferred;
     return (
       candidates.find(
         (row) => !this.limits.account(row.id).atThreshold(threshold, [], now),
@@ -738,7 +730,7 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
         (row) => this.limits.account(row.id).exhaustedUntil([], now) === null,
       )?.id ??
       this.earliestReset([], now, provider)?.id ??
-      fallback.id
+      preferred.id
     );
   }
 

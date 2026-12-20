@@ -79,17 +79,17 @@ export interface AppConfig {
    */
   memoryDir: string;
   /**
-   * Key of the environments' secrets (`ENVIRONMENT_KEY_FILE`, else
-   * `<dbDir>/environment.key`, created on first use), unless the secret
-   * variable `CRM_SECRET_ENVIRONMENT_KEY` holds it. See `SecretCipher`.
+   * Key of the secrets (`SECRETS_KEY_FILE`, else `<dbDir>/secrets.key`,
+   * created on first use), unless the secret variable
+   * `CRM_SECRET_SECRETS_KEY` holds it. See `SecretCipher`.
    */
-  environmentKeyFile: string;
+  secretsKeyFile: string;
   /**
-   * Files of environments, per session process
-   * (`ENVIRONMENT_FILES_DIR`, else `crm-environment-files` in the
-   * temporary directory, so they do not outlive a reboot).
+   * Files of secrets sessions received, per session (`SECRET_FILES_DIR`,
+   * else `crm-secret-files` in the temporary directory, so they do not
+   * outlive a reboot).
    */
-  environmentFilesDir: string;
+  secretFilesDir: string;
   /**
    * Author of the commits in session clones (`CRM_GIT_AUTHOR_NAME`,
    * `CRM_GIT_AUTHOR_EMAIL`): the user. `null` when
@@ -188,8 +188,8 @@ export interface VapidConfig {
 
 /** Secret variable with the VAPID private key, as alternative to a file. */
 export const VAPID_PRIVATE_KEY_VARIABLE = 'CRM_SECRET_VAPID_PRIVATE_KEY';
-/** Secret variable with the key of the environments' secrets. */
-export const ENVIRONMENT_KEY_VARIABLE = 'CRM_SECRET_ENVIRONMENT_KEY';
+/** Secret variable with the key of the secrets. */
+export const SECRETS_KEY_VARIABLE = 'CRM_SECRET_SECRETS_KEY';
 
 /**
  * GitHub access: the app asks `gh auth token` for the owner's token (the
@@ -286,11 +286,11 @@ export function loadAppConfig(env: Env = process.env): AppConfig {
           ? join(claudeConfigDir, 'repository-memory')
           : join(devDataDir, 'memory')),
     ),
-    environmentKeyFile: resolve(
-      value('ENVIRONMENT_KEY_FILE') ?? join(dbDir, 'environment.key'),
+    secretsKeyFile: resolve(
+      value('SECRETS_KEY_FILE') ?? join(dbDir, 'secrets.key'),
     ),
-    environmentFilesDir: resolve(
-      value('ENVIRONMENT_FILES_DIR') ?? join(tmpdir(), 'crm-environment-files'),
+    secretFilesDir: resolve(
+      value('SECRET_FILES_DIR') ?? join(tmpdir(), 'crm-secret-files'),
     ),
     gitIdentity: loadGitIdentity(value),
     github:
@@ -580,8 +580,8 @@ export function testAppConfig(
     sessionInstructionsFile: null,
     apiGitConfigGlobal: null,
     memoryDir: join(dir, 'memory'),
-    environmentKeyFile: join(dir, 'environment.key'),
-    environmentFilesDir: join(dir, 'environment-files'),
+    secretsKeyFile: join(dir, 'secrets.key'),
+    secretFilesDir: join(dir, 'secret-files'),
     gitIdentity: null,
     github: null,
     isolation: {},

@@ -177,10 +177,6 @@ export interface SessionRecord {
   autoclose: boolean;
   /** When the session was archived; `null` while it is not. */
   archivedAt: Date | null;
-  /** Environment chosen at creation; `null` without or after deletion. */
-  environmentId: string | null;
-  /** The environment's setup script for this session. */
-  environmentSetupStatus: SetupStatus;
   /**
    * Position of Claude Code's working directory (see
    * `sessions.working_directory`); `null`: the first directory.
@@ -222,8 +218,6 @@ export interface NewSession {
   slug: string | null;
   pendingMessage: { id: string; text: string } | null;
   directories: NewSessionDirectory[];
-  environmentId?: string | null;
-  environmentSetupStatus?: SetupStatus;
   accountId?: string | null;
   engine?: AgentEngineId;
 }
@@ -242,7 +236,6 @@ export type SessionPatch = Partial<
     | 'autoclosedAt'
     | 'autoclose'
     | 'archivedAt'
-    | 'environmentSetupStatus'
     | 'workingDirectory'
     | 'limitWait'
     | 'reviewMode'

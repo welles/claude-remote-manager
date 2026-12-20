@@ -34,14 +34,7 @@ import {
 import { SessionAutomationHooks } from './session-automation-hooks';
 import { SessionGitService } from './session-git.service';
 import { workingDirectoryOf, type SessionRecord } from './session.repository';
-import {
-  EnvironmentFiles,
-  type WrittenFiles,
-} from '../environments/environment-files';
-import {
-  EnvironmentsService,
-  type LaunchEnvironment,
-} from '../environments/environments.service';
+import { SecretFiles } from '../secrets/secret-files';
 
 /** What a Claude Code process of a session gets besides its directories. */
 export interface LaunchExtras {
@@ -189,38 +182,6 @@ export class NoSessionAgentSupport extends SessionAgentSupport {
   }
 }
 
-/**
- * What Claude is told about the session's environment: its instructions,
- * and the names (never the values) of its variables and files.
- */
-export function environmentInstructions(
-  environment: LaunchEnvironment,
-): string {
-  const parts = [`# Environment "${environment.name}"`];
-  if (environment.instructions?.trim()) {
-    parts.push(environment.instructions.trim());
-  }
-  const variables = Object.keys(environment.variables);
-  if (variables.length > 0) {
-    parts.push(
-      `The session's environment sets these variables: ${variables.map((name) => `\`${name}\``).join(', ')}.`,
-    );
-  }
-  if (environment.files.length > 0) {
-    parts.push(
-      `Files of the environment, each path in a variable: ${environment.files
-        .map((file) => `\`$${file.variable}\` (${file.fileName})`)
-        .join(', ')}. They exist only while this Claude Code process runs.`,
-    );
-  }
-  if (variables.length > 0 || environment.files.length > 0) {
-    parts.push(
-      'Use them through the variables. Do not print secret values or write them into files that may be committed or shared; the session manager shows secret values as *** to the user.',
-    );
-  }
-  return parts.join('\n\n');
-}
-
 function errorText(error: unknown): string {
   if (error instanceof HttpException) {
     const response = error.getResponse();
@@ -254,8 +215,6 @@ export class SessionAgentSupportService extends SessionAgentSupport {
   private readonly logger = new Logger(SessionAgentSupportService.name);
   /** Running `git push` commands of Claude's, by session. */
   private readonly pushes = new Map<string, Set<string>>();
-  /** Directory of the environment files of the running process, by session. */
-  private readonly filesByProcess = new Map<string, WrittenFiles>();
   /** Resolves an Autofix run allowed unasked, by session. */
   private readonly resolveGrants = new Map<string, ResolveGrant[]>();
   /** Merges allowed unasked (automerge), by session. */
@@ -270,9 +229,7 @@ export class SessionAgentSupportService extends SessionAgentSupport {
     @Optional()
     private readonly automation?: SessionAutomationHooks,
     @Optional()
-    private readonly environments?: EnvironmentsService,
-    @Optional()
-    private readonly environmentFiles?: EnvironmentFiles,
+    private readonly secretFiles?: SecretFiles,
   ) {
     super();
   }
@@ -296,13 +253,12 @@ export class SessionAgentSupportService extends SessionAgentSupport {
       settings['autoMemoryDirectory'] = memory;
     }
     const previews = this.previews?.enabled ? this.previews : null;
-    const environment = await this.environmentFor(record);
-    const instructions = [await this.instructions(), environment.instructions]
-      .filter((text): text is string => !!text)
-      .join('\n\n');
+    // Secrets given to an earlier process are gone; Claude asks again.
+    this.releaseSecretFiles(record.id);
+    const instructions = await this.instructions();
     return {
       ...(instructions ? { instructions } : {}),
-      env: environment.env,
+      env: {},
       tools: this.tools(record.id, githubClones.length > 0, options),
       settings,
       // Showing a file reads only inside the session's directories;
@@ -389,44 +345,16 @@ export class SessionAgentSupportService extends SessionAgentSupport {
     this.pushes.delete(sessionId);
     this.resolveGrants.delete(sessionId);
     this.mergeGrants.delete(sessionId);
-    this.releaseEnvironmentFiles(sessionId);
+    this.releaseSecretFiles(sessionId);
   }
 
-  /**
-   * Variables, files and instructions of the session's environment for a
-   * new process. The files of an earlier process are removed first.
-   */
-  private async environmentFor(
-    record: SessionRecord,
-  ): Promise<{ env: Record<string, string>; instructions: string | null }> {
-    this.releaseEnvironmentFiles(record.id);
-    const environment = this.environments?.forLaunch(record.environmentId);
-    if (!environment || !this.environmentFiles) {
-      return { env: {}, instructions: null };
-    }
-    const written = await this.environmentFiles.write(
-      record.id,
-      environment.files,
-    );
-    if (written) {
-      this.filesByProcess.set(record.id, written);
-    }
-    return {
-      env: { ...environment.variables, ...(written?.env ?? {}) },
-      instructions: environmentInstructions(environment),
-    };
-  }
-
-  private releaseEnvironmentFiles(sessionId: string): void {
-    const written = this.filesByProcess.get(sessionId);
-    if (written) {
-      this.filesByProcess.delete(sessionId);
-      this.environmentFiles?.remove(written).catch((error: unknown) => {
-        this.logger.warn(
-          `Could not remove the environment files ${written.dir}: ${errorText(error)}`,
-        );
-      });
-    }
+  /** Removes the files of the secrets the session's process received. */
+  private releaseSecretFiles(sessionId: string): void {
+    this.secretFiles?.removeSession(sessionId).catch((error: unknown) => {
+      this.logger.warn(
+        `Could not remove the secret files of ${sessionId}: ${errorText(error)}`,
+      );
+    });
   }
 
   /**

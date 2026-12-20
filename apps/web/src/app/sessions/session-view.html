@@ -379,25 +379,6 @@
             (logged out)</span
           >}
         </dd>
-        } @if (s.environment; as environment) {
-        <dt>Environment</dt>
-        <dd data-testid="session-environment">
-          <a
-            routerLink="/environments"
-            [queryParams]="{ id: environment.id }"
-            data-testid="session-environment-link"
-            >{{ environment.name }}</a
-          >
-          @if (environment.setupStatus && environment.setupStatus !== 'none' &&
-          environment.setupStatus !== 'succeeded') {
-          <span
-            class="badge ml-1"
-            [class.tone-error]="environment.setupStatus === 'failed' || environment.setupStatus === 'timed_out'"
-            data-testid="session-environment-setup"
-            >setup {{ environment.setupStatus.replace('_', ' ') }}</span
-          >
-          }
-        </dd>
         }
       </dl>
     </section>

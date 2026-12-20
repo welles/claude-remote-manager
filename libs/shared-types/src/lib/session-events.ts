@@ -11,6 +11,7 @@ import type { AgentEngineId } from './engines';
 import type { AccountLimits } from './limits';
 import type { PreviewDto, PreviewStopper } from './previews';
 import type { RepositoryAdditionCall } from './repository-additions';
+import type { SecretReadCall } from './secrets';
 import type {
   ReviewEffort,
   ReviewFinding,
@@ -302,6 +303,12 @@ export interface PermissionRequestEvent extends SessionEventBase {
    * (absent from older servers).
    */
   diff?: FileDiff | null;
+  /**
+   * For the app's `read_secret` tool: the secret and why Claude asks
+   * (absent from older servers). `sessionAllow` offers it for the rest of
+   * the session.
+   */
+  secretRead?: SecretReadCall | null;
 }
 
 /** A `permission.request` was answered or cancelled. */

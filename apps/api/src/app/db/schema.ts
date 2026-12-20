@@ -79,81 +79,6 @@ export const repositories = sqliteTable(
 );
 
 /**
- * Environments: variables, files, instructions and a setup script for the
- * sessions that choose one, plus presets of the new-session form. Entries
- * are in `environment_entries`.
- */
-export const environments = sqliteTable('environments', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull().unique(),
-  instructions: text('instructions'),
-  setupScript: text('setup_script'),
-  /** Claude Code's presets of the new-session form. */
-  model: text('model'),
-  permissionMode: text('permission_mode').$type<SessionPermissionMode>(),
-  /** Codex's presets of the new-session form. */
-  codexModel: text('codex_model'),
-  codexPermissionMode: text(
-    'codex_permission_mode',
-  ).$type<SessionPermissionMode>(),
-  /**
-   * Account presets per engine: preferred over the provider's default for
-   * the environment's sessions that choose no account (`null` once the
-   * account is removed).
-   */
-  claudeAccountId: text('claude_account_id').references(() => accounts.id, {
-    onDelete: 'set null',
-  }),
-  codexAccountId: text('codex_account_id').references(() => accounts.id, {
-    onDelete: 'set null',
-  }),
-  /** Engine the new-session form preselects; `null`: none. */
-  presetEngine: text('preset_engine').$type<AgentEngineId>(),
-  /** Preset repositories in order (the first is the main repository). */
-  repositories: text('repositories', { mode: 'json' })
-    .$type<SessionRepositoryRequest[]>()
-    .notNull()
-    .default(sql`'[]'`),
-  /** Preselected in the new-session form; at most one. */
-  isDefault: integer('is_default', { mode: 'boolean' })
-    .notNull()
-    .default(false),
-  createdAt: createdAt(),
-  updatedAt: timestamp('updated_at').notNull(),
-});
-
-/**
- * Variables (`kind` `variable`: `name` gets `value`) and files (`file`: a
- * file `file_name` with the content `value`, its path in the variable
- * `name`) of an environment. Secrets have `value` `null` and the value in
- * `encrypted` (AES-256-GCM, see `SecretCipher`).
- */
-export const environmentEntries = sqliteTable(
-  'environment_entries',
-  {
-    id: text('id').primaryKey(),
-    environmentId: text('environment_id')
-      .notNull()
-      .references(() => environments.id, { onDelete: 'cascade' }),
-    position: integer('position').notNull(),
-    kind: text('kind').$type<'variable' | 'file'>().notNull(),
-    name: text('name').notNull(),
-    fileName: text('file_name'),
-    secret: integer('secret', { mode: 'boolean' }).notNull(),
-    value: text('value'),
-    encrypted: text('encrypted'),
-    /** Length of the plain value in characters. */
-    length: integer('length').notNull(),
-  },
-  (table) => [
-    uniqueIndex('environment_entries_environment_name').on(
-      table.environmentId,
-      table.name,
-    ),
-  ],
-);
-
-/**
  * Accounts sessions work with (see `AccountDto`). `directory` is the name
  * of the Claude Code configuration directory under `<claudeDir>/crm-accounts`;
  * `null` for the main account, which uses the main directory itself. Login
@@ -228,15 +153,6 @@ export const sessions = sqliteTable('sessions', {
    * readable, ended; `null` while not archived.
    */
   archivedAt: timestamp('archived_at'),
-  /** Environment chosen at creation; `null` without or after deletion. */
-  environmentId: text('environment_id').references(() => environments.id, {
-    onDelete: 'set null',
-  }),
-  /** The environment's setup script for this session (see `SetupStatus`). */
-  environmentSetupStatus: text('environment_setup_status')
-    .$type<SetupStatus>()
-    .notNull()
-    .default('none'),
   /**
    * Position of the directory that is Claude Code's working directory
    * (`switch_directory`, or the app when that clone is removed after its
@@ -329,6 +245,47 @@ export interface LimitWait {
    */
   chosen?: boolean;
 }
+
+/**
+ * Secrets sessions get on request (`read_secret`) with the user's approval.
+ * The value is only in `encrypted` (AES-256-GCM, see `SecretCipher`, with
+ * the secret's ID as associated data).
+ */
+export const secrets = sqliteTable('secrets', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull().unique(),
+  description: text('description'),
+  encrypted: text('encrypted').notNull(),
+  /** Length of the plain value in characters. */
+  length: integer('length').notNull(),
+  createdAt: createdAt(),
+  updatedAt: timestamp('updated_at').notNull(),
+});
+
+/**
+ * Secrets a session received: masked in its events, and the secret cannot
+ * be deleted while the session exists. `forSession`: the user allowed it
+ * for the rest of the session (asked no more).
+ */
+export const sessionSecrets = sqliteTable(
+  'session_secrets',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    secretId: text('secret_id')
+      .notNull()
+      .references(() => secrets.id),
+    forSession: integer('for_session', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    grantedAt: timestamp('granted_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.sessionId, table.secretId] }),
+    index('session_secrets_secret').on(table.secretId),
+  ],
+);
 
 /**
  * Sessions deleted for good, so that their usage stays attributable: the
