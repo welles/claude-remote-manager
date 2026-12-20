@@ -5,6 +5,8 @@ import {
   READ_SECRET_TOOL_NAME,
 } from '../sessions/app-tools';
 import { flush, waitFor } from '../sessions/testing/fake-agent';
+import { SessionEventRepository } from '../sessions/session-event.repository';
+import { sessionAllows } from '../sessions/permission-requests';
 import { WorkspaceHarness } from '../workspaces/testing/workspace-harness';
 
 describe('secrets in sessions', () => {
@@ -218,5 +220,134 @@ describe('secrets in sessions', () => {
     harness.service.forget(session.id);
     harness.secrets.remove(secret.id);
     expect(harness.secrets.list()).toEqual([]);
+  });
+
+  /** A started session that received API_TOKEN (allowed once). */
+  const granted = async () => {
+    harness.secrets.create({ name: 'API_TOKEN', value: SECRET });
+    const started_ = await started();
+    harness.approver.autoAnswer = { decision: 'allow', scope: 'once' };
+    await started_.read.handler(
+      { name: 'API_TOKEN', reason: 'x' },
+      { toolUseId: 'grant' },
+    );
+    harness.approver.autoAnswer = null;
+    return started_;
+  };
+
+  it('masks a received secret split across streamed pieces', async () => {
+    const { session } = await granted();
+    const base = { parent_tool_use_id: null, uuid: 'u', session_id: 's' };
+    const delta = (text: string) => ({
+      type: 'stream_event',
+      event: {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'text_delta', text },
+      },
+      ...base,
+    });
+    harness.runner.last.emit(
+      {
+        type: 'stream_event',
+        event: { type: 'message_start', message: { id: 'm2' } },
+        ...base,
+      } as never,
+      {
+        type: 'stream_event',
+        event: {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'text', text: '' },
+        },
+        ...base,
+      } as never,
+      delta('Key: sk_live_') as never,
+      delta('abcdef123 done, more words follow') as never,
+    );
+    await flush();
+    const streamed = harness
+      .eventsOfType(session.id, 'assistant.delta')
+      .map((event) => event.text)
+      .join('');
+    expect(streamed).toContain('Key: ***');
+    expect(streamed).not.toContain('sk_live_');
+  });
+
+  it('masks a received secret cut by the truncation of a tool result', async () => {
+    const { session } = await granted();
+    const output = `${'x'.repeat(7995)}${SECRET} and more`;
+    harness.runner.last.emit(
+      {
+        type: 'assistant',
+        message: {
+          id: 'm1',
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool_use',
+              id: 'bash-1',
+              name: 'Bash',
+              input: { command: 'cat' },
+            },
+          ],
+        },
+        parent_tool_use_id: null,
+      } as never,
+      {
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 'bash-1', content: output },
+          ],
+        },
+        parent_tool_use_id: null,
+      } as never,
+    );
+    await flush();
+    const [result] = harness.eventsOfType(
+      session.id,
+      'tool.result',
+    ) as unknown as {
+      content: string;
+      truncated: boolean;
+    }[];
+    expect(result.truncated).toBe(true);
+    expect(result.content).not.toContain(SECRET.slice(0, 5));
+  });
+
+  it('masks a received secret in the error of a failed process', async () => {
+    const { session } = await granted();
+    harness.runner.last.crash(new Error(`crashed with ${SECRET}`));
+    await waitFor(
+      () => harness.sessions.require(session.id).status === 'failed',
+    );
+    const lastError = harness.sessions.require(session.id).lastError ?? '';
+    expect(lastError).toContain('crashed with ***');
+  });
+
+  it('masks events recorded for a session that is not in memory', async () => {
+    const { session } = await granted();
+    await harness.service.end(session.id);
+    harness.service.forget(session.id);
+    harness.service.recordEvent(session.id, {
+      type: 'notice',
+      level: 'info',
+      text: `Committed ${SECRET}`,
+    });
+    const stored = new SessionEventRepository(harness.db).list(session.id);
+    const texts = JSON.stringify(stored.map((entry) => entry.event));
+    expect(texts).toContain('Committed ***');
+    expect(texts).not.toContain(SECRET);
+  });
+
+  it('gives the engines no rule for a secret allowed for the session', async () => {
+    harness.secrets.create({ name: 'API_TOKEN', value: SECRET });
+    const { session, read } = await started();
+    harness.approver.autoAnswer = { decision: 'allow', scope: 'session' };
+    await read.handler({ name: 'API_TOKEN', reason: 'x' }, { toolUseId: 't1' });
+    const stored = new SessionEventRepository(harness.db).list(session.id);
+    expect(sessionAllows(stored).rules).toEqual([]);
   });
 });

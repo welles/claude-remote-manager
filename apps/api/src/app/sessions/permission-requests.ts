@@ -21,6 +21,7 @@ import {
   optionalString,
   requireObject,
 } from '../common/validation';
+import { READ_SECRET_TOOL_NAME } from './app-tools';
 import type { StoredEvent } from './session-event.repository';
 
 /** Claude Code's question tool and the tools of plan mode. */
@@ -381,7 +382,11 @@ export function sessionAllows(stored: StoredEvent[]): {
       event.sessionAllow
     ) {
       for (const rule of event.sessionAllow.rules) {
-        rules.add(rule);
+        // read_secret's session grants live in `session_secrets`: its rule
+        // only offered the scope and is no rule for the engines.
+        if (!rule.startsWith(`${READ_SECRET_TOOL_NAME}(`)) {
+          rules.add(rule);
+        }
       }
       for (const directory of event.sessionAllow.directories) {
         directories.add(directory);
