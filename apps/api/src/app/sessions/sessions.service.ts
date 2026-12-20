@@ -4467,7 +4467,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       description:
         'Get one of the secrets list_secrets names, as a file: the user is asked to allow it ' +
         '(once, or for the rest of the session), then the result gives the path of a file ' +
-        '(readable only by you) that holds the value, never the value itself. Use it from ' +
+        "(outside the repositories, readable only by the session's user) that holds the value, never the value itself. Use it from " +
         'there, e.g. `curl -H "Authorization: Bearer $(cat <path>)"` or ' +
         '`export NAME="$(cat <path>)"`. Never print the value, and never write it into ' +
         'files that may be committed or shared. The file exists until this process ends; ' +
@@ -4527,9 +4527,9 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
               },
             ],
             suppressAlwaysAllow: false,
-            // Cancelled with the session's other requests (interrupt, end,
-            // process exit).
-            signal: new AbortController().signal,
+            // Also cancelled with the session's other requests (interrupt,
+            // end, process exit).
+            signal: context.signal ?? new AbortController().signal,
             onRequest: (event) => {
               this.append(live, event);
               this.publishStatus(live);
@@ -4540,9 +4540,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
             },
           });
           if (decision.behavior === 'deny') {
-            if (decision.interrupt && live.run) {
-              live.interruptRequested ??= 'denied';
-            }
+            // Without a message the text tells the agent to stop; the app
+            // does not interrupt the turn (the tool returns normally).
             return {
               isError: true,
               text: `The secret ${row.name} was not given: ${decision.message}`,
@@ -4550,12 +4549,18 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           }
           forSession = decision.resolution.scope === 'session';
         }
-        // The secret may have been changed or removed while the user decided.
-        const current = secrets.byName(name);
+        // Exactly the secret the user saw: by its ID, and not renamed.
+        const current = secrets.byId(row.id);
         if (!current) {
           return {
             isError: true,
             text: `The secret ${name} was removed meanwhile.`,
+          };
+        }
+        if (current.name !== row.name) {
+          return {
+            isError: true,
+            text: `The secret ${name} was renamed to ${current.name} meanwhile; ask again with its new name.`,
           };
         }
         let path: string;
@@ -4569,7 +4574,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         }
         return {
           text:
-            `The secret ${current.name} is in the file ${path} (readable only by you; it exists until this process ends).` +
+            `The secret ${current.name} is in the file ${path} (outside the repositories; it exists until this process ends).` +
             (forSession
               ? ' The user allowed it for the rest of the session: asking again does not ask them.'
               : '') +

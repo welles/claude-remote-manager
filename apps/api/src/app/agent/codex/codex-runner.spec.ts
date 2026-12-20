@@ -478,7 +478,10 @@ describe('CodexRunner', () => {
       expect(approve).not.toHaveBeenCalled();
       expect(handler).toHaveBeenCalledWith(
         { value: 42 },
-        { toolUseId: expect.stringMatching(/^call-/) },
+        {
+          toolUseId: expect.stringMatching(/^call-/),
+          signal: expect.any(AbortSignal),
+        },
       );
       expect(texts(turn.events)).toEqual(['tool said: got {"value":42}']);
       expect(logOf(turn.events)).toContainEqual(

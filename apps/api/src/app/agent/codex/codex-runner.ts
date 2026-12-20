@@ -1865,7 +1865,10 @@ class CodexProcess implements AgentRun {
       approvedInput = result.updatedInput ?? input;
     }
     try {
-      const output = await tool.handler(approvedInput, { toolUseId: callId });
+      const output = await tool.handler(approvedInput, {
+        toolUseId: callId,
+        signal,
+      });
       return {
         contentItems: [{ type: 'inputText', text: output.text }],
         success: output.isError !== true,

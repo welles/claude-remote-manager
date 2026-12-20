@@ -814,10 +814,12 @@ Every session (Claude Code and Codex) has two app tools:
   `secretRead`, pushed like any approval), so the engine's own check does not ask (both tools are
   in `APP_TOOLS_WITHOUT_APPROVAL` and the process's allowed tools). "Allow for this session"
   (`session_secrets.for_session`) gives that secret to the session again without asking, also to
-  later processes. Allowed, the value is written to `SECRET_FILES_DIR/<session>/<NAME>` (directories
-  `0700`, file `0600`, an existing file unlinked first) and Claude gets only the path. The files of
-  a session are removed when its process ends (unlinking the known files, then the empty
-  directory) and all of them at startup.
+  later processes. Allowed, the value is written to `SECRET_FILES_DIR/<session>-<uuid>/<NAME>`, a
+  directory per process (`0700`, file `0600`, written to a new file that then replaces the
+  old one) and Claude gets only the path. The files of a process are removed when it ends
+  (unlinking the known files, then the empty directory) and all of them at startup (only if
+  the root is a directory of the app's user). The approval is a rule, not a security boundary:
+  API and sessions run as the same user.
 
 A session that received a secret (`session_secrets`) masks its current value in its events like
 other secrets: values of at least 6 characters (for multi-line values the values in them,

@@ -85,6 +85,11 @@ export class SecretsService {
       .all();
   }
 
+  /** The secret with that ID, if any. */
+  byId(id: string): SecretRow | undefined {
+    return this.db.select().from(secrets).where(eq(secrets.id, id)).get();
+  }
+
   /** The secret of that name, if any. */
   byName(name: string): SecretRow | undefined {
     return this.db.select().from(secrets).where(eq(secrets.name, name)).get();
