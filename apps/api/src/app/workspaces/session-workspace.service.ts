@@ -7,7 +7,6 @@ import {
   Inject,
   Injectable,
   Logger,
-  Optional,
 } from '@nestjs/common';
 import type {
   CreateSessionRequest,
@@ -37,7 +36,6 @@ import {
   type NewSessionDirectory,
   type SessionDirectoryRecord,
   type SessionRecord,
-  workingDirectory as workingDirectoryOf,
 } from '../sessions/session.repository';
 import { SettingsService } from '../settings/settings.service';
 import { cloneRule, scratchRule, WorkspaceEntries } from './workspace-entries';

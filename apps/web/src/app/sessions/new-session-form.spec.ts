@@ -654,21 +654,6 @@ describe('NewSessionForm', () => {
     expect(changed()).toEqual([]);
   });
 
-  /** Starts the form and answers the model list; the rest is up to the test. */
-  const start = () => {
-    const fixture = TestBed.createComponent(NewSessionForm);
-    fixture.detectChanges();
-    flushEngines(http);
-    http.expectOne('/api/accounts').flush(mainAccountList());
-    http.expectOne('/api/models').flush({
-      models: [],
-      source: 'claude-code',
-      updatedAt: null,
-    });
-    const form = fixture.componentInstance as unknown as FormInternals;
-    return { fixture, form };
-  };
-
   describe('with several engines', () => {
     const chatgpt = (overrides: Partial<AccountDto> = {}) =>
       accountDto({

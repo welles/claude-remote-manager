@@ -23,7 +23,6 @@ import type {
   SessionDirectoryKind,
   SessionDirectoryState,
   SessionPermissionMode,
-  SessionRepositoryRequest,
   SessionStatus,
   SessionTitleSource,
   SetupStatus,
