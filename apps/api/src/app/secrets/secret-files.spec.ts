@@ -47,6 +47,16 @@ describe('SecretFiles', () => {
     expect(existsSync(join(dir, 'root'))).toBe(false);
   });
 
+  it('leaves nothing behind when the process ends during a write', async () => {
+    const files = new SecretFiles(join(dir, 'root'));
+    const first = await files.write('s1', 'A', 'one');
+    const pending = files.write('s1', 'B', 'two');
+    const removal = files.removeSession('s1');
+    await expect(pending).rejects.toThrow(/ended meanwhile/);
+    await removal;
+    expect(existsSync(dirname(first))).toBe(false);
+  });
+
   it('never writes through a link planted at the path', async () => {
     const files = new SecretFiles(join(dir, 'root'));
     const path = await files.write('s1', 'KEY', 'first');
