@@ -70,8 +70,6 @@ export class RepositoryField {
   readonly taken = input<ReadonlySet<string>>(new Set());
   /** A repository was chosen (and registered, if it was not). */
   readonly chosen = output<RepositoryDto>();
-  /** The user chose an option (before a registration finishes). */
-  readonly picking = output<void>();
   /** A GitHub repository is being registered (the value follows after). */
   readonly busy = output<boolean>();
 
@@ -241,7 +239,6 @@ export class RepositoryField {
 
   protected choose(option: RepositoryOption): void {
     this.error.set(null);
-    this.picking.emit();
     if (option.kind === 'registered') {
       this.text.set(option.repository.fullName);
       this.chosen.emit(option.repository);

@@ -88,6 +88,15 @@ export function loadZod(): Promise<typeof Zod> {
  * The tool use ID Claude Code sends with a call of an MCP tool, in the
  * request's `_meta` (`claudecode/toolUseId`); `null` without.
  */
+export function signalOf(extra: unknown): AbortSignal | undefined {
+  const signal =
+    typeof extra === 'object' && extra !== null
+      ? (extra as { signal?: unknown }).signal
+      : undefined;
+  return signal instanceof AbortSignal ? signal : undefined;
+}
+
+/** The tool use ID of an MCP request, see below. */
 export function toolUseIdOf(extra: unknown): string | null {
   const meta =
     typeof extra === 'object' && extra !== null
@@ -125,7 +134,7 @@ export async function appMcpServers(
           try {
             const result = await definition.handler(
               input as Record<string, unknown>,
-              { toolUseId: toolUseIdOf(extra) },
+              { toolUseId: toolUseIdOf(extra), signal: signalOf(extra) },
             );
             return {
               content: [{ type: 'text', text: result.text }],

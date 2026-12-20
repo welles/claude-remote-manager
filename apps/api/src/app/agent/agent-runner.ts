@@ -18,6 +18,8 @@ import type * as Zod from 'zod';
 export interface AgentToolContext {
   /** The tool use (`claudecode/toolUseId` of the MCP request), if known. */
   toolUseId: string | null;
+  /** Fires when the engine abandons the call (e.g. the turn was cancelled). */
+  signal?: AbortSignal;
 }
 
 /** Result of one of the app's own tools. */

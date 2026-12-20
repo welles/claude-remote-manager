@@ -161,6 +161,48 @@ describe('secrets in sessions', () => {
     expect(harness.approver.requests).toHaveLength(1);
   });
 
+  it('gives nothing when the secret was renamed while the user decided', async () => {
+    const created = harness.secrets.create({
+      name: 'API_TOKEN',
+      value: SECRET,
+    });
+    const { session, read } = await started();
+    const pending = read.handler(
+      { name: 'API_TOKEN', reason: 'x' },
+      { toolUseId: 't1' },
+    );
+    await flush();
+    harness.secrets.update(created.id, { name: 'OLD_TOKEN' });
+    harness.secrets.create({ name: 'API_TOKEN', value: 'another-value' });
+    const [request] = harness.eventsOfType(session.id, 'permission.request');
+    harness.approver.respond(session.id, request.requestId, {
+      decision: 'allow',
+    });
+    const result = await pending;
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('renamed to OLD_TOKEN');
+    expect(existsSync(harness.config.secretFilesDir)).toBe(false);
+  });
+
+  it('withdraws the request when the engine abandons the call', async () => {
+    harness.secrets.create({ name: 'API_TOKEN', value: SECRET });
+    const { session, read } = await started();
+    const abort = new AbortController();
+    const pending = read.handler(
+      { name: 'API_TOKEN', reason: 'x' },
+      { toolUseId: 't1', signal: abort.signal },
+    );
+    await flush();
+    expect(harness.approver.hasPending(session.id)).toBe(true);
+    abort.abort();
+    const result = await pending;
+    expect(result.isError).toBe(true);
+    expect(harness.approver.hasPending(session.id)).toBe(false);
+    expect(
+      harness.eventsOfType(session.id, 'permission.resolved'),
+    ).toHaveLength(1);
+  });
+
   it('keeps a secret a session received until the session is deleted', async () => {
     const secret = harness.secrets.create({ name: 'API_TOKEN', value: SECRET });
     const { session, read } = await started();
