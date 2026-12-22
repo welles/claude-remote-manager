@@ -211,6 +211,31 @@ describe('buildHistory', () => {
     ]);
   });
 
+  it('keeps trailing events at the end when a turn without stored events came before', () => {
+    const items = buildHistory(
+      [
+        user('u1', 'q1'),
+        assistant('a1', 'r1'),
+        user('u2', 'q2'),
+        assistant('a2', 'r2'),
+      ],
+      [
+        stored('turn 1', 'a1', 'u1'),
+        stored('restart', null, null),
+        stored('failed to start', 'lost', 'lost'),
+      ],
+    );
+    expect(texts(items)).toEqual([
+      'q1',
+      'r1',
+      'notice:turn 1',
+      'q2',
+      'r2',
+      'notice:restart',
+      'notice:failed to start',
+    ]);
+  });
+
   it('dates stored events and leaves transcript events undated', () => {
     const items = buildHistory([user('u1', 'q')], [stored('n', 'u1', 'u1')]);
     expect(items.map((item) => item.at)).toEqual([
