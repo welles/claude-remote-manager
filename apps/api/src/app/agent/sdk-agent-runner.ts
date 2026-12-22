@@ -578,7 +578,10 @@ export class SdkAgentRunner implements AgentRunner {
             },
           ),
         ),
-      setPermissionMode: (mode) => query.setPermissionMode(claudeMode(mode)),
+      setPermissionMode: async (mode) => {
+        // The answer may name the mode now in effect; the app keeps the one it asked for.
+        await query.setPermissionMode(claudeMode(mode));
+      },
       setModel: (model) => query.setModel(model ?? undefined),
       stopTask: (taskId) => query.stopTask(taskId),
       supportedCommands: async () =>
