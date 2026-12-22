@@ -162,19 +162,21 @@ export function buildHistory(
   const newestSuggestion = stored.findLast(
     (item) => item.event.type === 'prompt.suggestion',
   );
-  const compacted = entries.some((entry) =>
+  // The transcript has the newest compactions itself.
+  const isCompactionNotice = ({ event }: StoredEvent) =>
+    event.type === 'notice' && COMPACTION_NOTICE.test(event.text);
+  const compactions = entries.filter((entry) =>
     entry.events.some((event) => event.type === 'conversation.compacted'),
+  ).length;
+  const shownCompactions = new Set(
+    compactions > 0
+      ? stored.filter(isCompactionNotice).slice(-compactions)
+      : [],
   );
   stored = stored.filter(
-    ({ event }, index) =>
-      (event.type !== 'prompt.suggestion' ||
-        stored[index] === newestSuggestion) &&
-      // The transcript has the compaction itself.
-      !(
-        compacted &&
-        event.type === 'notice' &&
-        COMPACTION_NOTICE.test(event.text)
-      ),
+    (item) =>
+      (item.event.type !== 'prompt.suggestion' || item === newestSuggestion) &&
+      !shownCompactions.has(item),
   );
   const entryIds = new Set(entries.map((entry) => entry.uuid));
   const userIds = new Set(
