@@ -163,8 +163,13 @@ jobs:
           if [ "$EXISTS" = "true" ] && git diff --quiet "origin/$BRANCH" HEAD; then
             echo "$BRANCH already holds this update."
           else
-            # The branch holds only this workflow's commits (checked above).
-            git push --force origin "$BRANCH"
+            # The branch holds only this workflow's commits (checked above);
+            # the lease fails the run instead of overwriting a commit pushed since.
+            if [ "$EXISTS" = "true" ]; then
+              git push --force-with-lease="$BRANCH:$(git rev-parse "origin/$BRANCH")" origin "$BRANCH"
+            else
+              git push origin "$BRANCH"
+            fi
           fi
 
           if [ "$AUTOMERGE" = "true" ]; then

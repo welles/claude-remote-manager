@@ -73,6 +73,10 @@ npm run db:generate    # SQL migration after changing apps/api/src/app/db/schema
 
 The scripts wrap Nx; use `npx nx <target> <project>` for a single project, e.g. `npx nx test web`.
 
+The Angular dev server proxies `/api`, including the WebSocket, to the API
+(`apps/web/proxy.conf.json`). In production the API serves the built web app itself from
+`WEB_ROOT`.
+
 ### Engine updates
 
 New models come with a newer Claude Agent SDK, which bundles Claude Code. The workflow
@@ -82,18 +86,15 @@ request each on `deps/engine-<id>` when npm has a newer version. The pull reques
 and `apps/api` package.json and package-lock.json. Same-major updates get the label
 `engine-automerge`, and `merge-engine-updates.yml` squash-merges them once CI passed for their
 head commit; the Claude review does not run on these. A new major version gets the label
-`claude-review` (reviewed on every push) and is left for a manual merge. Closing a pull request without merging skips that version. Fix commits pushed to an
-open one after red CI are kept; such a pull request loses `engine-automerge`, gets `claude-review`
+`claude-review` (reviewed on every push) and is left for a manual merge. Closing a pull request
+without merging skips that version. Fix commits pushed to an open one after red CI are kept; once
+CI has finished on such a commit, the pull request loses `engine-automerge`, gets `claude-review`
 and is merged by hand. A pull request behind main is rebuilt (the merge workflow starts
 update-engines.yml, also after each merge) instead of merged. A failed merge run (for example an
-expired token) has to be re-run by hand. Both workflows need the Actions secret `ENGINE_UPDATE_TOKEN`, a
-fine-grained token for this repository with Contents and Pull requests read/write; renew it
-before it expires. Pushes made with the workflows' own token would start no CI. CI catches
-build and type breaks, not runtime changes of the engines.
-
-The Angular dev server proxies `/api`, including the WebSocket, to the API
-(`apps/web/proxy.conf.json`). In production the API serves the built web app itself from
-`WEB_ROOT`.
+expired token) has to be re-run by hand. Both workflows need the Actions secret
+`ENGINE_UPDATE_TOKEN`, a fine-grained token for this repository with Contents and Pull requests
+read/write; renew it before it expires. Pushes made with the workflows' own token would start no
+CI. CI catches build and type breaks, not runtime changes of the engines.
 
 ### Trying it locally
 
