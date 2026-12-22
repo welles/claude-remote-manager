@@ -1353,6 +1353,15 @@ export class ReviewsService
           reviewLoopFailures: 0,
         });
       }
+      if (!kept) {
+        // The session's pause ended: also where it was kept on a pull
+        // request whose loop Claude turned off (`set_pr_automation`).
+        for (const pull of record.pullRequests) {
+          if (!pull.reviewLoop && pull.reviewLoopPaused !== null) {
+            this.records.updatePullRequest(pull.id, { reviewLoopPaused: null });
+          }
+        }
+      }
       if (outdated.length > 0) {
         // Counted, but the loop reviews again once the turn is over.
         this.sessions.recordEvent(record.id, {
