@@ -5,7 +5,11 @@
  * left out; unknown variants are tolerated.
  */
 
-/** The Codex version the adapter is written against. */
+/**
+ * The Codex version the adapter is written against (its protocol types were
+ * generated from it). Not the bundled version: update-engines.yml raises
+ * `@openai/codex` in package.json without touching this.
+ */
 export const CODEX_VERSION = '0.171.0';
 
 export type CodexApprovalPolicy = 'untrusted' | 'on-request' | 'never';

@@ -73,6 +73,21 @@ npm run db:generate    # SQL migration after changing apps/api/src/app/db/schema
 
 The scripts wrap Nx; use `npx nx <target> <project>` for a single project, e.g. `npx nx test web`.
 
+### Engine updates
+
+New models come with a newer Claude Agent SDK, which bundles Claude Code. The workflow
+`update-engines.yml` runs weekly (Mondays 05:00 UTC) and by hand (Actions → Update engines → Run
+workflow). For `@anthropic-ai/claude-agent-sdk` and `@openai/codex` it opens or updates one pull
+request each on `deps/engine-<id>` when npm has a newer version. The pull request changes the root
+and `apps/api` package.json and package-lock.json. Same-major updates get the label
+`engine-automerge`, and `merge-engine-updates.yml` squash-merges them once CI passed for their
+head commit; the Claude review does not run on these branches. A new major version is left for a
+manual merge. Closing a pull request without merging skips that version. Fix commits pushed to an
+open one after red CI are kept. Both workflows need the Actions secret `ENGINE_UPDATE_TOKEN`, a
+fine-grained token for this repository with Contents and Pull requests read/write; renew it
+before it expires. Pushes made with the workflows' own token would start no CI. CI catches
+build and type breaks, not runtime changes of the engines.
+
 The Angular dev server proxies `/api`, including the WebSocket, to the API
 (`apps/web/proxy.conf.json`). In production the API serves the built web app itself from
 `WEB_ROOT`.
@@ -1183,8 +1198,9 @@ engine choice. The independent reviewer runs with either engine (see
 ### Codex
 
 Codex (OpenAI) is the second adapter (`apps/api/src/app/agent/codex/`), offered wherever the
-server has it: the app depends on a pinned `@openai/codex` (`CODEX_VERSION`, the protocol types
-in `codex-protocol.ts` are written against it) and runs its native binary for the platform;
+server has it: the app depends on a pinned `@openai/codex` (kept current by the workflow
+update-engines.yml, see "Engine updates") and runs its native binary for the platform; the
+protocol types in `codex-protocol.ts` are written against `CODEX_VERSION`, which can be older;
 `CODEX_EXECUTABLE` overrides it, `codex` on the PATH is the last resort. The Nix package wraps
 it.
 
