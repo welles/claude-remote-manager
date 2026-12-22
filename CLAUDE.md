@@ -24,7 +24,8 @@ Instructions for Claude sessions working on this repository. What the app is and
 - Exception (owner's decision 2026-12-22): the engine update PRs of `update-engines.yml`
   (branches `deps/engine-*`, label `engine-automerge`) get no Claude review and are merged
   automatically on green CI (README "Engine updates"); a fix you push to such a PR takes it out
-  of automerge and gets it reviewed. Do not name your own branches
+  of automerge and gets it reviewed (label `claude-review`, every push). New major versions are
+  reviewed and merged by hand. Do not name your own branches
   `deps/engine-*`.
 - Before a PR: `npx nx run-many -t lint test build -p api web shared-types`; for changes to
   the image (`Dockerfile`, `docker/`, `claude-md/`) also `docker build` and
