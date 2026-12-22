@@ -170,7 +170,7 @@ jobs:
           if [ "$AUTOMERGE" = "true" ]; then
             note="Same major version: merged automatically once CI is green (merge-engine-updates.yml). If CI fails, the pull request stays open for a fix on this branch. Closing it without merging skips this version."
           else
-            note="**New major version:** not merged automatically; check the changes and merge by hand."
+            note="**New major version:** reviewed (label claude-review) and not merged automatically; check the changes and merge by hand."
           fi
           body=$(printf '%s\n\n%s\n\n%s\n' \
             "Updates \`$PACKAGE\` from $CURRENT to $LATEST (root and \`apps/api\` package.json, package-lock.json)." \
@@ -189,4 +189,8 @@ jobs:
             gh label create "$LABEL" --color 0E8A16 \
               --description 'Engine update, merged automatically on green CI' 2> /dev/null || true
             gh pr edit "$number" --add-label "$LABEL"
+          else
+            # A new major version is reviewed and merged by hand.
+            gh label create claude-review 2> /dev/null || true
+            gh pr edit "$number" --add-label claude-review
           fi

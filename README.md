@@ -81,8 +81,8 @@ workflow). For `@anthropic-ai/claude-agent-sdk` and `@openai/codex` it opens or 
 request each on `deps/engine-<id>` when npm has a newer version. The pull request changes the root
 and `apps/api` package.json and package-lock.json. Same-major updates get the label
 `engine-automerge`, and `merge-engine-updates.yml` squash-merges them once CI passed for their
-head commit; the Claude review does not run on these branches. A new major version is left for a
-manual merge. Closing a pull request without merging skips that version. Fix commits pushed to an
+head commit; the Claude review does not run on these. A new major version gets the label
+`claude-review` (reviewed on every push) and is left for a manual merge. Closing a pull request without merging skips that version. Fix commits pushed to an
 open one after red CI are kept; such a pull request loses `engine-automerge`, gets `claude-review`
 and is merged by hand. A pull request behind main is rebuilt (the merge workflow starts
 update-engines.yml, also after each merge) instead of merged. A failed merge run (for example an

@@ -57,10 +57,6 @@ jobs:
             echo "#$number has a newer head commit than the one CI checked; its own CI run decides."
             exit 0
           fi
-          if ! jq -e '.labels | map(.name) | index("engine-automerge")' <<< "$pr" > /dev/null; then
-            echo "#$number is not labelled engine-automerge; left for a manual merge."
-            exit 0
-          fi
           bot='41898282+github-actions[bot]@users.noreply.github.com'
           foreign=$(gh pr view "$number" --json commits \
             | jq --arg bot "$bot" '[.commits[] | select(
@@ -68,9 +64,17 @@ jobs:
                 or (.messageHeadline | startswith("build(deps): update ") | not))] | length')
           if [ "$foreign" != "0" ]; then
             echo "::notice::#$number has commits besides the version bump; left for review and a manual merge."
-            gh pr edit "$number" --remove-label engine-automerge
-            gh label create claude-review 2> /dev/null || true
-            gh pr edit "$number" --add-label claude-review
+            if jq -e '.labels | map(.name) | index("engine-automerge")' <<< "$pr" > /dev/null; then
+              gh pr edit "$number" --remove-label engine-automerge
+            fi
+            if ! jq -e '.labels | map(.name) | index("claude-review")' <<< "$pr" > /dev/null; then
+              gh label create claude-review 2> /dev/null || true
+              gh pr edit "$number" --add-label claude-review
+            fi
+            exit 0
+          fi
+          if ! jq -e '.labels | map(.name) | index("engine-automerge")' <<< "$pr" > /dev/null; then
+            echo "#$number is not labelled engine-automerge; left for a manual merge."
             exit 0
           fi
           behind=$(gh api "repos/$GH_REPO/compare/main...$SHA" --jq '.behind_by')
