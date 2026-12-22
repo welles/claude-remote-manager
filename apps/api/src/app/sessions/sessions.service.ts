@@ -1642,6 +1642,12 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         'The agent no longer waits for this secret; the value was not stored',
       );
     }
+    if (this.secrets.own.byName(sessionId, asked.name)?.origin === 'agent') {
+      // Handed over while the request waited: not replaced unseen.
+      throw new ConflictException(
+        `The agent handed over a secret named ${asked.name} meanwhile; the value was not stored. Deny the request, so that the agent asks under another name`,
+      );
+    }
     // No await between the check and the answer: it is still pending.
     this.secrets.own.store(sessionId, {
       name: asked.name,

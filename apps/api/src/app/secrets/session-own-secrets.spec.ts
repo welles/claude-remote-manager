@@ -224,6 +224,22 @@ describe('secrets of a session', () => {
       expect(everything(session.id)).toContain('*** and ***');
     });
 
+    it('does not replace a value handed over while the request waited', async () => {
+      const session = await started();
+      const result = ask(session, 'SIGNING_KEY');
+      const requestId = await pendingId(session.id);
+      expect((await handedOver(session)).isError).toBeUndefined();
+      await expect(
+        harness.service.provideSecret(session.id, requestId, { value: SECRET }),
+      ).rejects.toThrow('handed over');
+      const [secret] = harness.secrets.own.list(session.id);
+      expect(harness.service.retrieveSecret(session.id, secret.id).value).toBe(
+        PEM,
+      );
+      harness.approver.cancelSession(session.id, 'interrupted');
+      expect((await result).isError).toBe(true);
+    });
+
     it('refuses names that are taken or invalid', async () => {
       harness.secrets.create({ name: 'APP_TOKEN', value: 'app-value-1' });
       const session = await started();
