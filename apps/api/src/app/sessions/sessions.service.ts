@@ -7232,22 +7232,18 @@ const SETUP_STREAM_PREFIX = 'setup:';
 
 /**
  * Masks an event's secrets. A truncated tool result may end inside a
- * secret (the start of it matches nothing): its last `longest - 1`
- * characters are dropped first, as for the tail of a setup script's
- * output.
+ * secret, whose start is dropped. Masking a masked event again changes
+ * nothing (see `maskEarlier`).
  */
 export function maskEvent<E extends SessionEventInput>(
   mask: SecretMasker,
   event: E,
 ): E {
-  if (event.type === 'tool.result' && event.truncated && mask.longest > 1) {
-    return mask({
-      ...event,
-      content: event.content.slice(
-        0,
-        Math.max(0, event.content.length - (mask.longest - 1)),
-      ),
-    });
+  if (event.type === 'tool.result' && event.truncated) {
+    const content = mask.withoutPartialEnd(event.content);
+    if (content !== event.content) {
+      return mask({ ...event, content });
+    }
   }
   return mask(event);
 }

@@ -16,14 +16,24 @@ export type SecretMasker = (<T>(value: T) => T) & {
   readonly longest: number;
   /** Masks one string. */
   readonly text: (text: string) => string;
+  /**
+   * A text that was cut off, without the start of a (single-line) masked
+   * string at its end, which matches nothing. Again changes nothing.
+   */
+  readonly withoutPartialEnd: (text: string) => string;
 };
 
 function masker(
   visit: (value: unknown) => unknown,
   text: (value: string) => string,
   longest: number,
+  withoutPartialEnd: (value: string) => string,
 ): SecretMasker {
-  return Object.assign(<T>(value: T) => visit(value) as T, { longest, text });
+  return Object.assign(<T>(value: T) => visit(value) as T, {
+    longest,
+    text,
+    withoutPartialEnd,
+  });
 }
 
 /** Masks nothing (sessions without secrets). */
@@ -31,6 +41,7 @@ export const NO_MASKING: SecretMasker = masker(
   (value) => value,
   (text) => text,
   0,
+  (text) => text,
 );
 
 /** Lines of a secret file masked on their own: long and without spaces. */
@@ -197,8 +208,35 @@ export function secretMasker(strings: string[]): SecretMasker {
     }
     return value;
   };
-  const hold = sorted.find((text) => !text.includes('\n'));
-  return masker(visit, maskString, hold?.length ?? 0);
+  const lines = sorted.filter((text) => !text.includes('\n'));
+  const withoutPartialEnd = (text: string): string => {
+    // Until nothing is left: cutting may uncover the start of another one.
+    for (;;) {
+      const partial = Math.max(
+        0,
+        ...lines.map((line) => partialEnd(text, line)),
+      );
+      if (partial === 0) {
+        return text;
+      }
+      text = text.slice(0, -partial);
+    }
+  };
+  return masker(visit, maskString, lines[0]?.length ?? 0, withoutPartialEnd);
+}
+
+/** Length of the longest real prefix of `secret` that `text` ends with. */
+function partialEnd(text: string, secret: string): number {
+  for (
+    let length = Math.min(secret.length - 1, text.length);
+    length > 0;
+    length--
+  ) {
+    if (text.endsWith(secret.slice(0, length))) {
+      return length;
+    }
+  }
+  return 0;
 }
 
 /**
