@@ -7,7 +7,7 @@ import {
   type OnModuleInit,
   Optional,
 } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import type {
   SearchHit,
   SearchMatch,
@@ -78,6 +78,7 @@ const hash = (text: string) => createHash('sha1').update(text).digest('hex');
  *   history holds; an unreadable transcript leaves them as they are;
  * - while a session runs, every user message and complete text block of
  *   Claude's is added as it arrives;
+ * - when a session gets a secret of its own, its entries are masked again;
  * - at startup, every session whose transcript changed or disappeared
  *   while the server was down (size and modification time differ from
  *   when it was indexed) is indexed again from its history;
@@ -111,6 +112,8 @@ export class SearchService implements OnModuleInit, OnModuleDestroy {
     };
     this.sessions.eventAppended = (sessionId, event) =>
       this.add(sessionId, event);
+    this.sessions.historyMasked = (sessionId, mask) =>
+      this.mask(sessionId, mask);
     // Startup work runs after the server is up.
     this.timer = setTimeout(() => {
       this.reconciling = this.reconcile().then(
@@ -158,6 +161,30 @@ export class SearchService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       this.logger.warn(`Indexing ${sessionId} failed: ${String(error)}`);
     }
+  }
+
+  /** Masks the session's entries (the value may have been in them before). */
+  mask(sessionId: string, mask: (text: string) => string): void {
+    this.db.transaction((tx) => {
+      const documents = tx
+        .select()
+        .from(searchDocuments)
+        .where(eq(searchDocuments.sessionId, sessionId))
+        .orderBy(asc(searchDocuments.id))
+        .all();
+      const masked = documents.map(({ kind, anchor, text }) => ({
+        kind,
+        anchor,
+        text: mask(text),
+      }));
+      if (masked.every(({ text }, index) => text === documents[index].text)) {
+        return;
+      }
+      tx.delete(searchDocuments)
+        .where(eq(searchDocuments.sessionId, sessionId))
+        .run();
+      this.insert(sessionId, masked, tx);
+    });
   }
 
   /**

@@ -100,6 +100,14 @@ describe('secrets of a session', () => {
       harness.service.get(id),
     ]);
 
+  /** What the app has of the session now (not what clients got before). */
+  const kept = async (id: string) =>
+    JSON.stringify([
+      (await harness.service.historyEvents(id)).events,
+      new SessionEventRepository(harness.db).list(id),
+      harness.service.get(id),
+    ]);
+
   describe('request_secret', () => {
     it('gives the entered value as a file and nowhere else', async () => {
       const session = await started();
@@ -133,6 +141,36 @@ describe('secrets of a session', () => {
       await say(`The token is ${SECRET}.`);
       expect(everything(session.id)).toContain('The token is ***.');
       expect(everything(session.id)).not.toContain(SECRET);
+    });
+
+    it('masks a value that was in the conversation before', async () => {
+      const session = await started();
+      const stored = new SessionEventRepository(harness.db);
+      harness.service.recordEvent(session.id, {
+        type: 'notice',
+        level: 'info',
+        text: `Stored ${SECRET}`,
+      });
+      harness.sessions.update(session.id, { title: `Use ${SECRET}` });
+      await say(`You pasted ${SECRET}`);
+      expect(JSON.stringify(stored.list(session.id))).toContain(SECRET);
+      const masked: string[] = [];
+      harness.service.historyMasked = (_id, mask) =>
+        void masked.push(mask(SECRET));
+
+      const before = await harness.service.subscribe(session.id);
+      await entered(session);
+      expect(await kept(session.id)).not.toContain(SECRET);
+      expect(JSON.stringify(stored.list(session.id))).toContain('Stored ***');
+      expect(harness.service.get(session.id).title).toBe('Use ***');
+      expect(masked).toEqual(['***']);
+      // A client that reconnects gets the masked events, not only new ones.
+      const after = await harness.service.subscribe(session.id, {
+        logId: before.logId,
+        seq: before.events.at(-1)?.seq as number,
+      });
+      expect(after.complete).toBe(true);
+      expect(JSON.stringify(after.events)).toContain('You pasted ***');
     });
 
     it('cannot be allowed without a value, but denied', async () => {
@@ -319,6 +357,44 @@ describe('secrets of a session', () => {
       expect(() =>
         harness.service.keepSecret(session.id, secret.id, { name: 'KEYSTORE' }),
       ).toThrow('download');
+    });
+
+    it('masks the short last line of Base64 without line breaks', async () => {
+      const session = await started();
+      const content = Buffer.concat([Buffer.from([0, 255]), randomBytes(64)]);
+      await handedOver(session, content, 'KEYSTORE');
+      const printed = content.toString('base64');
+      expect(printed.length - 76).toBe(12);
+      await say(`One line: ${printed}.`);
+      await say(`Two lines: ${printed.slice(0, 76)}\n${printed.slice(76)}.`);
+      expect(everything(session.id)).toContain('One line: ***.');
+      expect(everything(session.id)).toContain('Two lines: ***.');
+    });
+
+    it('masks a value printed before it was handed over', async () => {
+      const session = await started();
+      await say(`Created ${SECRET}`);
+      expect(await kept(session.id)).toContain(SECRET);
+      await handedOver(session, `${SECRET}\n`);
+      expect(await kept(session.id)).not.toContain(SECRET);
+      expect(await kept(session.id)).toContain('Created ***');
+    });
+
+    it('keeps a single line without the line break at its end', async () => {
+      const session = await started();
+      const keep = async (content: string, name: string) => {
+        await handedOver(session, content, name);
+        const row = harness.secrets.own.byName(session.id, name);
+        harness.service.keepSecret(session.id, row?.id as string, { name });
+        const kept = harness.secrets.byName(name);
+        return kept && harness.secrets.value(kept);
+      };
+      expect(await keep(`${SECRET}\n`, 'PASSWORD')).toBe(SECRET);
+      expect(await keep(PEM, 'PEM_KEY')).toBe(PEM);
+      const [secret] = harness.secrets.own.list(session.id);
+      expect(harness.service.retrieveSecret(session.id, secret.id).value).toBe(
+        `${SECRET}\n`,
+      );
     });
 
     it('takes paths relative to the working directory, and only files', async () => {

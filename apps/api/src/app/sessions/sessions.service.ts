@@ -760,6 +760,10 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   eventAppended:
     | ((sessionId: string, event: SessionEventInput) => void)
     | null = null;
+  /** Called when a session's earlier events were masked (the search index). */
+  historyMasked:
+    | ((sessionId: string, mask: (text: string) => string) => void)
+    | null = null;
 
   /**
    * The end of each session's last closed process, for engines whose
@@ -1655,11 +1659,39 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       origin: 'user',
       value,
     });
+    this.maskEarlier(sessionId);
     const answer = this.answerPermission(sessionId, requestId, {
       decision: 'allow',
     });
     this.publishUpdate(sessionId);
     return answer;
+  }
+
+  /**
+   * Masks what the app already has of a session after it got a secret of
+   * its own: unlike an app-wide one, the value may have been in the
+   * conversation before (pasted by the user, printed by the agent). Clients
+   * that show it already do so until they load the session again.
+   */
+  private maskEarlier(sessionId: string): void {
+    const mask = this.maskFor({ id: sessionId });
+    try {
+      this.live
+        .get(sessionId)
+        ?.log.rewrite((event) => maskEvent(mask, event), mask.text);
+      this.storedEvents.rewrite(sessionId, (event) => maskEvent(mask, event));
+      this.historyMasked?.(sessionId, mask.text);
+      // The title may be the start of the first message.
+      const title = this.sessions.get(sessionId)?.title;
+      if (title && mask.text(title) !== title) {
+        this.sessions.update(sessionId, { title: mask.text(title) });
+      }
+    } catch (error) {
+      // The secret is stored; the call that waits for it goes on.
+      this.logger.warn(
+        `Could not mask the earlier events of ${sessionId}: ${String(error)}`,
+      );
+    }
   }
 
   /** The value of a secret the agent handed over, for the user. */
@@ -4608,6 +4640,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           suggestions: [],
         }),
       handedOver: (toolUseId, secret) => {
+        this.maskEarlier(live.id);
         this.append(live, { type: 'secret.handed_over', toolUseId, secret });
         this.publishUpdate(live.id);
       },

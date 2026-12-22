@@ -1,9 +1,10 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { firstValueFrom } from 'rxjs';
-import type {
-  SessionSecretDto,
-  SessionSecretValue,
+import {
+  secretTextToCopy,
+  type SessionSecretDto,
+  type SessionSecretValue,
 } from '@claude-remote-manager/shared-types';
 import { errorMessage } from '../repositories/repositories-api';
 import { formatSize } from '../shown-files/shown-files-api';
@@ -111,7 +112,7 @@ export class SessionSecretCard {
   });
 
   protected async copy(): Promise<void> {
-    const text = this.fetch().then((value) => value.value);
+    const text = this.fetch().then((value) => secretTextToCopy(value.value));
     // Reported below; the clipboard may not wait for it.
     text.catch(() => undefined);
     try {
@@ -138,7 +139,7 @@ export class SessionSecretCard {
       return;
     }
     try {
-      this.shown.set((await this.fetch()).value);
+      this.shown.set(secretTextToCopy((await this.fetch()).value));
     } catch (error) {
       this.failed(error);
     }

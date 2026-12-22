@@ -25,11 +25,16 @@ const draftKey = (messageId: string, blockIndex: number) =>
  * complete `assistant.text` event replaces in constant time.
  */
 export class SessionLog {
-  readonly id = randomUUID();
-  private readonly events_: SessionEvent[] = [];
+  private id_ = randomUUID();
+  private events_: SessionEvent[] = [];
   private readonly drafts = new Map<string, AssistantDraft>();
   private nextSeq = 1;
   private lastText: string | null = null;
+
+  /** Positions in the log count only with the same ID (see {@link rewrite}). */
+  get id(): string {
+    return this.id_;
+  }
 
   /** All events of the log, oldest first (do not modify). */
   get events(): readonly SessionEvent[] {
@@ -66,6 +71,33 @@ export class SessionLog {
     }
     this.events_.push(event);
     return event;
+  }
+
+  /**
+   * Replaces events and drafts by what `change` returns (the same object:
+   * unchanged). If one changed, the log gets a new ID, so clients that
+   * reconnect get all of it instead of only what they missed.
+   */
+  rewrite(
+    change: (event: SessionEvent) => SessionEvent,
+    changeText: (text: string) => string,
+  ): void {
+    const events = this.events_.map(change);
+    let changed = events.some((event, index) => event !== this.events_[index]);
+    for (const [key, draft] of this.drafts) {
+      const text = changeText(draft.text);
+      if (text !== draft.text) {
+        this.drafts.set(key, { ...draft, text });
+        changed = true;
+      }
+    }
+    if (this.lastText !== null) {
+      this.lastText = changeText(this.lastText);
+    }
+    if (changed) {
+      this.events_ = events;
+      this.id_ = randomUUID();
+    }
   }
 
   /** Drops drafts of an ended process; their text will never complete. */

@@ -78,7 +78,8 @@ describe('secrets of a session', () => {
     });
     const view = await card(sessionSecret());
     view.find('session-secret-copy')?.click();
-    answer('the-key');
+    // As `openssl rand … > file` writes it.
+    answer('the-key\n');
     await view.settle();
     expect(written).toEqual(['the-key']);
     expect(view.find('session-secret-value')).toBeNull();

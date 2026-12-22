@@ -39,6 +39,17 @@ export interface SessionSecretValue {
   encoding: 'utf8' | 'base64';
 }
 
+/**
+ * A handed over text as it is copied or kept as an app-wide secret: a single
+ * line without the line break most commands end their output with, which
+ * would make a pasted password or token wrong. Texts of several lines (e.g.
+ * a PEM key) stay as they are, as does the file (download, `read_secret`).
+ */
+export function secretTextToCopy(text: string): string {
+  const line = text.replace(/\r?\n$/, '');
+  return line === '' || /[\r\n]/.test(line) ? text : line;
+}
+
 /** Body of `POST /api/sessions/:id/secret-requests/:requestId`. */
 export interface ProvideSecretRequest {
   value: string;
