@@ -127,16 +127,29 @@ export interface HistoryItem {
 }
 
 /**
+ * Events that only complete an earlier one, where that one is shown. Placed
+ * at the end when their place is unknown, so never before it.
+ */
+const CLOSING_EVENT_TYPES: ReadonlySet<SessionEventInput['type']> = new Set([
+  'message.dequeued',
+  'permission.resolved',
+  'review.finished',
+]);
+
+/** The notice of a compaction stored before it was an event of its own. */
+const COMPACTION_NOTICE = /^Conversation compacted \(/;
+
+/**
  * Merges the transcript (conversation, without timestamps) with the stored
  * app events. A stored event goes right after the transcript entry it was
  * anchored to; if that entry is unknown, at the end of its user message's
- * turn. If that is unknown too (compacted away: the transcript then starts
- * with the summary), it keeps its place among the stored events: after the
- * one before it, or before the conversation if there is none. After the last
- * event that can be placed, it goes to the end instead: compaction removes
- * the start of a conversation, so its message never reached the transcript.
- * Events without an anchor go to the end, unless a later one was compacted
- * away.
+ * turn. If that is unknown too, or it has no anchor (e.g. a restart
+ * notice), it keeps its place among the stored events: after the one before
+ * it if a later one can be placed, else at the end (e.g. a failed start,
+ * whose message never reached the transcript).
+ *
+ * The conversation starts with a compaction only when what came before could
+ * not be read. The events of that part then go before it.
  * Of the prompt suggestions only the newest is kept, and only if it can be
  * placed (with a transcript).
  */
@@ -149,9 +162,19 @@ export function buildHistory(
   const newestSuggestion = stored.findLast(
     (item) => item.event.type === 'prompt.suggestion',
   );
+  const compacted = entries.some((entry) =>
+    entry.events.some((event) => event.type === 'conversation.compacted'),
+  );
   stored = stored.filter(
-    (item) =>
-      item.event.type !== 'prompt.suggestion' || item === newestSuggestion,
+    ({ event }, index) =>
+      (event.type !== 'prompt.suggestion' ||
+        stored[index] === newestSuggestion) &&
+      // The transcript has the compaction itself.
+      !(
+        compacted &&
+        event.type === 'notice' &&
+        COMPACTION_NOTICE.test(event.text)
+      ),
   );
   const entryIds = new Set(entries.map((entry) => entry.uuid));
   const userIds = new Set(
@@ -177,15 +200,17 @@ export function buildHistory(
     }
     return userId && userIds.has(userId) ? listOf(endOfTurn, userId) : null;
   };
-  const newestLost = stored.findLastIndex(
-    (item) =>
-      (item.anchor.uuid !== null || item.anchor.userId !== null) &&
-      anchored(item) === null,
-  );
   const newestPlaced = stored.findLastIndex((item) => anchored(item) !== null);
-  // Events up to here that cannot be placed happened before the end.
-  const newestEarlier =
-    newestPlaced === -1 ? newestLost : Math.min(newestLost, newestPlaced);
+  const startsCompacted =
+    entries[0]?.events[0]?.type === 'conversation.compacted';
+  // Without a placed event, those up to the newest unknown anchor are from
+  // before the compaction.
+  const newestCompacted =
+    newestPlaced === -1 && startsCompacted
+      ? stored.findLastIndex(
+          ({ anchor }) => anchor.uuid !== null || anchor.userId !== null,
+        )
+      : -1;
   // Where the stored event before was placed.
   let previous = first;
   for (const [index, item] of stored.entries()) {
@@ -197,10 +222,12 @@ export function buildHistory(
       // Its turn was compacted away, so the user has answered since:
       // placed at the end it would be offered again.
       continue;
-    } else if (index <= newestEarlier) {
+    } else if (
+      index < Math.max(newestPlaced, newestCompacted + 1) &&
+      !CLOSING_EVENT_TYPES.has(item.event.type)
+    ) {
       previous.push(item);
     } else {
-      // No anchor (e.g. a restart notice), or a failed start: at the end.
       last.push(item);
     }
   }

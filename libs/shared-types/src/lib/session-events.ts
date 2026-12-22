@@ -435,7 +435,23 @@ export interface PromptSuggestionEvent extends SessionEventBase {
   text: string;
 }
 
-/** Informational or warning message, e.g. an API retry or compaction. */
+/**
+ * The conversation was compacted: from here on Claude works with a summary
+ * of what came before. Live it comes without the summary first, then again
+ * with the same `id` and the summary.
+ */
+export interface ConversationCompactedEvent extends SessionEventBase {
+  type: 'conversation.compacted';
+  id: string;
+  /** `null` when not known (then also `preTokens`). */
+  trigger: 'manual' | 'auto' | null;
+  /** Size of the conversation before it. */
+  preTokens: number | null;
+  /** Markdown. */
+  summary: string | null;
+}
+
+/** Informational or warning message, e.g. an API retry. */
 export interface NoticeEvent extends SessionEventBase {
   type: 'notice';
   level: 'info' | 'warning';
@@ -618,6 +634,7 @@ export type SessionEvent =
   | TurnResultEvent
   | ContextUsageEvent
   | PromptSuggestionEvent
+  | ConversationCompactedEvent
   | NoticeEvent
   | ErrorEvent
   | PrepareProgressEvent

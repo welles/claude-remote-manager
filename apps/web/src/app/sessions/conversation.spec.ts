@@ -604,6 +604,26 @@ describe('toolSummary', () => {
   });
 });
 
+describe('compaction in the conversation', () => {
+  it('adds the summary to the line when it comes', () => {
+    const compaction = {
+      type: 'conversation.compacted' as const,
+      id: 'c1',
+      trigger: 'auto' as const,
+      preTokens: 1000,
+      summary: null,
+    };
+    let items = applyEvent([], event(compaction));
+    expect(items).toEqual([
+      expect.objectContaining({ kind: 'compacted', summary: null }),
+    ]);
+    items = applyEvent(items, event({ ...compaction, summary: 'Done' }));
+    expect(items).toEqual([
+      expect.objectContaining({ kind: 'compacted', summary: 'Done' }),
+    ]);
+  });
+});
+
 describe('approval requests, queue and settings in the conversation', () => {
   it('attaches requests to their tool call, also when they come first', () => {
     const request = permissionRequest();
