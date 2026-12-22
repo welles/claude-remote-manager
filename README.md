@@ -2259,18 +2259,20 @@ all open pull requests of the session, also without autofix
   message with them went to Claude (not while queued). A review stopped by a shutdown does
   not count; shortly after startup the loops of idle sessions go on (a round being fixed is
   reviewed again). The loop cannot start for a pull request in the merge queue; "Stop
-  autofix" turns it off. Only the owner switches it on (not `set_pr_automation`). Logic:
+  autofix" turns it off. Claude switches it too when asked (`set_pr_automation`, below). Logic:
   `ReviewsService.autoReview`/`loopRound` with `reviews/review-loop.ts`; automerge's
   gate: `reviewLoopWaiting` in the PR automation.
 
 Claude switches them too, with the tool `set_pr_automation` (repository, pull request,
-`autofix`, `automerge`, `autoclose`; omitted switches stay): autofix and automerge of the
-session's own open pull requests, autoclose of the session (whichever pull request is named), as the switches do (`PrAutomationService.setAutomationByClaude`); switches already
+`autofix`, `automerge`, `review_loop`, `autoclose`; omitted switches stay): autofix, automerge
+and the review loop of the session's own open pull requests, autoclose of the session (whichever pull request is named), as the switches do (`PrAutomationService.setAutomationByClaude`); switches already
 as asked are left alone. It asks as the permission mode says (the dialog shows the pull
 request and each switch it sets), and the session's history notes each change. It only turns
 switches off during an Autofix run (from its message to the end of the turn it started,
 also after a reopen), and never turns automerge on while it waits for the owner's decision
-(`request_owner_decision`; turning automerge off keeps that wait). Only the Autofix turn is
+(`request_owner_decision`; turning automerge off keeps that wait). Nor does it turn the review
+loop on then or while the session's loop pauses (that would lift the pause, which only the
+owner's next message does); a loop already on is not restarted. Only the Autofix turn is
 guarded this way: GitHub's text stays in the conversation, and in later turns (or what Claude
 reads with `gh`) the permission mode is the only guard, as for `merge_pull_request`.
 

@@ -7,6 +7,7 @@ import type {
 export interface PullRequestAutomationSwitches {
   autofix?: boolean;
   automerge?: boolean;
+  reviewLoop?: boolean;
   autoclose?: boolean;
 }
 
@@ -119,8 +120,8 @@ export class SessionAutomationHooks {
   requestReview: ((sessionId: string) => Promise<string>) | null = null;
 
   /**
-   * The tool `set_pr_automation`: switches autofix or automerge of the
-   * session's open pull request `number` of `repositoryId`, or autoclose
+   * The tool `set_pr_automation`: switches autofix, automerge or the review
+   * loop of the session's open pull request `number` of `repositoryId`, or autoclose
    * of the session. Returns what Claude is told; throws when it is
    * refused.
    */

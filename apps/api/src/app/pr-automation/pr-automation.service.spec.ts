@@ -2276,7 +2276,7 @@ describe('PrAutomationService', () => {
       );
       expect(on.isError).toBeFalsy();
       expect(on.text).toContain(
-        'autofix on, automerge on, autoclose of the session on',
+        'autofix on, automerge on, review loop off, autoclose of the session on',
       );
       expect(record(pull)).toMatchObject({ autofix: true, automerge: true });
       expect(harness.service.get(session.id).autoclose).toBe(true);
@@ -2286,7 +2286,7 @@ describe('PrAutomationService', () => {
         { toolUseId: null },
       );
       expect(off.text).toContain(
-        'autofix off, automerge off, autoclose of the session on',
+        'autofix off, automerge off, review loop off, autoclose of the session on',
       );
       expect(record(pull)).toMatchObject({ autofix: false, automerge: false });
     });
@@ -2333,6 +2333,7 @@ describe('PrAutomationService', () => {
         title: 'Work',
         autofix: null,
         automerge: true,
+        reviewLoop: null,
         autoclose: null,
       });
     });
@@ -2434,6 +2435,99 @@ describe('PrAutomationService', () => {
         ).isError,
       ).toBeFalsy();
       expect(record(pull).automerge).toBe(true);
+    });
+
+    it('lets Claude turn the review loop on and off with set_pr_automation', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      const changed: string[] = [];
+      harness.hooks.reviewLoopChanged = (id) => changed.push(id);
+      const tool = harness.support.setPrAutomationTool(session.id);
+      const call = (input: Record<string, unknown>) =>
+        tool.handler(
+          { pull_request: pull.number, ...input },
+          { toolUseId: null },
+        );
+
+      const needs = await call({ automerge: false, review_loop: true });
+      expect(needs.isError).toBe(true);
+      expect(needs.text).toContain('The review loop needs automerge');
+
+      const on = await call({ review_loop: true });
+      expect(on.isError).toBeFalsy();
+      expect(on.text).toContain(
+        'autofix on, automerge on, review loop on, autoclose of the session off',
+      );
+      expect(on.text).toContain('once your turn is over');
+      expect(record(pull)).toMatchObject({
+        autofix: true,
+        automerge: true,
+        reviewLoop: true,
+        reviewLoopState: 'review',
+        reviewLoopRound: 0,
+      });
+      expect(changed).toEqual([session.id]);
+
+      // Already on: it does not start again from round 1.
+      harness.sessions.updatePullRequest(pull.id, {
+        reviewLoopState: 'fix',
+        reviewLoopRound: 2,
+      });
+      expect((await call({ review_loop: true })).text).toContain(
+        'Nothing changed',
+      );
+      expect(record(pull).reviewLoopRound).toBe(2);
+
+      // Automerge off turns it off too.
+      const off = await call({ automerge: false });
+      expect(off.text).toContain('automerge off, review loop off');
+      expect(record(pull)).toMatchObject({
+        autofix: true,
+        reviewLoop: false,
+        reviewLoopState: null,
+      });
+      harness.hooks.reviewLoopChanged = null;
+    });
+
+    it('does not lift a pause of the review loop with set_pr_automation', async () => {
+      const { session, pull } = await sessionWithPullRequest();
+      automation.update(session.id, pull.id, { reviewLoop: true });
+      harness.sessions.updatePullRequest(pull.id, {
+        reviewLoopPaused: 'Claude changed nothing after the findings',
+      });
+      const tool = harness.support.setPrAutomationTool(session.id);
+      const call = (input: Record<string, unknown>) =>
+        tool.handler(
+          { pull_request: pull.number, ...input },
+          { toolUseId: null },
+        );
+
+      // Already on: nothing changes, the pause stays.
+      expect((await call({ review_loop: true })).text).toContain(
+        'Nothing changed',
+      );
+      expect(record(pull).reviewLoopPaused).not.toBeNull();
+
+      // Turning it on for another pull request is no way around it.
+      const { pull: other } = await secondPullRequest(session.id);
+      const second = await tool.handler(
+        { pull_request: other.number, review_loop: true },
+        { toolUseId: null },
+      );
+      expect(second.isError).toBe(true);
+      expect(second.text).toContain('only the user');
+      expect(record(other).reviewLoop).toBe(false);
+      expect(record(pull).reviewLoopPaused).not.toBeNull();
+
+      // A hold of request_owner_decision refuses it too.
+      automation.ownerMessage(session.id);
+      expect(record(pull).reviewLoopPaused).toBeNull();
+      automation.holdAutomerge(session.id, 'Which name?');
+      const held = await tool.handler(
+        { pull_request: other.number, review_loop: true },
+        { toolUseId: null },
+      );
+      expect(held.isError).toBe(true);
+      expect(held.text).toContain("waits for the user's decision");
     });
 
     it('keeps the rules of the switches for set_pr_automation', async () => {

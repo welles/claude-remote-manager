@@ -293,6 +293,7 @@ describe('PermissionCard', () => {
           title: 'Add export',
           autofix: null,
           automerge: true,
+          reviewLoop: true,
           autoclose: false,
         },
       }),
@@ -313,6 +314,11 @@ describe('PermissionCard', () => {
       automation?.querySelector('[data-testid="automation-autoclose"]')
         ?.textContent,
     ).toContain('turn off');
+    expect(
+      automation?.querySelector('[data-testid="automation-reviewLoop"]')
+        ?.textContent,
+    ).toContain('turn on');
+    expect(automation?.textContent).toContain('review loop');
     expect(
       automation?.querySelector('[data-testid="automation-autofix"]'),
     ).toBeNull();

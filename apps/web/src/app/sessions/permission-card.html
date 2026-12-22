@@ -241,10 +241,10 @@
           >@if (automation.title) { {{ automation.title }} }
         </dd>
       </div>
-      @for (name of automationSwitches; track name) { @if (automation[name] !==
-      null) {
+      @for (name of automationSwitches; track name) { @if ((automation[name] ??
+      null) !== null) {
       <div>
-        <dt>{{ name === 'autoclose' ? 'autoclose (session)' : name }}</dt>
+        <dt>{{ automationLabels[name] }}</dt>
         <dd [attr.data-testid]="'automation-' + name">
           {{ automation[name] ? 'turn on' : 'turn off' }}
         </dd>

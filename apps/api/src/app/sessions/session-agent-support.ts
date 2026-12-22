@@ -786,23 +786,27 @@ export class SessionAgentSupportService extends SessionAgentSupport {
   }
 
   /**
-   * The tool `set_pr_automation`: switches autofix or automerge of one of
-   * the session's open pull requests, or autoclose of the session, like the switches of the
-   * session view. Asks as the permission mode says; during an Autofix run
+   * The tool `set_pr_automation`: switches autofix, automerge or the review
+   * loop of one of the session's open pull requests, or autoclose of the
+   * session, like the switches of the session view. Asks as the permission mode says; during an Autofix run
    * it can only turn switches off (see `PrAutomationService`).
    */
   setPrAutomationTool(sessionId: string): AgentTool {
     return {
       name: SET_PR_AUTOMATION_TOOL,
       description:
-        "Turn autofix or automerge of one of this session's open pull requests, or autoclose " +
-        'of the session, on or off, like the switches the user has in the session view. Turn ' +
-        'them on only when the user asked you to. Autofix continues the session when CI fails ' +
-        'or reviewers comment; automerge (needs autofix, turns it on) merges the pull request ' +
-        'once all checks passed, nobody requests changes and no review thread is open; ' +
-        'autoclose is a switch of the whole session (whichever pull request you name): it ends ' +
-        'the session once none of its pull requests is open any more. Omitted switches stay as ' +
-        'they are. During an Autofix run switches can only be turned off.',
+        "Turn autofix, automerge or the review loop of one of this session's open pull " +
+        'requests, or autoclose of the session, on or off, like the switches the user has in ' +
+        'the session view. Turn them on only when the user asked you to. Autofix continues the ' +
+        'session when CI fails or reviewers comment; automerge (needs autofix, turns it on) ' +
+        'merges the pull request once all checks passed, nobody requests changes and no review ' +
+        'thread is open; the review loop (needs automerge, turns it and autofix on) starts an ' +
+        'independent review once your turn is over and repeats it after the turns that fix its ' +
+        'findings (they come to you as messages; no request_review needed), until a review ' +
+        'finds nothing above nit; automerge merges only then. Autoclose is a switch of the ' +
+        'whole session (whichever pull request you name): it ends the session once none of its ' +
+        'pull requests is open any more. Omitted switches stay as they are. During an Autofix ' +
+        'run switches can only be turned off.',
       inputSchema: (z) => ({
         repository: z
           .string()
@@ -821,6 +825,12 @@ export class SessionAgentSupportService extends SessionAgentSupport {
           .boolean()
           .optional()
           .describe('Turn automerge on (turns autofix on too) or off'),
+        review_loop: z
+          .boolean()
+          .optional()
+          .describe(
+            'Turn the review loop on (turns automerge and autofix on too) or off',
+          ),
         autoclose: z
           .boolean()
           .optional()
@@ -849,6 +859,7 @@ export class SessionAgentSupportService extends SessionAgentSupport {
             text: set(sessionId, repositoryId, Number(input['pull_request']), {
               autofix: flag('autofix'),
               automerge: flag('automerge'),
+              reviewLoop: flag('review_loop'),
               autoclose: flag('autoclose'),
             }),
           };

@@ -229,13 +229,17 @@ export function pullRequestLabel(pullRequest: PullRequestDto): string {
 function automationSwitches(call: {
   autofix: boolean | null;
   automerge: boolean | null;
+  reviewLoop?: boolean | null;
   autoclose: boolean | null;
 }): string {
-  const parts = (['autofix', 'automerge', 'autoclose'] as const)
-    .filter((name) => call[name] !== null)
-    .map(
-      (name) =>
-        `${name === 'autoclose' ? 'autoclose of the session' : name} ${call[name] ? 'on' : 'off'}`,
-    );
+  const labels = {
+    autofix: 'autofix',
+    automerge: 'automerge',
+    reviewLoop: 'review loop',
+    autoclose: 'autoclose of the session',
+  } as const;
+  const parts = (['autofix', 'automerge', 'reviewLoop', 'autoclose'] as const)
+    .filter((name) => (call[name] ?? null) !== null)
+    .map((name) => `${labels[name]} ${call[name] ? 'on' : 'off'}`);
   return parts.join(', ') || 'nothing';
 }

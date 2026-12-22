@@ -139,6 +139,8 @@ export interface PullRequestAutomationCall {
   title: string | null;
   autofix: boolean | null;
   automerge: boolean | null;
+  /** Absent from older servers. */
+  reviewLoop?: boolean | null;
   autoclose: boolean | null;
 }
 

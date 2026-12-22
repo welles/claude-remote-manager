@@ -200,6 +200,7 @@ describe('notification texts', () => {
             title: 'Fix login',
             autofix: null,
             automerge: true,
+            reviewLoop: true,
             autoclose: false,
           },
         }),
@@ -207,7 +208,8 @@ describe('notification texts', () => {
       ),
     ).toEqual({
       action: 'Switch the automation of a pull request',
-      detail: 'acme/app#4: automerge on, autoclose of the session off',
+      detail:
+        'acme/app#4: automerge on, review loop on, autoclose of the session off',
     });
     expect(
       approvalSummary(
