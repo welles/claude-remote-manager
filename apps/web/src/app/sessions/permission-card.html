@@ -275,6 +275,70 @@
       {{ agent() }} gets the value as a file only it can read, not in the
       conversation; it is masked as *** in this session's history.
     </p>
+    } @if (r.secretRequest; as secret) {
+    <dl class="field-list" data-testid="secret-request">
+      <div>
+        <dt>Secret</dt>
+        <dd>
+          <code data-testid="secret-request-name">{{ secret.name }}</code>
+        </dd>
+      </div>
+      <!-- The agent's own words: kept as written, never rendered. -->
+      @if (secret.description) {
+      <div>
+        <dt>What it is</dt>
+        <!-- prettier-ignore -->
+        <dd class="whitespace-pre-wrap" data-testid="secret-request-description">{{ secret.description }}</dd>
+      </div>
+      } @if (secret.reason) {
+      <div>
+        <dt>{{ agent() }}'s reason</dt>
+        <!-- prettier-ignore -->
+        <dd class="whitespace-pre-wrap" data-testid="secret-request-reason">{{ secret.reason }}</dd>
+      </div>
+      }
+    </dl>
+    @if (!denying()) {
+    <div class="flex items-start gap-2">
+      <mat-form-field
+        appearance="outline"
+        class="min-w-0 flex-1"
+        subscriptSizing="dynamic"
+      >
+        <mat-label>{{ secret.replaces ? 'New value' : 'Value' }}</mat-label>
+        <textarea
+          matInput
+          class="font-mono! text-[0.92em]!"
+          [style.-webkit-text-security]="secretShown() ? null : 'disc'"
+          [value]="secretValue()"
+          (input)="onSecret($event)"
+          cdkTextareaAutosize
+          cdkAutosizeMinRows="1"
+          cdkAutosizeMaxRows="8"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          data-testid="secret-request-value"
+        ></textarea>
+      </mat-form-field>
+      <button
+        matButton
+        type="button"
+        class="mt-2"
+        (click)="secretShown.set(!secretShown())"
+      >
+        {{ secretShown() ? 'Hide' : 'Show' }}
+      </button>
+    </div>
+    @if (secretTooLong()) {
+    <p class="m-0 text-error">At most {{ maxSecretLength }} characters.</p>
+    } }
+    <p class="hint-text">
+      @if (secret.replaces) { Replaces the value this session has. } {{ agent()
+      }} gets the value as a file, not in the conversation; it is masked as ***
+      in this session's history. It belongs to this session only and is lost
+      when you clean it up.
+    </p>
     } @if (r.repositoryAddition; as add) {
     <dl class="field-list" data-testid="repository-addition">
       <div>
@@ -345,7 +409,7 @@
       </p>
       }
     </div>
-    } @if (r.description) {
+    } @if (r.description && !r.secretRequest) {
     <p class="hint-text">{{ r.description }}</p>
     } @if (r.decisionReason) {
     <p class="hint-text">Asked because: {{ r.decisionReason }}</p>
@@ -429,7 +493,16 @@
     >
       Approve plan
     </button>
-    } @default {
+    } @default { @if (r.secretRequest) {
+    <button
+      matButton="filled"
+      (click)="enterSecret()"
+      [disabled]="!enabled() || !secretValue().trim() || secretTooLong()"
+      data-testid="provide-secret"
+    >
+      Provide
+    </button>
+    } @else {
     <button
       matButton="filled"
       (click)="allow()"
@@ -447,7 +520,7 @@
     >
       Allow for this session
     </button>
-    } } }
+    } } } }
     <button
       matButton
       (click)="denying.set(true)"

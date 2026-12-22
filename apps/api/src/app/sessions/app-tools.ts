@@ -90,6 +90,16 @@ export const LIST_SECRETS_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${LIST_SECRETS_TO
 export const READ_SECRET_TOOL = 'read_secret';
 export const READ_SECRET_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${READ_SECRET_TOOL}`;
 /**
+ * The app's tools for the session's own secrets: `request_secret` asks the
+ * user for a value (in its handler, like `read_secret`),
+ * `hand_over_secret` gives the user the content of a file as a secret
+ * value to copy (no approval: only the user sees it).
+ */
+export const REQUEST_SECRET_TOOL = 'request_secret';
+export const REQUEST_SECRET_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${REQUEST_SECRET_TOOL}`;
+export const HAND_OVER_SECRET_TOOL = 'hand_over_secret';
+export const HAND_OVER_SECRET_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${HAND_OVER_SECRET_TOOL}`;
+/**
  * The app's tools that never ask the user: showing a file (reads only the
  * session's directories), exposing or stopping a preview of the session's
  * own dev server (the owner decided so; the user sees each preview and can
@@ -100,7 +110,8 @@ export const READ_SECRET_TOOL_NAME = `mcp__${APP_MCP_SERVER}__${READ_SECRET_TOOL
  * session has already), switching the working directory to another of
  * the session's clones, asking for an independent review (it only
  * starts a read-only reviewer, as the session's review mode allows), and
- * the tools for secrets (`read_secret` asks in its handler instead).
+ * the tools for secrets (`read_secret` and `request_secret` ask in their
+ * handlers instead; `hand_over_secret` only shows the user something).
  */
 export const APP_TOOLS_WITHOUT_APPROVAL: ReadonlySet<string> = new Set([
   SHOW_FILE_TOOL_NAME,
@@ -114,6 +125,8 @@ export const APP_TOOLS_WITHOUT_APPROVAL: ReadonlySet<string> = new Set([
   REQUEST_REVIEW_TOOL_NAME,
   LIST_SECRETS_TOOL_NAME,
   READ_SECRET_TOOL_NAME,
+  REQUEST_SECRET_TOOL_NAME,
+  HAND_OVER_SECRET_TOOL_NAME,
 ]);
 
 /** Commands that run the command after them. */

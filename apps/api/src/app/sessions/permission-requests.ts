@@ -184,6 +184,7 @@ export function describeRequest(
     plan: kind === 'plan' ? planText(request.input) : null,
     diff: request.diff ?? null,
     secretRead: request.secretRead ?? null,
+    secretRequest: request.secretRequest ?? null,
   };
 }
 

@@ -192,6 +192,13 @@
   [file]="item.file"
   (open)="openFile.emit($event)"
 />
+} @case ('secret') { @let now = currentSecret(item.secret);
+<app-session-secret-card
+  class="-mt-1"
+  [sessionId]="sessionId()"
+  [secret]="now ?? item.secret"
+  [available]="now !== null"
+/>
 } @case ('commits') {
 <app-commits-card
   [commits]="item.commits"
@@ -434,6 +441,15 @@
     [class]="item.nested ? 'ml-3 border-l-2 border-outline-variant pl-2.5' : ''"
     [file]="file"
     (open)="openFile.emit($event)"
+  />
+  } @for (secret of item.secrets; track secret.id) { @let now =
+  currentSecret(secret);
+  <app-session-secret-card
+    class="-mt-1"
+    [class]="item.nested ? 'ml-3 border-l-2 border-outline-variant pl-2.5' : ''"
+    [sessionId]="sessionId()"
+    [secret]="now ?? secret"
+    [available]="now !== null"
   />
   } @for (commits of item.commits; track commits.seq) {
   <app-commits-card

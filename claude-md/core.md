@@ -50,6 +50,15 @@
   them (with what they are for), `read_secret` (name, reason) asks the user for one. Allowed,
   you get the path of a file that holds the value, never the value itself; use it from there
   (e.g. `$(cat <path>)`). The file exists until your process ends; ask again then.
+- If a value is not among them, ask for it with `request_secret` (name, description, reason),
+  never in the conversation: the user enters it in a form and you get a file as above. It
+  belongs to this session only; `read_secret` gives it again without asking. For a wrong or
+  expired value ask again under the same name.
+- To give the user a secret you created (a signing key, a generated password), write it straight
+  into a file outside the repositories without printing it (`umask 077`), and hand that file
+  over with `hand_over_secret` (path, name, description): the user can copy or download the
+  value, and it never appears in the conversation. Tell them to save it (it is lost when the
+  session is cleaned up), and delete your file once you no longer need it.
 - Ask only for secrets the task needs, and say why. Never print a value, put it into a command
   line others can see in the conversation, or write it into files that may be committed or
   shared. Denied: go on without it or ask the user how to proceed.

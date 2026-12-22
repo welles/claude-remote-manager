@@ -18,6 +18,7 @@ import type {
   ReviewOutcome,
   ReviewTrigger,
 } from './reviews';
+import type { SecretRequestCall, SessionSecretDto } from './session-secrets';
 import type { ShownFileDto } from './shown-files';
 import type {
   GitPushAnalysis,
@@ -224,6 +225,18 @@ export interface PreviewExposedEvent extends SessionEventBase {
   preview: PreviewDto;
 }
 
+/**
+ * The agent handed a secret value over to the user (tool
+ * `hand_over_secret`): the history shows a card to copy or download it.
+ * `secret` is as it was then, without the value; its current state is in
+ * `SessionDto.secrets` (not there anymore: replaced or removed). Stored.
+ */
+export interface SecretHandedOverEvent extends SessionEventBase {
+  type: 'secret.handed_over';
+  toolUseId: string | null;
+  secret: SessionSecretDto;
+}
+
 /** A preview's forwarding ended. Stored. */
 export interface PreviewStoppedEvent extends SessionEventBase {
   type: 'preview.stopped';
@@ -309,6 +322,12 @@ export interface PermissionRequestEvent extends SessionEventBase {
    * the session.
    */
   secretRead?: SecretReadCall | null;
+  /**
+   * For the app's `request_secret` tool: the value the agent asks for
+   * (absent from older servers). It is not allowed like other requests:
+   * the user enters the value (`ProvideSecretRequest`) or denies it.
+   */
+  secretRequest?: SecretRequestCall | null;
 }
 
 /** A `permission.request` was answered or cancelled. */
@@ -622,6 +641,7 @@ export type SessionEvent =
   | ToolByAppEvent
   | FileShownEvent
   | CommitsAddedEvent
+  | SecretHandedOverEvent
   | PreviewExposedEvent
   | PreviewStoppedEvent
   | PermissionRequestEvent

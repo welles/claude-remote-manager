@@ -59,6 +59,7 @@ import { SessionEventRepository } from './session-event.repository';
 import { SessionRepository } from './session.repository';
 import { SessionsController } from './sessions.controller';
 import { SessionManagementController } from './session-management.controller';
+import { SessionSecretsController } from './session-secrets.controller';
 import { SessionManagementService } from './session-management.service';
 import { SessionRemoteBranches } from './session-remote-branches';
 import { WorkspaceController } from '../workspaces/workspace.controller';
@@ -89,6 +90,7 @@ const logger = new Logger('SessionsModule');
   controllers: [
     SessionsController,
     SessionManagementController,
+    SessionSecretsController,
     WorkspaceController,
     SessionGitController,
     SessionDiffController,

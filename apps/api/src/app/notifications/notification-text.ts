@@ -137,6 +137,16 @@ export function approvalSummary(
       ),
     };
   }
+  if (request.secretRequest) {
+    const secret = request.secretRequest;
+    return {
+      action: 'Enter a secret',
+      detail: shorten(
+        `${secret.name}${secret.reason ? `: ${secret.reason.replace(/\s+/g, ' ').trim()}` : ''}`,
+        DETAIL_LENGTH,
+      ),
+    };
+  }
   if (request.repositoryAddition) {
     const addition = request.repositoryAddition;
     const from =
@@ -206,11 +216,12 @@ export function approvalSummary(
  * Buttons an approval notification offers. Only for tool uses: Allow
  * (once) and Deny. A `git push` that would update more than the session
  * branch (or force, delete, push everything) gets no Allow: its warnings
- * do not fit a notification, so it is decided in the session. Questions
- * and plans need the session too.
+ * do not fit a notification, so it is decided in the session; so is a
+ * secret, whose value is entered there. Questions and plans need the
+ * session too.
  */
 export function approvalActions(
-  request: Pick<PermissionRequestEvent, 'kind' | 'gitPushes'>,
+  request: Pick<PermissionRequestEvent, 'kind' | 'gitPushes' | 'secretRequest'>,
 ): ApprovalAction[] {
   if (request.kind !== 'tool') {
     return [];
@@ -218,7 +229,7 @@ export function approvalActions(
   const risky = request.gitPushes.some(
     (push) => !push.sessionBranchOnly || push.warnings.length > 0,
   );
-  return risky ? ['deny'] : ['allow', 'deny'];
+  return risky || request.secretRequest ? ['deny'] : ['allow', 'deny'];
 }
 
 export function pullRequestLabel(pullRequest: PullRequestDto): string {

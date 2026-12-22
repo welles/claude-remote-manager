@@ -49,6 +49,9 @@ describe('SessionManagementService', () => {
       ),
       undefined,
       harness.shownFiles,
+      undefined,
+      undefined,
+      harness.secrets,
     );
   });
 
@@ -327,6 +330,99 @@ describe('SessionManagementService', () => {
         await expect(management.cleanup(session.id, body)).rejects.toThrow();
       }
       expect(existsSync(session.cwd)).toBe(true);
+    });
+  });
+
+  describe("the session's own secrets", () => {
+    const VALUE = 'only-in-this-session';
+    const withSecret = async () => {
+      const session = await endedSession();
+      harness.secrets.own.store(session.id, {
+        name: 'API_TOKEN',
+        description: null,
+        origin: 'user',
+        value: VALUE,
+      });
+      return session;
+    };
+    const discard = { position: 0, action: 'discard' as const };
+
+    it('are removed by a cleanup only after accepting it, and stay masked', async () => {
+      const session = await withSecret();
+      const preview = await management.cleanupPreview(session.id);
+      expect(preview.secrets).toMatchObject([{ name: 'API_TOKEN' }]);
+      expect(preview.unusable).toBe(false);
+      await expect(cleanup(session.id, discard)).rejects.toThrow('API_TOKEN');
+      expect(existsSync(session.cwd)).toBe(true);
+
+      const result = await management.cleanup(session.id, {
+        directories: [discard],
+        acceptSecretLoss: true,
+      });
+      expect(result.session.secrets).toEqual([]);
+      expect(harness.secrets.own.byName(session.id, 'API_TOKEN')).toBe(
+        undefined,
+      );
+      expect(harness.secrets.masker(session.id).text(`x ${VALUE}`)).toBe(
+        'x ***',
+      );
+    });
+
+    it('stay while the session can be continued', async () => {
+      const session = await withSecret();
+      const archived = await management.archive(session.id, {});
+      expect(archived.session.secrets).toHaveLength(1);
+      management.unarchive(session.id);
+
+      // Accepted, but the clone is kept for its work: nothing is removed.
+      await writeFile(join(session.cwd, 'draft.txt'), 'not committed');
+      const kept = await management.cleanup(session.id, {
+        directories: [discard],
+        acceptSecretLoss: true,
+      });
+      expect(kept.outcomes[0].result).toBe('kept');
+      expect(kept.session.secrets).toHaveLength(1);
+    });
+
+    it('survive clones removed otherwise until archiving is confirmed', async () => {
+      const session = await withSecret();
+      harness.sessions.updateDirectory(session.id, 0, { state: 'removed' });
+      expect(harness.service.get(session.id).secrets).toHaveLength(1);
+      expect((await management.cleanupPreview(session.id)).unusable).toBe(true);
+      await expect(management.archive(session.id, {})).rejects.toThrow(
+        'API_TOKEN',
+      );
+      const { session: archived } = await management.archive(session.id, {
+        acceptSecretLoss: true,
+      });
+      expect(archived.secrets).toEqual([]);
+    });
+
+    it('need no confirmation when kept as app-wide secrets', async () => {
+      const session = await withSecret();
+      harness.secrets.keepOwn(
+        session.id,
+        harness.secrets.own.list(session.id)[0].id,
+        { name: 'KEPT' },
+      );
+      const result = await cleanup(session.id, discard);
+      expect(result.outcomes[0].result).toBe('removed');
+      expect(harness.secrets.byName('KEPT')).toBeDefined();
+    });
+
+    it('go with a deleted session, after accepting it', async () => {
+      const session = await withSecret();
+      expect(
+        (await management.deletionPreview(session.id)).secrets,
+      ).toHaveLength(1);
+      await expect(
+        management.delete(session.id, { confirm: true }),
+      ).rejects.toThrow('API_TOKEN');
+      await management.delete(session.id, {
+        confirm: true,
+        acceptSecretLoss: true,
+      });
+      expect(harness.secrets.own.ids(session.id)).toEqual([]);
     });
   });
 

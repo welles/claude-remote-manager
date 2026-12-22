@@ -52,6 +52,7 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'mcp__crm__set_session_title',
   'mcp__crm__set_waiting_state',
   'mcp__crm__show_file',
+  'mcp__crm__hand_over_secret',
 ]);
 
 type CommitsAddedInput = Omit<CommitsAddedEvent, 'seq' | 'at'>;

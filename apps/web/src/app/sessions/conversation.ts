@@ -19,6 +19,7 @@ import {
   type ReviewOutcome,
   type ReviewTrigger,
   type SessionEvent,
+  type SessionSecretDto,
   type SettingsChangedEvent,
   type SetupResultEvent,
   type ShownFileDto,
@@ -72,6 +73,8 @@ export type ConversationItem =
       diff: { diff: FileDiff; source: ToolDiffSource } | null;
       /** Files shown by the call (`show_file`, images read or written). */
       shown: ShownFileDto[];
+      /** Secrets the call handed over (`hand_over_secret`), as then. */
+      secrets: SessionSecretDto[];
       /** Previews the call exposed (`expose_port`), as they were then. */
       previews: PreviewDto[];
       /** New commits found on session branches after the call. */
@@ -87,6 +90,12 @@ export type ConversationItem =
       kind: 'file';
       key: string;
       file: ShownFileDto;
+    }
+  | {
+      /** A secret handed over without a known tool call, as it was then. */
+      kind: 'secret';
+      key: string;
+      secret: SessionSecretDto;
     }
   | {
       /** New commits found without a known tool call (end of a turn). */
@@ -369,6 +378,7 @@ export function applyEvent(
         permission: existing?.kind === 'tool' ? existing.permission : null,
         diff: existing?.kind === 'tool' ? existing.diff : null,
         shown: existing?.kind === 'tool' ? existing.shown : [],
+        secrets: existing?.kind === 'tool' ? existing.secrets : [],
         previews: existing?.kind === 'tool' ? existing.previews : [],
         commits: existing?.kind === 'tool' ? existing.commits : [],
         byApp: existing?.kind === 'tool' ? existing.byApp : null,
@@ -436,6 +446,23 @@ export function applyEvent(
         ...items,
         { kind: 'file', key: `file:${event.file.id}`, file: event.file },
       ];
+    }
+    case 'secret.handed_over': {
+      const index = event.toolUseId
+        ? items.findIndex((item) => item.key === `tool:${event.toolUseId}`)
+        : -1;
+      const existing = items[index];
+      const { secret } = event;
+      if (existing?.kind === 'tool') {
+        if (existing.secrets.some((known) => known.id === secret.id)) {
+          return items;
+        }
+        return replaceAt(items, index, {
+          ...existing,
+          secrets: [...existing.secrets, secret],
+        });
+      }
+      return [...items, { kind: 'secret', key: `secret:${secret.id}`, secret }];
     }
     case 'commits.added': {
       const index = event.toolUseId
@@ -511,6 +538,7 @@ export function applyEvent(
           permission: null,
           diff: null,
           shown: [],
+          secrets: [],
           previews: [],
           commits: [],
           byApp: null,
@@ -540,6 +568,7 @@ export function applyEvent(
           permission,
           diff: null,
           shown: [],
+          secrets: [],
           previews: [],
           commits: [],
           byApp: null,
@@ -1025,6 +1054,9 @@ export function resolutionText(permission: ToolPermission): string {
     case 'plan':
       return `Plan approved, continuing in mode ${PERMISSION_MODE_INFO[resolved.mode ?? 'default'].label}`;
     default:
+      if (request.secretRequest) {
+        return 'Value entered';
+      }
       return resolved.scope === 'session'
         ? 'Allowed for this session'
         : 'Allowed once';

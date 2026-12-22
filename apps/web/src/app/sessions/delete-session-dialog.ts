@@ -21,6 +21,7 @@ import { agentName } from '../engines/engines-store';
 import { errorMessage } from '../repositories/repositories-api';
 import { formatCost } from './format';
 import { AppDialog } from '../ui/dialog';
+import { SessionSecretLoss } from '../secrets/session-secret-loss';
 import { LossDetails } from './loss-details';
 import { SessionsApi } from './sessions-api';
 import { Toasts } from '../ui/toasts';
@@ -40,6 +41,7 @@ import { Toasts } from '../ui/toasts';
     MatButtonModule,
     MatCheckboxModule,
     MatProgressBarModule,
+    SessionSecretLoss,
   ],
   template: `
     <app-dialog
@@ -104,6 +106,12 @@ import { Toasts } from '../ui/toasts';
                 </p>
               }
             }
+            @if (preview.secrets && preview.secrets.length > 0) {
+              <app-session-secret-loss
+                [secrets]="preview.secrets"
+                [(accepted)]="secretsAccepted"
+              />
+            }
             <p class="text-on-surface-variant">{{ keptText(preview) }}</p>
             @if (dirty()) {
               <mat-checkbox
@@ -131,7 +139,8 @@ import { Toasts } from '../ui/toasts';
               !preview() ||
               !!preview()?.blocked ||
               busy() ||
-              (dirty() && !acceptLoss())
+              (dirty() && !acceptLoss()) ||
+              (!!preview()?.secrets?.length && !secretsAccepted())
             "
             (click)="confirm()"
             data-testid="delete-confirm"
@@ -162,6 +171,7 @@ export class DeleteSessionDialog {
   protected readonly error = signal<string | null>(null);
   protected readonly busy = signal(false);
   protected readonly acceptLoss = signal(false);
+  protected readonly secretsAccepted = signal(false);
   protected readonly dirty = computed(
     () =>
       this.preview()?.directories.some(
@@ -184,6 +194,7 @@ export class DeleteSessionDialog {
     this.error.set(null);
     this.busy.set(false);
     this.acceptLoss.set(false);
+    this.secretsAccepted.set(false);
     this.dialog().open();
     this.api.deletionPreview(this.sessionId()).subscribe({
       next: (preview) => this.preview.set(preview),
@@ -195,23 +206,25 @@ export class DeleteSessionDialog {
   protected confirm(): void {
     this.busy.set(true);
     this.error.set(null);
-    this.api.delete(this.sessionId(), this.acceptLoss()).subscribe({
-      next: () => {
-        this.close();
-        this.toasts.show({ title: 'Session deleted' });
-        this.deleted.emit(this.sessionId());
-      },
-      error: (error: unknown) => {
-        const message = errorMessage(error, 'The session was not deleted.');
-        if (this.open()) {
-          this.busy.set(false);
-          this.error.set(message);
-        } else {
-          // Closed meanwhile (Esc): the error must not get lost.
-          this.toasts.show({ title: message, kind: 'error' });
-        }
-      },
-    });
+    this.api
+      .delete(this.sessionId(), this.acceptLoss(), this.secretsAccepted())
+      .subscribe({
+        next: () => {
+          this.close();
+          this.toasts.show({ title: 'Session deleted' });
+          this.deleted.emit(this.sessionId());
+        },
+        error: (error: unknown) => {
+          const message = errorMessage(error, 'The session was not deleted.');
+          if (this.open()) {
+            this.busy.set(false);
+            this.error.set(message);
+          } else {
+            // Closed meanwhile (Esc): the error must not get lost.
+            this.toasts.show({ title: message, kind: 'error' });
+          }
+        },
+      });
   }
 
   protected close(): void {

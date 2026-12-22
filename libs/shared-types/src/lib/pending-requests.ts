@@ -7,6 +7,7 @@ import type { PermissionRequestEvent } from './session-events';
  * - `command`: a shell command; `push`: one that pushes with git;
  * - `edit`: a file change; `pull-request`: creating a pull request;
  * - `repository`: adding a repository to the session (`add_repository`);
+ * - `secret`: entering a value the agent asks for (`request_secret`);
  * - `tool`: any other tool use;
  * - `question`: Claude asks; `plan`: a plan to approve.
  */
@@ -16,6 +17,7 @@ export type PendingRequestKind =
   | 'edit'
   | 'pull-request'
   | 'repository'
+  | 'secret'
   | 'tool'
   | 'question'
   | 'plan';
@@ -35,7 +37,12 @@ const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 export function pendingRequestKind(
   request: Pick<
     PermissionRequestEvent,
-    'kind' | 'toolName' | 'gitPushes' | 'pullRequest' | 'repositoryAddition'
+    | 'kind'
+    | 'toolName'
+    | 'gitPushes'
+    | 'pullRequest'
+    | 'repositoryAddition'
+    | 'secretRequest'
   >,
 ): PendingRequestKind {
   if (request.kind === 'question' || request.kind === 'plan') {
@@ -46,6 +53,9 @@ export function pendingRequestKind(
   }
   if (request.repositoryAddition) {
     return 'repository';
+  }
+  if (request.secretRequest) {
+    return 'secret';
   }
   if (request.toolName === 'Bash') {
     return request.gitPushes.length > 0 ? 'push' : 'command';
@@ -62,6 +72,7 @@ export function summarizePendingRequests(
     | 'gitPushes'
     | 'pullRequest'
     | 'repositoryAddition'
+    | 'secretRequest'
     | 'questions'
   >[],
 ): PendingRequestSummary | null {
@@ -97,6 +108,9 @@ export function pendingRequestLabel(summary: PendingRequestSummary): string {
       break;
     case 'repository':
       label = 'Approve repository';
+      break;
+    case 'secret':
+      label = 'Enter secret';
       break;
     case 'question':
       label =

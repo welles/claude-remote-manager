@@ -23,6 +23,7 @@ import type {
   RemoteBranchOutcome,
 } from '@claude-remote-manager/shared-types';
 import { errorMessage } from '../repositories/repositories-api';
+import { SessionSecretLoss } from '../secrets/session-secret-loss';
 import { LossDetails } from './loss-details';
 import { AppDialog } from '../ui/dialog';
 import { Toasts } from '../ui/toasts';
@@ -110,6 +111,7 @@ const unavailable = (branch: RemoteBranch) =>
     MatProgressBarModule,
     MatRadioModule,
     RouterLink,
+    SessionSecretLoss,
   ],
   template: `
     <app-dialog
@@ -270,6 +272,12 @@ const unavailable = (branch: RemoteBranch) =>
                 </fieldset>
               }
             }
+            @if (losesSecrets()) {
+              <app-session-secret-loss
+                [secrets]="preview.secrets ?? []"
+                [(accepted)]="secretsAccepted"
+              />
+            }
             @if (removes()) {
               <p class="my-1 font-medium" data-testid="no-resume-note">
                 Afterwards the session can still be read, but not continued.
@@ -292,7 +300,7 @@ const unavailable = (branch: RemoteBranch) =>
           <button
             matButton="filled"
             type="button"
-            [class.app-danger]="removes() || losesCommits()"
+            [class.app-danger]="removes() || losesCommits() || losesSecrets()"
             [disabled]="!ready() || busy()"
             (click)="confirm()"
             data-testid="cleanup-confirm"
@@ -328,6 +336,8 @@ export class CleanupDialog {
   protected readonly branches = signal(new Set<number>());
   /** Remote branches whose lost commits were accepted. */
   protected readonly branchAccepted = signal(new Set<number>());
+  /** Losing the session's own secrets was accepted. */
+  protected readonly secretsAccepted = signal(false);
   protected readonly error = signal<string | null>(null);
   protected readonly busy = signal(false);
   /** Counts the openings, so that a late answer finds a newer one. */
@@ -348,6 +358,14 @@ export class CleanupDialog {
           this.choices().get(directory.position) !== undefined &&
           this.choices().get(directory.position) !== 'keep',
       )
+    );
+  });
+  /** The session cannot be continued afterwards and has own secrets. */
+  protected readonly losesSecrets = computed(() => {
+    const preview = this.preview();
+    return (
+      (preview?.secrets?.length ?? 0) > 0 &&
+      (this.removes() || preview?.unusable === true)
     );
   });
   /** The remote branches the cleanup deletes (not blocked or pushed). */
@@ -377,6 +395,9 @@ export class CleanupDialog {
   protected readonly ready = computed(() => {
     const preview = this.preview();
     if (!preview || this.blockedReason()) {
+      return false;
+    }
+    if (this.losesSecrets() && !this.secretsAccepted()) {
       return false;
     }
     return (
@@ -414,6 +435,7 @@ export class CleanupDialog {
     this.accepted.set(new Set());
     this.branches.set(new Set());
     this.branchAccepted.set(new Set());
+    this.secretsAccepted.set(false);
     this.error.set(null);
     this.busy.set(false);
     this.dialog().open();
@@ -516,10 +538,21 @@ export class CleanupDialog {
     // answer goes to a toast only.
     const run = this.run;
     const current = () => run === this.run && this.open();
+    const acceptSecretLoss = this.losesSecrets() && this.secretsAccepted();
     const request =
       mode === 'archive'
-        ? this.api.archive(this.sessionId(), choices, branches)
-        : this.api.cleanup(this.sessionId(), choices, branches);
+        ? this.api.archive(
+            this.sessionId(),
+            choices,
+            branches,
+            acceptSecretLoss,
+          )
+        : this.api.cleanup(
+            this.sessionId(),
+            choices,
+            branches,
+            acceptSecretLoss,
+          );
     request.subscribe({
       next: (result) => {
         if (current()) {

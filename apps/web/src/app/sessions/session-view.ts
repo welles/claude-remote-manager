@@ -77,6 +77,8 @@ import {
   normalizeModel,
   readableModelName,
 } from './models-store';
+import { SessionSecretsApi } from '../secrets/session-secrets-api';
+import { SessionSecretsPanel } from '../secrets/session-secrets-panel';
 import { PermissionCard } from './permission-card';
 import { ContextMeter } from './context-meter';
 import { sessionGitHubRepositories } from '../github-references/references';
@@ -139,6 +141,7 @@ const MENTION_TOKEN = /^@(?:"[^"\n]{1,4096}"|[^\s"]{1,4096})$/;
     MatSelectModule,
     MessageComposer,
     PermissionCard,
+    SessionSecretsPanel,
     PreviewFrame,
     QueuedMessages,
     FileViewer,
@@ -539,6 +542,7 @@ export class SessionView implements OnInit {
   );
   private readonly injector = inject(Injector);
   private readonly sessionsApi = inject(SessionsApi);
+  private readonly secretsApi = inject(SessionSecretsApi);
   private readonly router = inject(Router);
   private readonly drafts = inject(SessionDrafts);
 
@@ -677,6 +681,30 @@ export class SessionView implements OnInit {
     } else {
       this.error.set('Not connected to the server. Try again in a moment.');
     }
+  }
+
+  /**
+   * Sends the value entered for a `request_secret` call: over HTTP, apart
+   * from the frames of the conversation.
+   */
+  protected provideSecret(
+    request: PermissionRequestEvent,
+    value: string,
+  ): void {
+    const { requestId } = request;
+    this.answering.update((ids) => new Set(ids).add(requestId));
+    this.error.set(null);
+    this.secretsApi.provide(this.sessionId(), requestId, value).subscribe({
+      // The card goes with the `permission.resolved` event.
+      error: (error: unknown) => {
+        this.answering.update((ids) => {
+          const next = new Set(ids);
+          next.delete(requestId);
+          return next;
+        });
+        this.error.set(errorMessage(error, 'The secret was not sent.'));
+      },
+    });
   }
 
   /** Removes a queued message before it goes to Claude. */
