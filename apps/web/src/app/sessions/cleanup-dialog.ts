@@ -278,7 +278,7 @@ const unavailable = (branch: RemoteBranch) =>
                 [(accepted)]="secretsAccepted"
               />
             }
-            @if (removes()) {
+            @if (removesNeeded()) {
               <p class="my-1 font-medium" data-testid="no-resume-note">
                 Afterwards the session can still be read, but not continued.
               </p>
@@ -360,12 +360,20 @@ export class CleanupDialog {
       )
     );
   });
+  /** Some choice removes a directory the session needs to go on. */
+  protected readonly removesNeeded = computed(
+    () =>
+      this.preview()?.directories.some(
+        (directory) =>
+          directory.needed !== false && this.choice(directory) !== 'keep',
+      ) ?? false,
+  );
   /** The session cannot be continued afterwards and has own secrets. */
   protected readonly losesSecrets = computed(() => {
     const preview = this.preview();
     return (
       (preview?.secrets?.length ?? 0) > 0 &&
-      (this.removes() || preview?.unusable === true)
+      (this.removesNeeded() || preview?.unusable === true)
     );
   });
   /** The remote branches the cleanup deletes (not blocked or pushed). */
@@ -538,7 +546,10 @@ export class CleanupDialog {
     // answer goes to a toast only.
     const run = this.run;
     const current = () => run === this.run && this.open();
-    const acceptSecretLoss = this.losesSecrets() && this.secretsAccepted();
+    const acceptSecretLoss =
+      this.losesSecrets() && this.secretsAccepted()
+        ? (preview.secrets ?? []).map((secret) => secret.id)
+        : [];
     const request =
       mode === 'archive'
         ? this.api.archive(

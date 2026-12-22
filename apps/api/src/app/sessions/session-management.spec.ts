@@ -346,6 +346,42 @@ describe('SessionManagementService', () => {
       return session;
     };
     const discard = { position: 0, action: 'discard' as const };
+    const idsOf = (sessionId: string) =>
+      harness.secrets.own.list(sessionId).map((secret) => secret.id);
+
+    it('are not lost when they came after the list was read', async () => {
+      const session = await withSecret();
+      const listed = idsOf(session.id);
+      harness.secrets.own.store(session.id, {
+        name: 'SIGNING_KEY',
+        description: null,
+        origin: 'agent',
+        value: 'handed-over-later',
+      });
+      const request = { directories: [discard], acceptSecretLoss: listed };
+      await expect(management.cleanup(session.id, request)).rejects.toThrow(
+        'lost: SIGNING_KEY;',
+      );
+      await expect(
+        management.delete(session.id, {
+          confirm: true,
+          acceptSecretLoss: listed,
+        }),
+      ).rejects.toThrow('SIGNING_KEY');
+      expect(idsOf(session.id)).toHaveLength(2);
+    });
+
+    it('need no confirmation for a directory the session does not need', async () => {
+      const session = await withSecret();
+      harness.sessions.updateDirectory(session.id, 0, {
+        additionState: 'failed',
+      });
+      const preview = await management.cleanupPreview(session.id);
+      expect(preview.directories[0].needed).toBe(false);
+      const result = await cleanup(session.id, discard);
+      expect(result.outcomes[0].result).toBe('removed');
+      expect(result.session.secrets).toHaveLength(1);
+    });
 
     it('are removed by a cleanup only after accepting it, and stay masked', async () => {
       const session = await withSecret();
@@ -357,7 +393,7 @@ describe('SessionManagementService', () => {
 
       const result = await management.cleanup(session.id, {
         directories: [discard],
-        acceptSecretLoss: true,
+        acceptSecretLoss: idsOf(session.id),
       });
       expect(result.session.secrets).toEqual([]);
       expect(harness.secrets.own.byName(session.id, 'API_TOKEN')).toBe(
@@ -378,7 +414,7 @@ describe('SessionManagementService', () => {
       await writeFile(join(session.cwd, 'draft.txt'), 'not committed');
       const kept = await management.cleanup(session.id, {
         directories: [discard],
-        acceptSecretLoss: true,
+        acceptSecretLoss: idsOf(session.id),
       });
       expect(kept.outcomes[0].result).toBe('kept');
       expect(kept.session.secrets).toHaveLength(1);
@@ -393,7 +429,7 @@ describe('SessionManagementService', () => {
         'API_TOKEN',
       );
       const { session: archived } = await management.archive(session.id, {
-        acceptSecretLoss: true,
+        acceptSecretLoss: idsOf(session.id),
       });
       expect(archived.secrets).toEqual([]);
     });
@@ -420,7 +456,7 @@ describe('SessionManagementService', () => {
       ).rejects.toThrow('API_TOKEN');
       await management.delete(session.id, {
         confirm: true,
-        acceptSecretLoss: true,
+        acceptSecretLoss: idsOf(session.id),
       });
       expect(harness.secrets.own.ids(session.id)).toEqual([]);
     });

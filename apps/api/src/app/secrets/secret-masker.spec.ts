@@ -63,6 +63,31 @@ describe('secret masking', () => {
     expect(secretMasker([])).toBe(NO_MASKING);
   });
 
+  it('masks no ordinary values of content the agent handed over', () => {
+    const token = 'c2VjcmV0LXRva2Vu';
+    const env = `NODE_ENV=production\nREGION=eu-central-1\nTOKEN=${token}\n`;
+    const mask = secretMasker(maskedStrings([{ kind: 'content', value: env }]));
+    const text = `production in eu-central-1 with ${token}`;
+    expect(mask(text)).toBe('production in eu-central-1 with ***');
+    expect(mask(`File: ${env}`)).toBe('File: ***\n');
+    // A single line is the value itself.
+    expect(maskedStrings([{ kind: 'content', value: 'short-pw\n' }])).toContain(
+      'short-pw',
+    );
+  });
+
+  it('goes on with a stream when a secret is added', () => {
+    const before = secretMasker(['first-secret']);
+    const after = secretMasker(['first-secret', 'second-one']);
+    const stream = new StreamMasker();
+    let sent = stream.push('d', 'The second-one is out already, ', before);
+    expect(sent).toContain('second-one');
+    stream.rebase(after);
+    sent += stream.push('d', 'and the text goes on ', after);
+    sent += stream.flush('d', after);
+    expect(sent).toBe('The second-one is out already, and the text goes on ');
+  });
+
   it('masks a secret split across streamed pieces', () => {
     const mask = secretMasker(['sk-123456']);
     const stream = new StreamMasker();

@@ -207,7 +207,13 @@ export class DeleteSessionDialog {
     this.busy.set(true);
     this.error.set(null);
     this.api
-      .delete(this.sessionId(), this.acceptLoss(), this.secretsAccepted())
+      .delete(
+        this.sessionId(),
+        this.acceptLoss(),
+        this.secretsAccepted()
+          ? (this.preview()?.secrets ?? []).map((secret) => secret.id)
+          : [],
+      )
       .subscribe({
         next: () => {
           this.close();

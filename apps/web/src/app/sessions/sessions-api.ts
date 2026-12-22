@@ -77,12 +77,12 @@ export class SessionsApi {
     sessionId: string,
     choices: CleanupChoice[],
     remoteBranches: RemoteBranchChoice[] = [],
-    acceptSecretLoss = false,
+    acceptSecretLoss: string[] = [],
   ): Observable<CleanupResult> {
     return this.http.post<CleanupResult>(`${sessionPath(sessionId)}/cleanup`, {
       directories: choices,
       remoteBranches,
-      ...(acceptSecretLoss ? { acceptSecretLoss } : {}),
+      ...(acceptSecretLoss.length > 0 ? { acceptSecretLoss } : {}),
     });
   }
 
@@ -90,12 +90,12 @@ export class SessionsApi {
     sessionId: string,
     choices: CleanupChoice[],
     remoteBranches: RemoteBranchChoice[] = [],
-    acceptSecretLoss = false,
+    acceptSecretLoss: string[] = [],
   ): Observable<CleanupResult> {
     return this.http.post<CleanupResult>(`${sessionPath(sessionId)}/archive`, {
       cleanup: choices,
       remoteBranches,
-      ...(acceptSecretLoss ? { acceptSecretLoss } : {}),
+      ...(acceptSecretLoss.length > 0 ? { acceptSecretLoss } : {}),
     });
   }
 
@@ -114,12 +114,12 @@ export class SessionsApi {
   delete(
     sessionId: string,
     acceptLoss: boolean,
-    acceptSecretLoss = false,
+    acceptSecretLoss: string[] = [],
   ): Observable<void> {
     return this.http.post<void>(`${sessionPath(sessionId)}/delete`, {
       confirm: true,
       acceptLoss,
-      ...(acceptSecretLoss ? { acceptSecretLoss } : {}),
+      ...(acceptSecretLoss.length > 0 ? { acceptSecretLoss } : {}),
     });
   }
 

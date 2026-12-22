@@ -1676,9 +1676,9 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   private maskEarlier(sessionId: string): void {
     const mask = this.maskFor({ id: sessionId });
     try {
-      this.live
-        .get(sessionId)
-        ?.log.rewrite((event) => maskEvent(mask, event), mask.text);
+      const live = this.live.get(sessionId);
+      live?.log.rewrite((event) => maskEvent(mask, event), mask.text);
+      live?.stream.rebase(mask);
       this.storedEvents.rewrite(sessionId, (event) => maskEvent(mask, event));
       this.historyMasked?.(sessionId, mask.text);
       // The title may be the start of the first message.

@@ -51,6 +51,11 @@ export interface CleanupDirectory {
   path: string;
   branch: string | null;
   baseBranch: string | null;
+  /**
+   * The session cannot be continued without it (not so e.g. a repository
+   * whose addition failed). Absent from older servers: it is needed.
+   */
+  needed?: boolean;
   /** The choices for this directory; `keep` is always among them. */
   actions: CleanupAction[];
   /** The session branch has commits its base does not have. */
@@ -165,10 +170,10 @@ export interface CleanupRequest {
   /** Session branches to delete on the remote (after the directories). */
   remoteBranches?: RemoteBranchChoice[];
   /**
-   * The owner accepted losing the session's own secrets; needed when it
-   * cannot be continued afterwards.
+   * IDs of the session's own secrets the owner accepted losing (those the
+   * preview listed); needed when it cannot be continued afterwards.
    */
-  acceptSecretLoss?: boolean;
+  acceptSecretLoss?: string[];
 }
 
 /** What happened to a session branch on the remote. */
@@ -210,7 +215,7 @@ export interface ArchiveRequest {
   cleanup?: CleanupChoice[];
   remoteBranches?: RemoteBranchChoice[];
   /** As in {@link CleanupRequest}. */
-  acceptSecretLoss?: boolean;
+  acceptSecretLoss?: string[];
 }
 
 /** `GET /api/sessions/:id/deletion`: what deleting the session removes. */
@@ -240,6 +245,6 @@ export interface DeleteSessionRequest {
   confirm: boolean;
   /** Needed when a directory holds work that would be lost. */
   acceptLoss?: boolean;
-  /** Needed when the session has secrets of its own that would be lost. */
-  acceptSecretLoss?: boolean;
+  /** As in {@link CleanupRequest}, for all that are not kept elsewhere. */
+  acceptSecretLoss?: string[];
 }

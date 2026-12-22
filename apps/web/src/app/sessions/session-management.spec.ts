@@ -325,8 +325,31 @@ describe('session management', () => {
     expect(confirm.disabled).toBe(false);
     await view.click('[data-testid="cleanup-confirm"]');
     const request = http.expectOne('/api/sessions/s1/archive');
-    expect(request.request.body).toMatchObject({ acceptSecretLoss: true });
+    expect(request.request.body).toMatchObject({
+      acceptSecretLoss: [sessionSecret().id, 'x2'],
+    });
     request.flush({ session: sessionDto(), outcomes: [], remoteBranches: [] });
+  });
+
+  it('does not warn about secrets when an unneeded clone is removed', async () => {
+    const view = await openCleanup('archive', {
+      sessionId: 's1',
+      blocked: null,
+      archiveBlocked: null,
+      directories: [
+        directory({ loss: clean, hasCommits: false, needed: false }),
+      ],
+      remoteBranches: [],
+      previews: 0,
+      secrets: [secret()],
+      unusable: false,
+    });
+    await view.click('[data-testid="choice-discard"] input');
+    expect(view.all('secret-loss')).toEqual([]);
+    expect(view.all('no-resume-note')).toEqual([]);
+    expect((view.find('cleanup-confirm') as HTMLButtonElement).disabled).toBe(
+      false,
+    );
   });
 
   it('warns about secrets when the session cannot be continued anyway', async () => {
