@@ -3478,6 +3478,10 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const updated = this.sessions.update(sessionId, changes);
     const live = this.live.get(sessionId);
     if (live) {
+      // The DTO published below carries the override as it is now.
+      live.publishedOverride = JSON.stringify(
+        this.permissionModeOverride(updated),
+      );
       this.append(live, { type: 'settings.changed', ...changes, cause });
     } else {
       this.storedEvents.add(
