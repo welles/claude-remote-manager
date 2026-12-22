@@ -2567,6 +2567,11 @@ describe('PrAutomationService', () => {
       expect(again.isError).toBe(true);
       expect(again.text).toContain('only the user');
       expect(record(pull).reviewLoop).toBe(false);
+      // Nor automerge alone: it would merge without the loop.
+      const merge = await call({ automerge: true });
+      expect(merge.isError).toBe(true);
+      expect(merge.text).toContain('only the user');
+      expect(record(pull).automerge).toBe(false);
 
       // The owner's message ends the kept pause.
       automation.ownerMessage(session.id);

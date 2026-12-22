@@ -1115,13 +1115,22 @@ describe('ReviewsService', () => {
       await waitFor(() => !harness.hooks.reviewBusy?.(session.id));
       expect(harness.runner.reviews).toHaveLength(1);
 
-      // "Review now" counts as a round and ends the pause.
+      // The pause kept on a pull request whose loop Claude turned off.
+      const off = loopPull(session.id, undefined, 8);
+      harness.sessions.updatePullRequest(off, {
+        reviewLoop: false,
+        reviewLoopState: null,
+        reviewLoopPaused: loopOf(id).paused,
+      });
+
+      // "Review now" counts as a round and ends the pause, the kept one too.
       await reviews.start(session.id);
       harness.runner.reviews[1].finish({
         output: { summary: null, findings: [] },
       });
       await waitFor(() => loopOf(id).state === 'done');
       expect(loopOf(id)).toEqual({ state: 'done', round: 2, paused: null });
+      expect(loopOf(off).paused).toBeNull();
     });
 
     it('retries a failed review once, then pauses', async () => {

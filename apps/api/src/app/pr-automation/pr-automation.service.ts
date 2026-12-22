@@ -939,9 +939,15 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     const paused = session.pullRequests.find(
       (entry) => entry.state === 'open' && entry.reviewLoopPaused !== null,
     );
-    if ((changes.reviewLoop === true || dropsLoop) && paused) {
+    if (
+      (changes.reviewLoop === true ||
+        dropsLoop ||
+        changes.automerge === true) &&
+      paused
+    ) {
       // Starting the loop lifts its pause, which is the owner's to lift;
-      // dropping it would let automerge merge without it.
+      // dropping it (also: off with automerge, then automerge on again)
+      // would let automerge merge without it.
       throw new ConflictException(
         `The review loop of this session pauses (${paused.reviewLoopPaused}); only the user's next message lets it continue`,
       );
