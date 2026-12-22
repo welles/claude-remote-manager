@@ -2272,7 +2272,9 @@ switches off during an Autofix run (from its message to the end of the turn it s
 also after a reopen), and never turns automerge on while it waits for the owner's decision
 (`request_owner_decision`; turning automerge off keeps that wait). Nor does it turn the review
 loop on then or while the session's loop pauses (that would lift the pause, which only the
-owner's next message does); a loop already on is not restarted. Only the Autofix turn is
+owner's next message does; turning the loop off with automerge keeps its pause); a loop
+already on is not restarted. The loop off while automerge stays on counts as turning on
+(automerge would merge without the loop's reviews). Only the Autofix turn is
 guarded this way: GitHub's text stays in the conversation, and in later turns (or what Claude
 reads with `gh`) the permission mode is the only guard, as for `merge_pull_request`.
 

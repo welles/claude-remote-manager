@@ -698,7 +698,10 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       // One loop per session: starting it again lifts its pause for the
       // session's other pull requests too.
       for (const other of this.requireSession(sessionId).pullRequests) {
-        if (other.id !== pull.id && other.reviewLoop) {
+        if (
+          other.id !== pull.id &&
+          (other.reviewLoop || other.reviewLoopPaused !== null)
+        ) {
           this.records.updatePullRequest(other.id, {
             reviewLoopPaused: null,
             reviewLoopFailures: 0,
@@ -846,7 +849,9 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
    * and the review loop while the session waits for the owner's decision
    * (`request_owner_decision`), and the review loop while the session's
    * loop pauses (turning it on would lift the pause, which only the owner's
-   * next message does). Returns what Claude is told.
+   * next message does; turning it off with automerge keeps the pause). The
+   * review loop off while automerge stays on counts as turning on (automerge
+   * would merge without the loop's reviews). Returns what Claude is told.
    */
   setAutomationByClaude(
     sessionId: string,
@@ -898,30 +903,45 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       switches.autoclose !== session.autoclose
         ? switches.autoclose
         : undefined;
+    // The review loop off while automerge stays on lets automerge merge
+    // without the loop's reviews: as turning merging on.
+    const dropsLoop =
+      changes.reviewLoop === false &&
+      pull.automerge &&
+      switches.automerge !== false &&
+      switches.autofix !== false;
     const turnsOn =
-      names.some((key) => changes[key] === true) || autoclose === true;
+      names.some((key) => changes[key] === true) ||
+      autoclose === true ||
+      dropsLoop;
     if (
       turnsOn &&
       (this.sessions.inAutofixRun(sessionId) ||
         session.pullRequests.some((entry) => entry.autofixRunning))
     ) {
       throw new ConflictException(
-        'During an Autofix run switches can only be turned off (only false values); ask the user to turn them on',
+        dropsLoop
+          ? 'During an Autofix run the review loop can only be turned off together with automerge; ask the user'
+          : 'During an Autofix run switches can only be turned off (only false values); ask the user to turn them on',
       );
     }
     if (
-      (changes.automerge === true || changes.reviewLoop === true) &&
+      (changes.automerge === true ||
+        changes.reviewLoop === true ||
+        dropsLoop) &&
       session.pullRequests.some((entry) => entry.automergeHeldAt !== null)
     ) {
       throw new ConflictException(
         "Automerge waits for the user's decision (request_owner_decision); only the user's next message lifts that",
       );
     }
+    // Also a pause kept on a pull request whose loop Claude turned off.
     const paused = session.pullRequests.find(
-      (entry) => entry.reviewLoop && entry.reviewLoopPaused !== null,
+      (entry) => entry.state === 'open' && entry.reviewLoopPaused !== null,
     );
-    if (changes.reviewLoop === true && paused) {
-      // Starting the loop lifts its pause, which is the owner's to lift.
+    if ((changes.reviewLoop === true || dropsLoop) && paused) {
+      // Starting the loop lifts its pause, which is the owner's to lift;
+      // dropping it would let automerge merge without it.
       throw new ConflictException(
         `The review loop of this session pauses (${paused.reviewLoopPaused}); only the user's next message lets it continue`,
       );
@@ -955,6 +975,16 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       // `update` published the session without the hold.
       this.sessions.publishUpdate(sessionId);
     }
+    if (
+      pull.reviewLoopPaused !== null &&
+      !this.records.pullRequest(pull.id)?.reviewLoop
+    ) {
+      // Likewise a pause of the loop (turned off with automerge): kept,
+      // it refuses turning the loop on again until the owner's message.
+      this.records.updatePullRequest(pull.id, {
+        reviewLoopPaused: pull.reviewLoopPaused,
+      });
+    }
     const updated = this.records.pullRequest(pull.id) ?? pull;
     this.sessions.recordEvent(sessionId, {
       type: 'notice',
@@ -964,7 +994,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     this.logger.log(`Claude switched the automation of ${name}`);
     const loopStarted =
       changes.reviewLoop === true && updated.reviewLoop
-        ? ' The review loop starts its first review once your turn is over; end your turn when your work is done (no request_review needed).'
+        ? ' The review loop starts its first review once your turn is over (if the pull request has changes to review); end your turn when your work is done (no request_review needed).'
         : '';
     return `${name}: ${describe(updated)}.${loopStarted}`;
   }
@@ -1092,6 +1122,12 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
    * when satisfied (new work may have come with the message).
    */
   private resumeReviewLoops(session: SessionRecord | undefined): void {
+    // Pauses kept on pull requests whose loop Claude turned off end too.
+    for (const pull of session?.pullRequests ?? []) {
+      if (!pull.reviewLoop && pull.reviewLoopPaused !== null) {
+        this.records.updatePullRequest(pull.id, { reviewLoopPaused: null });
+      }
+    }
     const loops =
       session?.pullRequests.filter(
         (pull) =>
