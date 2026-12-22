@@ -1485,6 +1485,15 @@ describe('SessionsService', () => {
         permissionMode: 'auto',
         permissionModeOverride: { mode: 'default', reason: 'auto_unavailable' },
       });
+      expect(updates.at(-1)?.permissionModeOverride).toEqual({
+        mode: 'default',
+        reason: 'auto_unavailable',
+      });
+
+      // Auto becomes available: the cleared override is published.
+      runner.last.emit(status('auto'));
+      await flush();
+      expect(updates.at(-1)?.permissionModeOverride).toBeNull();
     });
 
     it('refuses the switch to auto when Claude Code cannot use it', async () => {
