@@ -3379,9 +3379,10 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     live.modeRequests++;
     try {
-      await run.setPermissionMode(mode);
+      // The mode Claude Code names as in effect, else the one asked for.
+      const effective = await run.setPermissionMode(mode);
       if (live.run === run) {
-        live.reportedMode = mode;
+        live.reportedMode = effective ?? mode;
       }
     } finally {
       live.modeRequests--;
@@ -3477,6 +3478,10 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const updated = this.sessions.update(sessionId, changes);
     const live = this.live.get(sessionId);
     if (live) {
+      // The DTO published below carries the override as it is now.
+      live.publishedOverride = JSON.stringify(
+        this.permissionModeOverride(updated),
+      );
       this.append(live, { type: 'settings.changed', ...changes, cause });
     } else {
       this.storedEvents.add(

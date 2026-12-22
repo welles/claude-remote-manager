@@ -1826,7 +1826,7 @@ archive, delete, search and statistics (a session's usage counts under all its r
 now including the added one).
 
 **How Claude gets it, without a restart.** Claude Code takes its directories at process start,
-but the bundled Claude Code (2.1.322, Agent SDK 0.3.322) also takes further ones while it
+but the bundled Claude Code (since 2.1.322, Agent SDK 0.3.322) also takes further ones while it
 runs: the app sends the flag settings again (`Query.applyFlagSettings`) with
 `permissions.additionalDirectories` listing the added clones (plus the launch settings'
 `permissions`, which that call replaces). Checked with the bundled Claude Code against a local
