@@ -329,6 +329,10 @@ describe('buildHistory', () => {
       'conversation.compacted',
       'q1',
     ]);
+    // Also when the one shown has no notice (newer ones have none).
+    expect(
+      texts(buildHistory([compacted('c'), user('u1', 'q1')], [older])),
+    ).toHaveLength(3);
   });
 
   it('dates stored events and leaves transcript events undated', () => {

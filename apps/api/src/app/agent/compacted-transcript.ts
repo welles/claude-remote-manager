@@ -40,6 +40,21 @@ function compactionOf(boundary: SessionStoreEntry): Compaction {
   };
 }
 
+/** UUIDs of the entries a compaction kept besides its summary. */
+function keptBy(boundary: SessionStoreEntry): string[] {
+  const metadata = (boundary['compactMetadata'] ?? {}) as {
+    preservedMessages?: { uuids?: unknown; allUuids?: unknown };
+  };
+  const { uuids, allUuids } = metadata.preservedMessages ?? {};
+  return [
+    ...new Set(
+      [uuids, allUuids]
+        .flatMap((list) => (Array.isArray(list) ? (list as unknown[]) : []))
+        .filter((uuid): uuid is string => typeof uuid === 'string'),
+    ),
+  ];
+}
+
 /** The entries of a transcript file; a line cut off while writing is skipped. */
 function parseEntries(text: string): SessionStoreEntry[] {
   const entries: SessionStoreEntry[] = [];
@@ -81,10 +96,11 @@ async function transcriptFiles(
 /**
  * The whole conversation of a compacted session. `getSessionMessages`
  * returns only what Claude still has: the last compaction's summary, the
- * few messages it kept, and what followed. The transcript file has the rest:
- * up to each compaction's boundary it is the conversation as it was then,
- * so the SDK reads each of these parts (through its `sessionStore` option,
- * which takes the entries), and a message in several parts (kept by a
+ * few messages it kept, and what followed. The transcript file has the rest.
+ * The SDK reads each part between two compactions (through its
+ * `sessionStore` option, which takes the entries), from the compaction it
+ * starts with and the messages that one kept; given several compactions at
+ * once, it can miss a summary. A message in several parts (kept by a
  * compaction) stays where it was first.
  *
  * `messages` is what the SDK returned for the session. It is returned
@@ -134,9 +150,15 @@ export async function withCompactedMessages(
       }
     };
     for (const [index, boundary] of boundaries.entries()) {
-      // With the part before, which has the messages the compaction kept;
-      // not all before it, so the work does not grow with each compaction.
-      const start = boundaries[index - 2] ?? 0;
+      const previous = boundaries[index - 1] ?? 0;
+      const kept = (index > 0 ? keptBy(entries[previous]) : [])
+        .flatMap((uuid) => positions.get(uuid) ?? [])
+        .filter((position) => position < previous)
+        .sort((one, other) => one - other);
+      const part = [
+        ...kept.map((position) => entries[position]),
+        ...entries.slice(previous, boundary),
+      ];
       // Other sessions go on between the parts of a long transcript.
       await setImmediate();
       add(
@@ -144,7 +166,7 @@ export async function withCompactedMessages(
           dir: configDir,
           sessionStore: {
             append: () => Promise.resolve(),
-            load: () => Promise.resolve(entries.slice(start, boundary)),
+            load: () => Promise.resolve(part),
           },
         }),
       );
