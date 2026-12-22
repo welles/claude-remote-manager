@@ -7,7 +7,10 @@ name: Update engines
 # package-lock.json. Updates within the same major version get the label
 # "engine-automerge"; merge-engine-updates.yml merges them once CI is green.
 #
-# Needs the secret ENGINE_UPDATE_TOKEN: a fine-grained token for this
+# Closing such a pull request without merging skips that version; the next
+# newer one gets a pull request again.
+#
+# Needs the secret ENGINE_UPDATE_TOKEN (renew it before it expires): a fine-grained token for this
 # repository only, with "Contents: read and write" and "Pull requests: read
 # and write". Pushes and pull requests made with the workflow's own token
 # start no CI, so a merge would publish no image.
@@ -23,6 +26,8 @@ concurrency:
 
 jobs:
   update:
+    # Always based on main, also when started on another branch
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -50,6 +55,7 @@ jobs:
         if: env.TOKEN != ''
         with:
           token: ${{ env.TOKEN }}
+          ref: main
           fetch-depth: 0
 
       - uses: actions/setup-node@v5
@@ -77,15 +83,31 @@ jobs:
           echo "update=true" >> "$GITHUB_OUTPUT"
           [ "${current%%.*}" = "${latest%%.*}" ] && echo "automerge=true" >> "$GITHUB_OUTPUT" || true
 
+      # A version whose pull request was closed without merging is skipped.
       # Commits on the branch that are not this workflow's (a manual fix
       # after red CI) are never overwritten.
       - name: Check the branch
         id: branch
         if: steps.versions.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ env.TOKEN }}
+          LATEST: ${{ steps.versions.outputs.latest }}
         run: |
+          title="build(deps): update $PACKAGE to $LATEST"
+          closed=$(gh pr list --head "$BRANCH" --state closed --limit 100 \
+            --json title,mergedAt,isCrossRepository \
+            | jq --arg t "$title" 'map(select((.isCrossRepository | not) and .mergedAt == null and .title == $t)) | length')
+          if [ "$closed" != "0" ]; then
+            echo "::notice::A pull request for $PACKAGE $LATEST was closed without merging; this version is skipped."
+            exit 0
+          fi
           if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
             git fetch origin "$BRANCH"
-            foreign=$(git log --format='%s' origin/main.."origin/$BRANCH" | grep -v '^build(deps): update ' || true)
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            bot='41898282+github-actions[bot]@users.noreply.github.com'
+            own="$bot build(deps): update $PACKAGE to "
+            foreign=$(git log --format='%ae %s' origin/main.."origin/$BRANCH" \
+              | awk -v own="$own" 'index($0, own) != 1')
             if [ -n "$foreign" ]; then
               echo "::warning::$BRANCH has commits of its own; left as it is."
               exit 0
@@ -116,17 +138,23 @@ jobs:
           CURRENT: ${{ steps.versions.outputs.current }}
           LATEST: ${{ steps.versions.outputs.latest }}
           AUTOMERGE: ${{ steps.versions.outputs.automerge }}
+          EXISTS: ${{ steps.branch.outputs.exists }}
         run: |
           title="build(deps): update $PACKAGE to $LATEST"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -C "$BRANCH"
           git commit -am "$title"
-          # The branch holds only this workflow's commits (checked above).
-          git push --force origin "$BRANCH"
+          # Unchanged since the last run: no new push (and no new CI run).
+          if [ "$EXISTS" = "true" ] && git diff --quiet "origin/$BRANCH" HEAD; then
+            echo "$BRANCH already holds this update."
+          else
+            # The branch holds only this workflow's commits (checked above).
+            git push --force origin "$BRANCH"
+          fi
 
           if [ "$AUTOMERGE" = "true" ]; then
-            note="Same major version: merged automatically once CI is green (merge-engine-updates.yml). If CI fails, the pull request stays open for a fix on this branch."
+            note="Same major version: merged automatically once CI is green (merge-engine-updates.yml). If CI fails, the pull request stays open for a fix on this branch. Closing it without merging skips this version."
           else
             note="**New major version:** not merged automatically; check the changes and merge by hand."
           fi
@@ -135,12 +163,13 @@ jobs:
             "$note" \
             "Opened by the workflow update-engines.yml.")
 
-          number=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          own='map(select(.isCrossRepository | not)) | .[0].number // empty'
+          number=$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository --jq "$own")
           if [ -n "$number" ]; then
             gh pr edit "$number" --title "$title" --body "$body"
           else
             gh pr create --base main --head "$BRANCH" --title "$title" --body "$body"
-            number=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+            number=$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository --jq "$own")
           fi
           if [ "$AUTOMERGE" = "true" ]; then
             gh label create "$LABEL" --color 0E8A16 \
