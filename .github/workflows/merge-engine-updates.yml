@@ -1,6 +1,6 @@
 name: Merge engine updates
 # Squash-merges an engine update pull request of update-engines.yml once CI
-# passed for its head commit: only branches deps/engine-*, only with the label
+# passed for its head commit (a finished red run only checks for fixes, below): only branches deps/engine-*, only with the label
 # "engine-automerge" (same major version), only the commit CI checked. The
 # merge uses ENGINE_UPDATE_TOKEN, so the push to main starts CI there, which
 # publishes the image and updates nixos-config as for every merge. The owner
@@ -20,6 +20,10 @@ on:
 
 permissions: {}
 
+# One run at a time, so the "behind main" check is not overtaken by a merge.
+concurrency:
+  group: merge-engine-updates
+
 jobs:
   merge:
     # Starting update-engines.yml (workflow_dispatch) with the workflow's own
@@ -27,7 +31,8 @@ jobs:
     permissions:
       actions: write
     if: >-
-      github.event.workflow_run.conclusion == 'success'
+      (github.event.workflow_run.conclusion == 'success'
+      || github.event.workflow_run.conclusion == 'failure')
       && github.event.workflow_run.event == 'pull_request'
       && startsWith(github.event.workflow_run.head_branch, 'deps/engine-')
       && github.event.workflow_run.head_repository.full_name == github.repository
@@ -38,6 +43,7 @@ jobs:
       BRANCH: ${{ github.event.workflow_run.head_branch }}
       SHA: ${{ github.event.workflow_run.head_sha }}
       DISPATCH_TOKEN: ${{ github.token }}
+      CONCLUSION: ${{ github.event.workflow_run.conclusion }}
     steps:
       - name: Merge
         run: |
@@ -71,6 +77,11 @@ jobs:
               gh label create claude-review 2> /dev/null || true
               gh pr edit "$number" --add-label claude-review
             fi
+            exit 0
+          fi
+          # A fix is recognised on red CI too; merged is only on green CI.
+          if [ "$CONCLUSION" != "success" ]; then
+            echo "CI of #$number failed; nothing is merged."
             exit 0
           fi
           if ! jq -e '.labels | map(.name) | index("engine-automerge")' <<< "$pr" > /dev/null; then
