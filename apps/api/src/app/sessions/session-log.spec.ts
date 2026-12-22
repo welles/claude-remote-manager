@@ -192,6 +192,25 @@ describe('buildHistory', () => {
     ]);
   });
 
+  it('keeps the newest event at the end when its message never reached the transcript', () => {
+    const items = buildHistory(
+      [user('summary', 's'), user('u2', 'q2'), assistant('a2', 'r2')],
+      [
+        stored('old review', 'gone', 'gone'),
+        stored('after a2', 'a2', 'u2'),
+        stored('failed to start', 'lost', 'lost'),
+      ],
+    );
+    expect(texts(items)).toEqual([
+      'notice:old review',
+      's',
+      'q2',
+      'r2',
+      'notice:after a2',
+      'notice:failed to start',
+    ]);
+  });
+
   it('dates stored events and leaves transcript events undated', () => {
     const items = buildHistory([user('u1', 'q')], [stored('n', 'u1', 'u1')]);
     expect(items.map((item) => item.at)).toEqual([
