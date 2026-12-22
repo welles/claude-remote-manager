@@ -13,6 +13,7 @@ import {
   MAX_SECRET_VALUE_LENGTH,
   MAX_SECRETS,
   secretNameProblem,
+  secretTextToCopy,
   type KeepSessionSecretRequest,
   type SaveSecretRequest,
   type SecretDto,
@@ -193,7 +194,7 @@ export class SecretsService {
       const kept = this.create({
         name: name as string,
         description: description as string | null | undefined,
-        value: this.own.text(row),
+        value: secretTextToCopy(this.own.text(row)),
       });
       this.own.kept(id, kept.id);
     });

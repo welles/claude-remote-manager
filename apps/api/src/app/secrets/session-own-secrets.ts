@@ -204,8 +204,10 @@ export class SessionOwnSecrets {
 
   /**
    * What to mask in the session's history: all values it ever had. Binary
-   * content as Base64 in the lines `base64` prints, which also match its
-   * output without line breaks.
+   * content as Base64 in the lines `base64` prints; they also match its
+   * output without line breaks, except a short last line, which is masked
+   * together with the one before. (Not all of it as one line: streamed text
+   * is held back by the longest one.)
    */
   maskedValues(
     sessionId: string,
@@ -215,14 +217,17 @@ export class SessionOwnSecrets {
       .from(sessionOwnSecrets)
       .where(eq(sessionOwnSecrets.sessionId, sessionId))
       .all()
-      .map((row) =>
-        row.binary
-          ? {
-              kind: 'file' as const,
-              value: (this.text(row).match(BASE64_LINE) ?? []).join('\n'),
-            }
-          : { kind: 'variable' as const, value: this.text(row) },
-      );
+      .flatMap((row) => {
+        const value = this.text(row);
+        if (!row.binary) {
+          return [{ kind: 'variable' as const, value }];
+        }
+        const lines = value.match(BASE64_LINE) ?? [];
+        return [
+          { kind: 'file' as const, value: lines.join('\n') },
+          { kind: 'variable' as const, value: lines.slice(-2).join('') },
+        ];
+      });
   }
 
   private usable(sessionId: string) {

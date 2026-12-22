@@ -175,6 +175,23 @@ describe('SearchService', () => {
     expect(ids('renamed')).toEqual([created.id]);
   });
 
+  it('masks what it indexed before the session got the value as a secret', async () => {
+    const one = await session(
+      'My token is tok-4711-abc',
+      'Noted tok-4711-abc.',
+    );
+    const other = await session('Also tok-4711-abc', 'ok');
+    expect(ids('tok-4711-abc').sort()).toEqual([one.id, other.id].sort());
+    harness.service.historyMasked?.(one.id, (text) =>
+      text.replaceAll('tok-4711-abc', '***'),
+    );
+    expect(ids('tok-4711-abc')).toEqual([other.id]);
+    expect(search.search('noted').hits[0].matches[0]).toMatchObject({
+      snippet: 'Noted ***.',
+      anchor: `msg-${one.id}`,
+    });
+  });
+
   it('takes any input as plain words, never as syntax', async () => {
     const one = await session('100% done_x for "quotes" (a OR b)', 'ok');
     const hostile = [

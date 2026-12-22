@@ -75,6 +75,31 @@ export class SessionEventRepository {
       .run();
   }
 
+  /** Replaces a session's stored events by what `change` returns. */
+  rewrite(
+    sessionId: string,
+    change: (event: SessionEventInput) => SessionEventInput,
+  ): void {
+    this.db.transaction((tx) => {
+      const rows = tx
+        .select({ id: sessionEvents.id, payload: sessionEvents.payload })
+        .from(sessionEvents)
+        .where(eq(sessionEvents.sessionId, sessionId))
+        .all();
+      for (const row of rows) {
+        const payload = JSON.stringify(
+          change(JSON.parse(row.payload) as SessionEventInput),
+        );
+        if (payload !== row.payload) {
+          tx.update(sessionEvents)
+            .set({ payload })
+            .where(eq(sessionEvents.id, row.id))
+            .run();
+        }
+      }
+    });
+  }
+
   /** Stored events of a session in the order they happened. */
   list(sessionId: string): StoredEvent[] {
     return this.db
