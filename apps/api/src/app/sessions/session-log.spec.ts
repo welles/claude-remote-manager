@@ -306,6 +306,31 @@ describe('buildHistory', () => {
     ]);
   });
 
+  it('places a restart after the turn it interrupted', () => {
+    const items = buildHistory(
+      [
+        user('u1', 'q1'),
+        assistant('a1', 'r1'),
+        assistant('b1', 'more'),
+        user('u2', 'q2'),
+      ],
+      [
+        stored('diff', 'a1', 'u1'),
+        stored('restart', null, null),
+        stored('turn 2', 'u2', 'u2'),
+      ],
+    );
+    expect(texts(items)).toEqual([
+      'q1',
+      'r1',
+      'notice:diff',
+      'more',
+      'notice:restart',
+      'q2',
+      'notice:turn 2',
+    ]);
+  });
+
   it('drops the stored notice of a compaction the transcript has', () => {
     const notice = stored(
       'Conversation compacted (auto, 5 tokens before).',
