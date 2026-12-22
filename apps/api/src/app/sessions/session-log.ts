@@ -132,8 +132,11 @@ export interface HistoryItem {
  * anchored to; if that entry is unknown, at the end of its user message's
  * turn. If that is unknown too (compacted away: the transcript then starts
  * with the summary), it keeps its place among the stored events: after the
- * one before it, or before the conversation if there is none. Events without
- * an anchor go to the end, unless a later one was compacted away.
+ * one before it, or before the conversation if there is none. After the last
+ * event that can be placed, it goes to the end instead: compaction removes
+ * the start of a conversation, so its message never reached the transcript.
+ * Events without an anchor go to the end, unless a later one was compacted
+ * away.
  * Of the prompt suggestions only the newest is kept, and only if it can be
  * placed (with a transcript).
  */
@@ -174,12 +177,15 @@ export function buildHistory(
     }
     return userId && userIds.has(userId) ? listOf(endOfTurn, userId) : null;
   };
-  // Events up to here that cannot be placed happened before the end.
   const newestLost = stored.findLastIndex(
     (item) =>
       (item.anchor.uuid !== null || item.anchor.userId !== null) &&
       anchored(item) === null,
   );
+  const newestPlaced = stored.findLastIndex((item) => anchored(item) !== null);
+  // Events up to here that cannot be placed happened before the end.
+  const newestEarlier =
+    newestPlaced === -1 ? newestLost : Math.min(newestLost, newestPlaced);
   // Where the stored event before was placed.
   let previous = first;
   for (const [index, item] of stored.entries()) {
@@ -191,10 +197,10 @@ export function buildHistory(
       // Its turn was compacted away, so the user has answered since:
       // placed at the end it would be offered again.
       continue;
-    } else if (index <= newestLost) {
+    } else if (index <= newestEarlier) {
       previous.push(item);
     } else {
-      // No anchor (e.g. a restart notice): at the end.
+      // No anchor (e.g. a restart notice), or a failed start: at the end.
       last.push(item);
     }
   }
