@@ -85,7 +85,8 @@ jobs:
 
       # A version whose pull request was closed without merging is skipped.
       # Commits on the branch that are not this workflow's (a manual fix
-      # after red CI) are never overwritten.
+      # after red CI) are not overwritten while its pull request is open;
+      # a branch left over without an open pull request is replaced.
       - name: Check the branch
         id: branch
         if: steps.versions.outputs.update == 'true'
@@ -101,9 +102,14 @@ jobs:
             echo "::notice::A pull request for $PACKAGE $LATEST was closed without merging; this version is skipped."
             exit 0
           fi
+          number=$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty')
+          echo "number=$number" >> "$GITHUB_OUTPUT"
           if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
             git fetch origin "$BRANCH"
             echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$number" ] && git rev-parse --verify -q "origin/$BRANCH" > /dev/null; then
             bot='41898282+github-actions[bot]@users.noreply.github.com'
             own="$bot build(deps): update $PACKAGE to "
             foreign=$(git log --format='%ae %s' origin/main.."origin/$BRANCH" \
@@ -139,10 +145,18 @@ jobs:
           LATEST: ${{ steps.versions.outputs.latest }}
           AUTOMERGE: ${{ steps.versions.outputs.automerge }}
           EXISTS: ${{ steps.branch.outputs.exists }}
+          NUMBER: ${{ steps.branch.outputs.number }}
         run: |
           title="build(deps): update $PACKAGE to $LATEST"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # A new major version must not keep the automerge label of an
+          # earlier update: removed before the push that starts CI.
+          if [ "$AUTOMERGE" != "true" ] && [ -n "$NUMBER" ]; then
+            if gh pr view "$NUMBER" --json labels --jq '.labels[].name' | grep -qxF "$LABEL"; then
+              gh pr edit "$NUMBER" --remove-label "$LABEL"
+            fi
+          fi
           git switch -C "$BRANCH"
           git commit -am "$title"
           # Unchanged since the last run: no new push (and no new CI run).
@@ -164,7 +178,7 @@ jobs:
             "Opened by the workflow update-engines.yml.")
 
           own='map(select(.isCrossRepository | not)) | .[0].number // empty'
-          number=$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository --jq "$own")
+          number=$NUMBER
           if [ -n "$number" ]; then
             gh pr edit "$number" --title "$title" --body "$body"
           else
@@ -175,6 +189,4 @@ jobs:
             gh label create "$LABEL" --color 0E8A16 \
               --description 'Engine update, merged automatically on green CI' 2> /dev/null || true
             gh pr edit "$number" --add-label "$LABEL"
-          else
-            gh pr edit "$number" --remove-label "$LABEL" 2> /dev/null || true
           fi

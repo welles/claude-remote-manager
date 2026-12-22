@@ -21,6 +21,10 @@ Instructions for Claude sessions working on this repository. What the app is and
 - The central Claude reviewer runs on every PR (`.github/workflows/claude-review.yml`); address
   its findings, reply on the thread with what changed, resolve it.
 - Merge (squash) only when the owner said so and review and all checks are green.
+- Exception (owner's decision 2026-12-22): the engine update PRs of `update-engines.yml`
+  (branches `deps/engine-*`, label `engine-automerge`) get no Claude review and are merged
+  automatically on green CI (README "Engine updates"). Do not name your own branches
+  `deps/engine-*`.
 - Before a PR: `npx nx run-many -t lint test build -p api web shared-types`; for changes to
   the image (`Dockerfile`, `docker/`, `claude-md/`) also `docker build` and
   `docker/smoke-test.sh <image>`.
@@ -77,6 +81,9 @@ Instructions for Claude sessions working on this repository. What the app is and
 - Since 2026-12-20: environments are removed; secrets instead (page Secrets, app tools
   `list_secrets` and `read_secret`, which asks the owner every time or once for the session and
   gives the value as a file).
+- Since 2026-12-22: the Claude Agent SDK and Codex are updated weekly or by hand by
+  `update-engines.yml` and merged on green CI (secret `ENGINE_UPDATE_TOKEN`, a fine-grained token
+  that expires).
 - Deferred by the owner: **Rewind** (undo a turn with its file changes).
 - Open: previews of dev servers are built but off (no preview domain yet; a
   wildcard two labels below the app's domain needs Cloudflare's Advanced Certificate, or a

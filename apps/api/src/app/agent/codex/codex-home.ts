@@ -27,8 +27,8 @@ const CODEX_TRIPLES: Record<string, string> = {
 
 /**
  * The Codex executable the sessions run: `CODEX_EXECUTABLE`, else the
- * native binary of the app's pinned `@openai/codex` for this platform
- * (`CODEX_VERSION`), else `codex` on the PATH; `null` without Codex.
+ * native binary of the app's `@openai/codex` dependency for this platform,
+ * else `codex` on the PATH; `null` without Codex.
  */
 export function resolveCodexExecutable(
   configured: string | null,
