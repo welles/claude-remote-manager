@@ -6,6 +6,13 @@ name: Merge engine updates
 # publishes the image and updates nixos-config as for every merge. The owner
 # deploys as usual. The Claude review does not run on these pull requests
 # (decided 2026-12-22, see the specification).
+#
+# A pull request with commits other than the workflow's version bump (a fix
+# after red CI) loses the label and gets the label "claude-review" instead:
+# it is reviewed and merged by hand. A pull request behind main is not
+# merged; update-engines.yml is started to rebuild it on the current main
+# (also after each merge, for the other engine's pull request), and its new
+# CI run decides.
 on:
   workflow_run:
     workflows: [CI]
@@ -15,6 +22,10 @@ permissions: {}
 
 jobs:
   merge:
+    # Starting update-engines.yml (workflow_dispatch) with the workflow's own
+    # token; everything else uses ENGINE_UPDATE_TOKEN.
+    permissions:
+      actions: write
     if: >-
       github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.event == 'pull_request'
@@ -26,6 +37,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       BRANCH: ${{ github.event.workflow_run.head_branch }}
       SHA: ${{ github.event.workflow_run.head_sha }}
+      DISPATCH_TOKEN: ${{ github.token }}
     steps:
       - name: Merge
         run: |
@@ -49,4 +61,24 @@ jobs:
             echo "#$number is not labelled engine-automerge; left for a manual merge."
             exit 0
           fi
+          bot='41898282+github-actions[bot]@users.noreply.github.com'
+          foreign=$(gh pr view "$number" --json commits \
+            | jq --arg bot "$bot" '[.commits[] | select(
+                ([.authors[].email] != [$bot])
+                or (.messageHeadline | startswith("build(deps): update ") | not))] | length')
+          if [ "$foreign" != "0" ]; then
+            echo "::notice::#$number has commits besides the version bump; left for review and a manual merge."
+            gh pr edit "$number" --remove-label engine-automerge
+            gh label create claude-review 2> /dev/null || true
+            gh pr edit "$number" --add-label claude-review
+            exit 0
+          fi
+          behind=$(gh api "repos/$GH_REPO/compare/main...$SHA" --jq '.behind_by')
+          if [ "$behind" != "0" ]; then
+            echo "#$number is behind main; update-engines.yml rebuilds it."
+            GH_TOKEN=$DISPATCH_TOKEN gh workflow run update-engines.yml --ref main
+            exit 0
+          fi
           gh pr merge "$number" --squash --match-head-commit "$SHA"
+          # The other engine's pull request now lacks this update.
+          GH_TOKEN=$DISPATCH_TOKEN gh workflow run update-engines.yml --ref main

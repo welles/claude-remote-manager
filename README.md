@@ -83,7 +83,10 @@ and `apps/api` package.json and package-lock.json. Same-major updates get the la
 `engine-automerge`, and `merge-engine-updates.yml` squash-merges them once CI passed for their
 head commit; the Claude review does not run on these branches. A new major version is left for a
 manual merge. Closing a pull request without merging skips that version. Fix commits pushed to an
-open one after red CI are kept. Both workflows need the Actions secret `ENGINE_UPDATE_TOKEN`, a
+open one after red CI are kept; such a pull request loses `engine-automerge`, gets `claude-review`
+and is merged by hand. A pull request behind main is rebuilt (the merge workflow starts
+update-engines.yml, also after each merge) instead of merged. A failed merge run (for example an
+expired token) has to be re-run by hand. Both workflows need the Actions secret `ENGINE_UPDATE_TOKEN`, a
 fine-grained token for this repository with Contents and Pull requests read/write; renew it
 before it expires. Pushes made with the workflows' own token would start no CI. CI catches
 build and type breaks, not runtime changes of the engines.

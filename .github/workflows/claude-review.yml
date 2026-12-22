@@ -13,10 +13,13 @@ permissions:
   actions: read
 jobs:
   review:
-    # Not for the version bumps of update-engines.yml (merged on green CI)
+    # Not for the version bumps of update-engines.yml (merged on green CI),
+    # unless the label "claude-review" asks for it (merge-engine-updates.yml
+    # sets it on a pull request with a fix besides the bump)
     if: >-
       ${{ !(startsWith(github.head_ref, 'deps/engine-')
-      && github.event.pull_request.head.repo.full_name == github.repository) }}
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && !(github.event.action == 'labeled' && github.event.label.name == 'claude-review')) }}
     uses: welles/claude-reviewer/.github/workflows/review.yml@v1
     # Only the secrets of the review, not `inherit`: the workflow lives in another repository
     secrets:
