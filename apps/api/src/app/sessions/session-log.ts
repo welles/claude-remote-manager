@@ -162,21 +162,9 @@ export function buildHistory(
   const newestSuggestion = stored.findLast(
     (item) => item.event.type === 'prompt.suggestion',
   );
-  // The transcript has the newest compactions itself.
-  const isCompactionNotice = ({ event }: StoredEvent) =>
-    event.type === 'notice' && COMPACTION_NOTICE.test(event.text);
-  const compactions = entries.filter((entry) =>
-    entry.events.some((event) => event.type === 'conversation.compacted'),
-  ).length;
-  const shownCompactions = new Set(
-    compactions > 0
-      ? stored.filter(isCompactionNotice).slice(-compactions)
-      : [],
-  );
   stored = stored.filter(
     (item) =>
-      (item.event.type !== 'prompt.suggestion' || item === newestSuggestion) &&
-      !shownCompactions.has(item),
+      item.event.type !== 'prompt.suggestion' || item === newestSuggestion,
   );
   const entryIds = new Set(entries.map((entry) => entry.uuid));
   const userIds = new Set(
@@ -202,6 +190,20 @@ export function buildHistory(
     }
     return userId && userIds.has(userId) ? listOf(endOfTurn, userId) : null;
   };
+  if (
+    entries.some((entry) =>
+      entry.events.some((event) => event.type === 'conversation.compacted'),
+    )
+  ) {
+    // The transcript shows these compactions itself; those before the part
+    // that could be read keep their notice.
+    stored = stored.filter(
+      (item) =>
+        item.event.type !== 'notice' ||
+        !COMPACTION_NOTICE.test(item.event.text) ||
+        anchored(item) === null,
+    );
+  }
   const newestPlaced = stored.findLastIndex((item) => anchored(item) !== null);
   const startsCompacted =
     entries[0]?.events[0]?.type === 'conversation.compacted';

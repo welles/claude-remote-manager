@@ -155,7 +155,7 @@ describe('withCompactedMessages', () => {
     ]);
   });
 
-  it('reads each part once more at most, however many compactions there are', async () => {
+  it('reads each part once, however many compactions there are', async () => {
     const entries: ReturnType<typeof line>[] = [
       user(1, null, 'q'),
       assistant(2, 1, 'r'),
@@ -192,7 +192,33 @@ describe('withCompactedMessages', () => {
         uuid,
       ),
     );
-    expect(sizes).toEqual([2, 6, 8, 8, 8]);
+    expect(sizes).toEqual([2, 5, 5, 5, 5]);
+  });
+
+  it('has every summary when compactions in a row keep the same message', async () => {
+    const entries = [
+      user(1, null, 'q'),
+      assistant(2, 1, 'r'),
+      ...compaction(10, 2, 'auto'),
+      ...compaction(20, 2, 'manual'),
+      ...compaction(30, 2, 'auto'),
+      user(32, 2, 'q2'),
+      assistant(33, 32, 'r2'),
+      ...compaction(40, 33, 'auto'),
+      user(42, 33, 'q3'),
+    ];
+    write(entries);
+
+    const all = await withCompactedMessages(
+      sdk,
+      await read(entries),
+      ID,
+      configDir,
+    );
+
+    expect(all.map((message) => message.uuid)).toEqual(
+      [1, 2, 11, 21, 31, 32, 33, 41, 42].map(uuid),
+    );
   });
 
   it('does not look for a file of a session that was never compacted', async () => {
