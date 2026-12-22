@@ -1,6 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { Injectable, Logger } from '@nestjs/common';
 import type { AgentHistoryEntry } from './agent-events';
 import { claudeHistory } from './claude-events';
+import {
+  withCompactedMessages,
+  type TranscriptMessage,
+} from './compacted-transcript';
 import { loadAgentSdk } from './sdk-agent-runner';
 
 /** Reads the conversation of a Claude Code session from its transcript. */
@@ -10,7 +16,8 @@ export abstract class TranscriptReader {
    * exist. `cwd` is the directory Claude Code started the session in,
    * which selects the project folder the transcript lives in; with
    * `anywhere` (the working directory was switched), all project folders
-   * are searched when it is not there.
+   * are searched when it is not there. Includes what the engine compacted
+   * away where it can be read.
    */
   abstract read(
     sdkSessionId: string,
@@ -46,6 +53,8 @@ export abstract class TranscriptReader {
 
 @Injectable()
 export class SdkTranscriptReader implements TranscriptReader {
+  private readonly logger = new Logger('Transcripts');
+
   async read(
     sdkSessionId: string,
     cwd: string,
@@ -58,9 +67,33 @@ export class SdkTranscriptReader implements TranscriptReader {
       !anywhere ||
       (await this.info(sdkSessionId, cwd))
     ) {
-      return claudeHistory(messages);
+      return this.history(sdkSessionId, messages);
     }
-    return claudeHistory(await sdk.getSessionMessages(sdkSessionId));
+    return this.history(
+      sdkSessionId,
+      await sdk.getSessionMessages(sdkSessionId),
+    );
+  }
+
+  /** With the messages before a compaction; without them if that fails. */
+  private async history(
+    sdkSessionId: string,
+    messages: TranscriptMessage[],
+  ): Promise<AgentHistoryEntry[]> {
+    try {
+      messages = await withCompactedMessages(
+        await loadAgentSdk(),
+        messages,
+        sdkSessionId,
+        // As the SDK reads it (all accounts share the main directory's).
+        process.env['CLAUDE_CONFIG_DIR'] || join(homedir(), '.claude'),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `The conversation of ${sdkSessionId} before its compaction could not be read: ${String(error)}`,
+      );
+    }
+    return claudeHistory(messages);
   }
 
   async exists(

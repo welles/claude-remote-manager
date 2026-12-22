@@ -9,7 +9,6 @@ import type {
   SDKControlGetUsageResponse,
   SDKMessage,
   SDKRateLimitInfo,
-  SessionMessage,
   SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
@@ -19,6 +18,7 @@ import {
   type SlashCommandOption,
   type UsageTotals,
 } from '@claude-remote-manager/shared-types';
+import type { TranscriptMessage } from './compacted-transcript';
 import { SdkEventMapper, transcriptEntries } from './sdk-event-mapper';
 import type {
   AgentApprover,
@@ -162,7 +162,9 @@ export function claudeModel(info: ModelInfo): ModelOption {
 }
 
 /** The history entries of a stored Claude Code transcript. */
-export function claudeHistory(messages: SessionMessage[]): AgentHistoryEntry[] {
+export function claudeHistory(
+  messages: TranscriptMessage[],
+): AgentHistoryEntry[] {
   return transcriptEntries(messages);
 }
 

@@ -211,7 +211,35 @@
   [agent]="agent()"
   [runningId]="session()?.review?.running?.id ?? null"
 />
-} @case ('settings') {
+} @case ('compacted') {
+<ng-template #compactedLine>
+  <span
+    class="flex items-center gap-2 type-label-small font-medium text-on-surface-variant before:h-px before:flex-1 before:bg-outline-variant after:h-px after:flex-1 after:bg-outline-variant"
+  >
+    <span
+      >Conversation compacted@if (item.trigger === 'auto') { automatically }@if
+      (item.preTokens !== null) { · {{ formatTokens(item.preTokens) }} tokens
+      before }@if (item.summary) { ·
+      <span class="text-primary">Summary</span> }</span
+    >
+  </span>
+</ng-template>
+@if (item.summary) {
+<details data-testid="compacted">
+  <summary class="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+    <ng-container [ngTemplateOutlet]="compactedLine" />
+  </summary>
+  <div
+    class="markdown mt-2 border-l-2 border-outline-variant pl-2.5 type-body-medium text-on-surface-variant wrap-anywhere"
+    data-testid="compacted-summary"
+    [innerHTML]="item.summary | markdown"
+  ></div>
+</details>
+} @else {
+<div data-testid="compacted">
+  <ng-container [ngTemplateOutlet]="compactedLine" />
+</div>
+} } @case ('settings') {
 <!-- prettier-ignore -->
 <p class="notice hint-text wrap-anywhere" data-testid="settings-changed">{{ item.text }}</p>
 } @case ('notice') {

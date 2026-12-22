@@ -1,0 +1,173 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type {
+  GetSessionMessagesOptions,
+  SessionMessage,
+} from '@anthropic-ai/claude-agent-sdk';
+import { withCompactedMessages } from './compacted-transcript';
+
+const ID = '11111111-1111-4111-8111-111111111111';
+const uuid = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+/**
+ * The real SDK on entries of a transcript, in a process of its own (it is an
+ * ES module): an SDK update that reads transcripts differently fails here.
+ */
+const sdk = {
+  getSessionMessages: async (
+    id: string,
+    options?: GetSessionMessagesOptions,
+  ): Promise<SessionMessage[]> => {
+    const entries = await options?.sessionStore?.load({
+      projectKey: 'p',
+      sessionId: id,
+    });
+    const script = `
+      import { readFileSync } from 'node:fs';
+      import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
+      const entries = JSON.parse(readFileSync(0, 'utf8'));
+      const messages = await getSessionMessages(${JSON.stringify(id)}, {
+        dir: '/p',
+        sessionStore: { append: async () => {}, load: async () => entries },
+      });
+      process.stdout.write(JSON.stringify(messages));`;
+    return JSON.parse(
+      execFileSync(
+        process.execPath,
+        ['--input-type=module', '--eval', script],
+        { input: JSON.stringify(entries), encoding: 'utf8', cwd: __dirname },
+      ),
+    ) as SessionMessage[];
+  },
+};
+
+let time = 0;
+const line = (
+  n: number,
+  parent: number | null,
+  fields: Record<string, unknown>,
+) => ({
+  uuid: uuid(n),
+  parentUuid: parent === null ? null : uuid(parent),
+  isSidechain: false,
+  sessionId: ID,
+  cwd: '/p',
+  version: '2.0.0',
+  timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, time++)).toISOString(),
+  ...fields,
+});
+const user = (n: number, parent: number | null, content: string) =>
+  line(n, parent, { type: 'user', message: { role: 'user', content } });
+const assistant = (n: number, parent: number, text: string) =>
+  line(n, parent, {
+    type: 'assistant',
+    message: {
+      id: `m${n}`,
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'text', text }],
+    },
+  });
+/** A compaction (boundary `n`, summary `n + 1`) that kept message `kept`. */
+const compaction = (n: number, kept: number, trigger: string) => [
+  line(n, null, {
+    type: 'system',
+    subtype: 'compact_boundary',
+    content: 'Conversation compacted',
+    logicalParentUuid: uuid(kept),
+    compactMetadata: {
+      trigger,
+      preTokens: n * 100,
+      preservedSegment: {
+        headUuid: uuid(kept),
+        anchorUuid: uuid(n + 1),
+        tailUuid: uuid(kept),
+      },
+      preservedMessages: {
+        anchorUuid: uuid(n + 1),
+        uuids: [uuid(kept)],
+        allUuids: [uuid(kept)],
+      },
+    },
+  }),
+  {
+    ...user(n + 1, n, 'This session is being continued from a previous one.'),
+    isCompactSummary: true,
+    isVisibleInTranscriptOnly: true,
+  },
+];
+
+const ENTRIES = [
+  user(1, null, 'q1'),
+  assistant(2, 1, 'r1'),
+  ...compaction(10, 2, 'auto'),
+  user(12, 2, 'q2'),
+  assistant(13, 12, 'r2'),
+  ...compaction(20, 13, 'manual'),
+  user(22, 13, 'q3'),
+  assistant(23, 22, 'r3'),
+];
+
+describe('withCompactedMessages', () => {
+  let configDir: string;
+
+  beforeEach(() => {
+    configDir = mkdtempSync(join(tmpdir(), 'crm-transcript-'));
+  });
+  afterEach(() => rmSync(configDir, { recursive: true, force: true }));
+
+  const write = (entries: object[], tail = '') => {
+    const folder = join(configDir, 'projects', '-p');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, `${ID}.jsonl`),
+      entries.map((entry) => `${JSON.stringify(entry)}\n`).join('') + tail,
+    );
+  };
+  const read = (entries: object[]) =>
+    sdk.getSessionMessages(ID, {
+      sessionStore: {
+        append: () => Promise.resolve(),
+        load: () => Promise.resolve(entries as never),
+      },
+    });
+
+  it('puts the parts before each compaction in front, each message once', async () => {
+    // Also with a line that is just being written.
+    write(ENTRIES, '{"type":"user","uu');
+    const messages = await read(ENTRIES);
+    // What Claude still has: the SDK leaves the rest out.
+    expect(messages.map((message) => message.uuid)).not.toContain(uuid(1));
+
+    const all = await withCompactedMessages(sdk, messages, ID, configDir);
+
+    expect(all.map((message) => message.uuid)).toEqual(
+      [1, 2, 11, 12, 13, 21, 22, 23].map(uuid),
+    );
+    expect(
+      all.flatMap(({ compaction: found }) => (found ? [found] : [])),
+    ).toEqual([
+      { trigger: 'auto', preTokens: 1000 },
+      { trigger: 'manual', preTokens: 2000 },
+    ]);
+  });
+
+  it('does not look for a file of a session that was never compacted', async () => {
+    const messages = await read(ENTRIES.slice(0, 2));
+    expect(messages).toHaveLength(2);
+    await expect(
+      withCompactedMessages(sdk, messages, ID, join(configDir, 'missing')),
+    ).resolves.toBe(messages);
+  });
+
+  it('leaves the messages as they are when the file has others', async () => {
+    write(ENTRIES.slice(0, 2));
+    const messages = await read(ENTRIES);
+    await expect(
+      withCompactedMessages(sdk, messages, ID, configDir),
+    ).resolves.toBe(messages);
+  });
+});

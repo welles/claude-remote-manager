@@ -201,7 +201,16 @@ describe('SessionView', () => {
       logId: LOG,
       complete: false,
       session: sessionDto({ status: 'running' }),
-      events: [event({ type: 'notice', level: 'info', text: 'Compacted' })],
+      events: [
+        event({ type: 'notice', level: 'info', text: 'Compacted' }),
+        event({
+          type: 'conversation.compacted',
+          id: 'c1',
+          trigger: 'auto',
+          preTokens: 12_300,
+          summary: '**Done** so far',
+        }),
+      ],
       drafts: [
         { messageId: 'm1', blockIndex: 0, text: 'pon', parentToolUseId: null },
       ],
@@ -215,6 +224,14 @@ describe('SessionView', () => {
       'pon',
     );
     expect(element.querySelector('.notice')?.textContent).toBe('Compacted');
+    const compacted = element.querySelector('[data-testid="compacted"]');
+    expect(
+      compacted?.querySelector('summary')?.textContent?.replace(/\s+/g, ' '),
+    ).toContain('Conversation compacted automatically · 12k tokens before');
+    expect(
+      compacted?.querySelector('[data-testid="compacted-summary"] strong')
+        ?.textContent,
+    ).toBe('Done');
 
     // A new log (server restart) replaces everything.
     reconnected.receive({

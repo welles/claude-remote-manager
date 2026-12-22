@@ -9,6 +9,7 @@ import {
   transcriptEntries,
   userContentEvents,
 } from './sdk-event-mapper';
+import type { TranscriptMessage } from './compacted-transcript';
 
 /** Builds SDK messages; only the fields the mapper reads are relevant. */
 const sdk = (message: Record<string, unknown>) =>
@@ -329,10 +330,38 @@ describe('SdkEventMapper', () => {
         sdk({
           type: 'system',
           subtype: 'compact_boundary',
+          uuid: 'c1',
           compact_metadata: { trigger: 'auto', pre_tokens: 1000 },
         }),
       ),
-    ).toEqual([expect.objectContaining({ type: 'notice', level: 'info' })]);
+    ).toEqual([
+      {
+        type: 'conversation.compacted',
+        id: 'c1',
+        trigger: 'auto',
+        preTokens: 1000,
+        summary: null,
+      },
+    ]);
+    // The summary follows as a message for Claude.
+    const summary = sdk({
+      type: 'user',
+      parent_tool_use_id: null,
+      message: {
+        role: 'user',
+        content:
+          'This session is being continued from a previous conversation.\n\n<system-reminder>\ntools\n</system-reminder>\nSummary: done',
+      },
+    });
+    expect(mapper.map(summary)).toEqual([
+      expect.objectContaining({
+        type: 'conversation.compacted',
+        id: 'c1',
+        summary:
+          'This session is being continued from a previous conversation.\n\nSummary: done',
+      }),
+    ]);
+    expect(mapper.map(summary)).toEqual([]);
     expect(
       mapper.map(
         sdk({
@@ -367,7 +396,7 @@ describe('SdkEventMapper', () => {
 });
 
 /** All events of the transcript entries, flattened. */
-const transcriptEvents = (messages: SessionMessage[]) =>
+const transcriptEvents = (messages: TranscriptMessage[]) =>
   transcriptEntries(messages).flatMap((entry) => entry.events);
 
 describe('transcriptEntries', () => {
@@ -472,6 +501,28 @@ describe('transcriptEntries', () => {
       ['a1', false, 0],
       ['r1', false, 1],
     ]);
+  });
+
+  it('shows the summary of a compaction as one, not as a message', () => {
+    const summary = {
+      ...entry('user', { role: 'user', content: 'Summary: done' }, 'c1'),
+      isCompactSummary: true,
+    };
+    const compacted = {
+      type: 'conversation.compacted',
+      id: 'c1',
+      trigger: null,
+      preTokens: null,
+      summary: 'Summary: done',
+    };
+    expect(transcriptEntries([summary])).toEqual([
+      { uuid: 'c1', isUserMessage: false, events: [compacted] },
+    ]);
+    expect(
+      transcriptEvents([
+        { ...summary, compaction: { trigger: 'auto', preTokens: 5 } },
+      ]),
+    ).toEqual([{ ...compacted, trigger: 'auto', preTokens: 5 }]);
   });
 
   it('hides text Claude Code generated, including interruption markers', () => {

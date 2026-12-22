@@ -1,10 +1,8 @@
-import type {
-  SDKMessage,
-  SessionMessage,
-} from '@anthropic-ai/claude-agent-sdk';
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { SessionEventInput } from '@claude-remote-manager/shared-types';
 import { diffFromToolResult, FILE_CHANGE_TOOLS } from '../diffs/tool-diffs';
 import { isImagePath } from '../shown-files/file-kind';
+import type { TranscriptMessage } from './compacted-transcript';
 
 /**
  * An image Claude read (content from Claude Code's structured result) or
@@ -109,6 +107,28 @@ export function typedSlashCommand(text: string): string | null {
   return args ? `${name} ${args}` : name;
 }
 
+/** How the message with a compaction's summary starts. */
+const SUMMARY_START = 'This session is being continued from a previous';
+
+/** A compaction's summary without the reminders for Claude in it. */
+function compactSummary(content: unknown): string | null {
+  const text =
+    typeof content === 'string'
+      ? content
+      : blocksOf(content)
+          .map((block) =>
+            block.type === 'text' && typeof block['text'] === 'string'
+              ? block['text']
+              : '',
+          )
+          .join('\n');
+  return (
+    text
+      .replace(/<system-reminder>[\s\S]*?<\/system-reminder>\n?/g, '')
+      .trim() || null
+  );
+}
+
 /**
  * Events for the content of a user-role message: tool results, and, when
  * `includeText` is set (history from a transcript), the user's text.
@@ -179,6 +199,11 @@ export class SdkEventMapper {
     { name: string; input: unknown }
   >();
   private images: SeenImage[] = [];
+  /** The last compaction, until its summary came (the next message). */
+  private compaction: Extract<
+    SessionEventInput,
+    { type: 'conversation.compacted' }
+  > | null = null;
 
   /** Images read or written in the messages mapped since the last call. */
   takeImages(): SeenImage[] {
@@ -220,6 +245,14 @@ export class SdkEventMapper {
         return events;
       }
       case 'user': {
+        const compaction = this.compaction;
+        if (compaction && message.parent_tool_use_id === null) {
+          this.compaction = null;
+          const summary = compactSummary(message.message.content);
+          if (summary?.startsWith(SUMMARY_START)) {
+            return [{ ...compaction, summary }];
+          }
+        }
         const events = userContentEvents(
           message.uuid ?? '',
           message.message.content,
@@ -364,13 +397,14 @@ export class SdkEventMapper {
           },
         ];
       case 'compact_boundary':
-        return [
-          {
-            type: 'notice',
-            level: 'info',
-            text: `Conversation compacted (${message.compact_metadata.trigger}, ${message.compact_metadata.pre_tokens} tokens before).`,
-          },
-        ];
+        this.compaction = {
+          type: 'conversation.compacted',
+          id: message.uuid,
+          trigger: message.compact_metadata.trigger,
+          preTokens: message.compact_metadata.pre_tokens,
+          summary: null,
+        };
+        return [this.compaction];
       case 'permission_denied':
         return [
           {
@@ -399,7 +433,7 @@ export interface TranscriptEntry {
 
 /** Events of a stored transcript, per entry (session history). */
 export function transcriptEntries(
-  messages: SessionMessage[],
+  messages: TranscriptMessage[],
 ): TranscriptEntry[] {
   const entries: TranscriptEntry[] = [];
   for (const message of messages) {
@@ -414,6 +448,16 @@ export function transcriptEntries(
           ? message.message['id']
           : message.uuid;
       events = assistantContentEvents(id, content, message.parent_tool_use_id);
+    } else if (message.type === 'user' && message.isCompactSummary) {
+      events = [
+        {
+          type: 'conversation.compacted',
+          id: message.uuid,
+          trigger: message.compaction?.trigger ?? null,
+          preTokens: message.compaction?.preTokens ?? null,
+          summary: compactSummary(content),
+        },
+      ];
     } else if (message.type === 'user') {
       events = userContentEvents(
         message.uuid,

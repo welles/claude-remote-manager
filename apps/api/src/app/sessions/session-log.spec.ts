@@ -105,6 +105,20 @@ describe('buildHistory', () => {
       },
     ],
   });
+  /** The entry of a compaction's summary. */
+  const compacted = (uuid: string): AgentHistoryEntry => ({
+    uuid,
+    isUserMessage: false,
+    events: [
+      {
+        type: 'conversation.compacted',
+        id: uuid,
+        trigger: null,
+        preTokens: null,
+        summary: 's',
+      },
+    ],
+  });
   const stored = (
     text: string,
     uuid: string | null,
@@ -152,7 +166,7 @@ describe('buildHistory', () => {
 
   it('places events whose turn was compacted away before the conversation', () => {
     const items = buildHistory(
-      [user('summary', 's'), user('u2', 'q2'), assistant('a2', 'r2')],
+      [compacted('summary'), user('u2', 'q2'), assistant('a2', 'r2')],
       [
         stored('old review', 'gone-1', 'gone-1'),
         stored('old restart', null, null),
@@ -165,7 +179,7 @@ describe('buildHistory', () => {
       'notice:old review',
       'notice:old restart',
       'notice:older turn',
-      's',
+      'conversation.compacted',
       'q2',
       'r2',
       'notice:after a2',
@@ -194,7 +208,7 @@ describe('buildHistory', () => {
 
   it('keeps the newest event at the end when its message never reached the transcript', () => {
     const items = buildHistory(
-      [user('summary', 's'), user('u2', 'q2'), assistant('a2', 'r2')],
+      [compacted('summary'), user('u2', 'q2'), assistant('a2', 'r2')],
       [
         stored('old review', 'gone', 'gone'),
         stored('after a2', 'a2', 'u2'),
@@ -203,7 +217,7 @@ describe('buildHistory', () => {
     );
     expect(texts(items)).toEqual([
       'notice:old review',
-      's',
+      'conversation.compacted',
       'q2',
       'r2',
       'notice:after a2',
@@ -225,6 +239,18 @@ describe('buildHistory', () => {
         stored('failed to start', 'lost', 'lost'),
       ],
     );
+    // Also when nothing can be placed.
+    expect(
+      texts(
+        buildHistory(
+          [user('u1', 'q1'), assistant('a1', 'r1')],
+          [
+            stored('restart', null, null),
+            stored('failed to start', 'lost', 'lost'),
+          ],
+        ),
+      ),
+    ).toEqual(['q1', 'r1', 'notice:restart', 'notice:failed to start']);
     expect(texts(items)).toEqual([
       'q1',
       'r1',
@@ -234,6 +260,62 @@ describe('buildHistory', () => {
       'notice:restart',
       'notice:failed to start',
     ]);
+  });
+
+  it('places events from before a compaction first when nothing was placed since', () => {
+    const items = buildHistory(
+      [compacted('summary'), assistant('a2', 'r2')],
+      [stored('old review', 'gone', 'gone'), stored('restart', null, null)],
+    );
+    expect(texts(items)).toEqual([
+      'notice:old review',
+      'conversation.compacted',
+      'r2',
+      'notice:restart',
+    ]);
+  });
+
+  it('keeps an unanchored event in order, but an answer after its request', () => {
+    const at = new Date('2026-01-01T00:00:00Z');
+    const items = buildHistory(
+      [user('u1', 'q1'), assistant('a1', 'r1'), user('u2', 'q2')],
+      [
+        stored('turn 1', 'a1', 'u1'),
+        stored('restart', null, null),
+        {
+          event: {
+            type: 'message.dequeued',
+            id: 'm',
+            outcome: 'withdrawn',
+            reason: null,
+          },
+          anchor: { uuid: null, userId: null },
+          createdAt: at,
+        },
+        stored('turn 2', 'u2', 'u2'),
+      ],
+    );
+    expect(texts(items)).toEqual([
+      'q1',
+      'r1',
+      'notice:turn 1',
+      'notice:restart',
+      'q2',
+      'notice:turn 2',
+      'message.dequeued',
+    ]);
+  });
+
+  it('drops the stored notice of a compaction the transcript has', () => {
+    const notice = stored(
+      'Conversation compacted (auto, 5 tokens before).',
+      'u1',
+      'u1',
+    );
+    expect(
+      texts(buildHistory([user('u1', 'q1'), compacted('c')], [notice])),
+    ).toEqual(['q1', 'conversation.compacted']);
+    expect(texts(buildHistory([user('u1', 'q1')], [notice]))).toHaveLength(2);
   });
 
   it('dates stored events and leaves transcript events undated', () => {

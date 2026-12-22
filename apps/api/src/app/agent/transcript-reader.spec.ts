@@ -53,6 +53,27 @@ describe('SdkTranscriptReader', () => {
     await expect(reader.stamp('s', '/first', true)).resolves.toBe('10@5');
   });
 
+  it('keeps what the SDK returned when the part before a compaction cannot be read', async () => {
+    const before = process.env['CLAUDE_CONFIG_DIR'];
+    process.env['CLAUDE_CONFIG_DIR'] = '/nonexistent';
+    try {
+      sdk.getSessionMessages.mockResolvedValue([
+        { ...message, uuid: 'c1', isCompactSummary: true },
+        message,
+      ]);
+      await expect(reader.read('s', '/first')).resolves.toEqual([
+        expect.objectContaining({ uuid: 'c1', isUserMessage: false }),
+        entry,
+      ]);
+    } finally {
+      if (before === undefined) {
+        delete process.env['CLAUDE_CONFIG_DIR'];
+      } else {
+        process.env['CLAUDE_CONFIG_DIR'] = before;
+      }
+    }
+  });
+
   it('stays in the first directory’s folder when the transcript is there', async () => {
     sdk.getSessionMessages.mockResolvedValue([message]);
     sdk.getSessionInfo.mockResolvedValue({ fileSize: 1, lastModified: 2 });

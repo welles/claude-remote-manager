@@ -320,9 +320,17 @@ browser ──REST /api/sessions──▶ SessionsController ─┐
 - History: conversation events come from Claude Code's transcript (`getSessionMessages`).
   Events the app produces itself (permission decisions, errors, notices, turn results,
   context usage, prompt suggestions) are stored in the `session_events` table and merged in at their place in
-  the transcript. Status changes and text deltas are live-only. The Agent SDK returns
+  the transcript (an event whose place is unknown stays after the stored event before it, or at
+  the end if it is the newest). Status changes and text deltas are live-only. The Agent SDK returns
   transcript messages without timestamps, so rebuilt conversation events have `at: null`.
   An unused session's log is released and rebuilt this way when it is opened again.
+- Compaction: `getSessionMessages` returns only what Claude still has, i.e. the conversation from
+  the last compaction on. For a compacted session the app also reads the transcript file
+  (`projects/*/<session>.jsonl`) and has the SDK read the part before each compaction from its
+  entries (option `sessionStore`, alpha), so the view and the search have the whole conversation.
+  The file's format is not documented; if this fails, the server logs a warning and the history
+  starts at the last compaction as before. The conversation shows a line at each compaction, with
+  the summary Claude goes on with to expand (event `conversation.compacted`).
 - Status: `preparing` (clones and setup scripts; messages are refused until it is done),
   `running` (Claude works on a turn), `waiting` (waits for the user, whether or not a process
   is alive; `waitingFor` says for what: `message`, the next message; `permission`, an answer to

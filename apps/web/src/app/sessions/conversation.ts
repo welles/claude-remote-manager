@@ -148,6 +148,15 @@ export type ConversationItem =
       usage: UsageTotals | null;
       messageId: string | null;
     }
+  | {
+      /** The conversation was compacted here. */
+      kind: 'compacted';
+      key: string;
+      trigger: 'manual' | 'auto' | null;
+      preTokens: number | null;
+      /** What Claude goes on with (Markdown); `null` until it came. */
+      summary: string | null;
+    }
   | { kind: 'settings'; key: string; text: string }
   | { kind: 'notice'; key: string; level: 'info' | 'warning'; text: string }
   | { kind: 'error'; key: string; text: string }
@@ -679,6 +688,18 @@ export function applyEvent(
             ? event.fallbackReason
             : existing.fallbackReason,
       });
+    }
+    case 'conversation.compacted': {
+      const key = `compacted:${event.id}`;
+      const item: ConversationItem = {
+        kind: 'compacted',
+        key,
+        trigger: event.trigger,
+        preTokens: event.preTokens,
+        summary: event.summary,
+      };
+      const index = items.findIndex((existing) => existing.key === key);
+      return index >= 0 ? replaceAt(items, index, item) : [...items, item];
     }
     case 'notice':
       return [
