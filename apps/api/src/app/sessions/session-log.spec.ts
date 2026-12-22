@@ -316,6 +316,19 @@ describe('buildHistory', () => {
       texts(buildHistory([user('u1', 'q1'), compacted('c')], [notice])),
     ).toEqual(['q1', 'conversation.compacted']);
     expect(texts(buildHistory([user('u1', 'q1')], [notice]))).toHaveLength(2);
+    // One before the part that could be read stays.
+    const older = stored(
+      'Conversation compacted (auto, 4 tokens before).',
+      'gone',
+      'gone',
+    );
+    expect(
+      texts(buildHistory([compacted('c'), user('u1', 'q1')], [older, notice])),
+    ).toEqual([
+      'notice:Conversation compacted (auto, 4 tokens before).',
+      'conversation.compacted',
+      'q1',
+    ]);
   });
 
   it('dates stored events and leaves transcript events undated', () => {
