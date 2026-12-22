@@ -145,7 +145,9 @@ export function sessionSecretTools(host: SessionSecretToolsHost): AgentTool[] {
     }),
     handler: async (input, context) => {
       const name = String(input['name']).trim();
-      const problem = nameProblem(name, 'user');
+      // Before the user enters a value that could not be stored.
+      const problem =
+        nameProblem(name, 'user') ?? secrets.own.limitProblem(sessionId);
       if (problem) {
         return { isError: true, text: problem };
       }

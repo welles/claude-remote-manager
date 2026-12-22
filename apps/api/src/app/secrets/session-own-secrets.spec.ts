@@ -10,6 +10,7 @@ import {
 } from '../sessions/app-tools';
 import { SessionEventRepository } from '../sessions/session-event.repository';
 import { flush, waitFor } from '../sessions/testing/fake-agent';
+import { MAX_SESSION_SECRETS } from './session-own-secrets';
 import { WorkspaceHarness } from '../workspaces/testing/workspace-harness';
 
 describe('secrets of a session', () => {
@@ -276,6 +277,22 @@ describe('secrets of a session', () => {
       );
       harness.approver.cancelSession(session.id, 'interrupted');
       expect((await result).isError).toBe(true);
+    });
+
+    it('does not ask when the session can have no further value', async () => {
+      const session = await started();
+      for (let index = 0; index < MAX_SESSION_SECRETS; index++) {
+        harness.secrets.own.store(session.id, {
+          name: 'KEY',
+          description: null,
+          origin: 'agent',
+          value: `value-${index}`,
+        });
+      }
+      const result = await ask(session);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain('At most 200');
+      expect(harness.approver.requests).toHaveLength(0);
     });
 
     it('refuses names that are taken or invalid', async () => {

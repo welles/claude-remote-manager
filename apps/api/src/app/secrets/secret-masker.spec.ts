@@ -5,6 +5,7 @@ import {
   secretMasker,
   StreamMasker,
 } from './secret-masker';
+import { maskEvent } from '../sessions/sessions.service';
 
 describe('secret masking', () => {
   it('masks variable values of at least six characters', () => {
@@ -74,6 +75,24 @@ describe('secret masking', () => {
     expect(maskedStrings([{ kind: 'content', value: 'short-pw\n' }])).toContain(
       'short-pw',
     );
+  });
+
+  it('drops only the start of a secret a truncated result ends with, once', () => {
+    const result = (content: string) =>
+      ({ type: 'tool.result', content, truncated: true }) as never;
+    const first = secretMasker(['first-secret']);
+    const both = secretMasker(['first-secret', 'second-one']);
+    const cut = maskEvent(first, result('has first-secret, then second-o'));
+    expect(cut).toMatchObject({ content: 'has ***, then second-o' });
+    const again = maskEvent(both, cut);
+    expect(again).toMatchObject({ content: 'has ***, then ' });
+    // The same object: nothing changed (see SessionLog.rewrite).
+    expect(maskEvent(both, again)).toBe(again);
+    // Cutting the end of a complete secret does not leave its start.
+    const nested = secretMasker(['token-abc', 'c-other-secret']);
+    expect(maskEvent(nested, result('a token-abc'))).toMatchObject({
+      content: 'a ',
+    });
   });
 
   it('goes on with a stream when a secret is added', () => {

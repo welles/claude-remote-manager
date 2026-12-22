@@ -85,18 +85,24 @@ export class SessionOwnSecrets {
     return row;
   }
 
-  /** Stores a value; one of the same name is replaced. */
-  store(sessionId: string, secret: NewSessionSecret): SessionSecretDto {
+  /** Why the session can have no further value; `null` if it can. */
+  limitProblem(sessionId: string): string | null {
     const stored =
       this.db
         .select({ n: count() })
         .from(sessionOwnSecrets)
         .where(eq(sessionOwnSecrets.sessionId, sessionId))
         .get()?.n ?? 0;
-    if (stored >= MAX_SESSION_SECRETS) {
-      throw new BadRequestException(
-        `At most ${MAX_SESSION_SECRETS} secret values per session`,
-      );
+    return stored >= MAX_SESSION_SECRETS
+      ? `At most ${MAX_SESSION_SECRETS} secret values per session, replaced ones included`
+      : null;
+  }
+
+  /** Stores a value; one of the same name is replaced. */
+  store(sessionId: string, secret: NewSessionSecret): SessionSecretDto {
+    const limit = this.limitProblem(sessionId);
+    if (limit) {
+      throw new BadRequestException(limit);
     }
     const id = randomUUID();
     const now = new Date();
