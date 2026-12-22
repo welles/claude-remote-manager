@@ -129,8 +129,11 @@ export interface HistoryItem {
 /**
  * Merges the transcript (conversation, without timestamps) with the stored
  * app events. A stored event goes right after the transcript entry it was
- * anchored to; if that entry is unknown (e.g. compacted away), at the end of
- * its user message's turn; otherwise (also without anchor) at the end.
+ * anchored to; if that entry is unknown, at the end of its user message's
+ * turn. If that is unknown too (compacted away: the transcript then starts
+ * with the summary), it keeps its place among the stored events: after the
+ * one before it, or before the conversation if there is none. Events without
+ * an anchor go to the end, unless a later one was compacted away.
  * Of the prompt suggestions only the newest is kept, and only if it can be
  * placed (with a transcript).
  */
@@ -153,24 +156,45 @@ export function buildHistory(
   );
   const afterEntry = new Map<string, StoredEvent[]>();
   const endOfTurn = new Map<string, StoredEvent[]>();
+  const first: StoredEvent[] = [];
   const last: StoredEvent[] = [];
-  const push = (
+  const listOf = (
     map: Map<string, StoredEvent[]>,
     key: string,
-    item: StoredEvent,
-  ) => map.set(key, [...(map.get(key) ?? []), item]);
-  for (const item of stored) {
-    const { uuid, userId } = item.anchor;
+  ): StoredEvent[] => {
+    const list = map.get(key) ?? [];
+    map.set(key, list);
+    return list;
+  };
+  /** The list an event's anchor puts it in, `null` if it is unknown. */
+  const anchored = ({ anchor }: StoredEvent): StoredEvent[] | null => {
+    const { uuid, userId } = anchor;
     if (uuid && entryIds.has(uuid)) {
-      push(afterEntry, uuid, item);
-    } else if (userId && userIds.has(userId)) {
-      push(endOfTurn, userId, item);
+      return listOf(afterEntry, uuid);
+    }
+    return userId && userIds.has(userId) ? listOf(endOfTurn, userId) : null;
+  };
+  // Events up to here that cannot be placed happened before the end.
+  const newestLost = stored.findLastIndex(
+    (item) =>
+      (item.anchor.uuid !== null || item.anchor.userId !== null) &&
+      anchored(item) === null,
+  );
+  // Where the stored event before was placed.
+  let previous = first;
+  for (const [index, item] of stored.entries()) {
+    const list = anchored(item);
+    if (list) {
+      list.push(item);
+      previous = list;
     } else if (item.event.type === 'prompt.suggestion' && entries.length > 0) {
       // Its turn was compacted away, so the user has answered since:
       // placed at the end it would be offered again.
       continue;
+    } else if (index <= newestLost) {
+      previous.push(item);
     } else {
-      // Unknown or no anchor (e.g. a restart notice): at the end.
+      // No anchor (e.g. a restart notice): at the end.
       last.push(item);
     }
   }
@@ -181,6 +205,7 @@ export function buildHistory(
       items.push({ event: item.event, at: item.createdAt.toISOString() });
     }
   };
+  addStored(first);
   let turn: string | null = null;
   for (const entry of entries) {
     if (entry.isUserMessage) {

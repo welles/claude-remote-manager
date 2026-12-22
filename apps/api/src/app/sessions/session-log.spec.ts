@@ -132,11 +132,10 @@ describe('buildHistory', () => {
         assistant('a2', 'r2'),
       ],
       [
-        stored('unanchored', null, null),
         stored('after a1', 'a1', 'u1'),
         stored('turn 1 end', 'lost', 'u1'),
         stored('after u2', 'u2', 'u2'),
-        stored('unknown', 'lost', 'lost'),
+        stored('unanchored', null, null),
       ],
     );
     expect(texts(items)).toEqual([
@@ -148,7 +147,48 @@ describe('buildHistory', () => {
       'notice:after u2',
       'r2',
       'notice:unanchored',
-      'notice:unknown',
+    ]);
+  });
+
+  it('places events whose turn was compacted away before the conversation', () => {
+    const items = buildHistory(
+      [user('summary', 's'), user('u2', 'q2'), assistant('a2', 'r2')],
+      [
+        stored('old review', 'gone-1', 'gone-1'),
+        stored('old restart', null, null),
+        stored('older turn', 'gone-2', 'gone-1'),
+        stored('after a2', 'a2', 'u2'),
+        stored('restart', null, null),
+      ],
+    );
+    expect(texts(items)).toEqual([
+      'notice:old review',
+      'notice:old restart',
+      'notice:older turn',
+      's',
+      'q2',
+      'r2',
+      'notice:after a2',
+      'notice:restart',
+    ]);
+  });
+
+  it('keeps an event with an unknown anchor after the stored event before it', () => {
+    const items = buildHistory(
+      [user('u1', 'q1'), assistant('a1', 'r1'), user('u2', 'q2')],
+      [
+        stored('turn 1', 'a1', 'u1'),
+        stored('never reached the transcript', 'lost', 'lost'),
+        stored('turn 2', 'u2', 'u2'),
+      ],
+    );
+    expect(texts(items)).toEqual([
+      'q1',
+      'r1',
+      'notice:turn 1',
+      'notice:never reached the transcript',
+      'q2',
+      'notice:turn 2',
     ]);
   });
 
@@ -168,7 +208,7 @@ describe('buildHistory', () => {
     });
     const items = buildHistory(
       [user('u2', 'q2'), assistant('a2', 'r2')],
-      // The first one's entry was compacted away: it would go to the end.
+      // The first one's entry was compacted away.
       [suggestion('old', 'gone'), suggestion('new', 'a2')],
     );
     expect(
