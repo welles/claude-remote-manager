@@ -6,6 +6,7 @@ import { appMessageSource } from '@claude-remote-manager/shared-types';
 import type {
   PreviewDto,
   SessionDto,
+  SessionSecretDto,
   ShownFileDto,
 } from '@claude-remote-manager/shared-types';
 import { ReviewCard } from '../reviews/review-card';
@@ -17,6 +18,7 @@ import { MessageText } from '../github-references/message-text';
 import { sessionGitHubRepositories } from '../github-references/references';
 import { PreviewCard } from '../previews/preview-card';
 import { currentPreview } from '../previews/previews-api';
+import { SessionSecretCard } from '../secrets/session-secret-card';
 import { ShownFileCard } from '../shown-files/shown-file-card';
 import { AppBanner } from '../ui/banner';
 import { AppIcon, type IconName } from '../ui/icon';
@@ -74,6 +76,7 @@ export type QueuedItem = Extract<ConversationItem, { kind: 'queued' }>;
     NgTemplateOutlet,
     PreviewCard,
     ReviewCard,
+    SessionSecretCard,
     ShownFileCard,
   ],
   templateUrl: './session-conversation.html',
@@ -123,6 +126,13 @@ export class SessionConversation {
   /** The anchor of an assistant text item (Claude's message ID). */
   protected anchorOf(key: string): string | null {
     return key.startsWith('text:') ? (key.split(':')[1] ?? null) : null;
+  }
+
+  /** A secret from the history as it is now; `null` once it is gone. */
+  protected currentSecret(secret: SessionSecretDto): SessionSecretDto | null {
+    return (
+      this.session()?.secrets?.find((known) => known.id === secret.id) ?? null
+    );
   }
 
   /** A preview (e.g. from the history) as it is now. */

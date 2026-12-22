@@ -858,6 +858,38 @@ shown files are not masked. A secret cannot be deleted while any session that re
 exists, archived ones included (their history may hold the value, masked only while the secret
 exists).
 
+#### Secrets of a session
+
+A session can also have secrets of its own (`session_own_secrets`, encrypted like the app-wide
+ones, `SessionDto.secrets` without values). Two more app tools, in every session like the ones
+above, never asked about by the engine:
+
+- `request_secret` (name, description, reason): asks the user for a value. The handler waits
+  like `read_secret`'s (a `permission.request` with `secretRequest`); the card has a hidden
+  input instead of "Allow". The value goes over HTTP to
+  `POST /api/sessions/:id/secret-requests/:requestId`, which stores it and answers the request;
+  a plain `allow` is refused (400), and a notification offers only Deny. Claude gets a file as
+  with `read_secret`. Asking again under the same name replaces the value.
+- `hand_over_secret` (path, name, description): gives the user the content of a file (any
+  regular file the app's user can read, up to 256 KiB). The app reads it itself, so the value
+  is never in a tool call or result; a `secret.handed_over` event shows a card with Copy, Show
+  and Download (only Download for content that is not UTF-8 text). The value is fetched on the
+  click (`POST /api/sessions/:id/secrets/:secretId/value`, `no-store`), which records
+  `retrieved_at`. Values the user entered are never given out (403).
+
+`list_secrets` marks them "(this session)" and `read_secret` gives them without asking, also to
+later processes, but never to another session. Names must not be those of app-wide secrets, and
+the user's and Claude's values do not replace each other. All values the session ever had are
+masked, replaced ones too (binary content as Base64).
+
+They are listed under "Secrets of this session" in the session details, where "Keep…" stores a
+text value as an app-wide secret too (`POST …/secrets/:secretId/keep`). The others are lost with
+the session: a cleanup or archiving after which it cannot be continued, and deleting it, list
+them (values handed over but never fetched stand out) and need `acceptSecretLoss`, else 409.
+Removed values cannot be used or shown any more; they stay encrypted until the session is
+deleted, only for masking. Archiving with the clones kept, and clones removed otherwise
+(autoclose, a single clone), leave the secrets as they are.
+
 ## Managing sessions
 
 All of it is in the session view (Rename in the app bar; Clean up…, Archive…, Unarchive,
@@ -1306,7 +1338,7 @@ it.
   the page to open and the code to enter there (`AccountLoginDto.userCode`) and waits for
   `account/login/completed`; status and logout are `account/read` and `account/logout`.
 - **Not offered by Codex:** plan mode and slash commands (the UI leaves them out).
-- **Secrets:** `list_secrets` and `read_secret` work the same (see [Secrets](#secrets)).
+- **Secrets:** `list_secrets`, `read_secret`, `request_secret` and `hand_over_secret` work the same (see [Secrets](#secrets)).
 - **Reviews:** `CodexRunner.review` runs the independent reviewer with Codex (see
   [Independent review](#independent-review)).
 

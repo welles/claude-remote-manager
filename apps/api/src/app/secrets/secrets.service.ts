@@ -13,6 +13,7 @@ import {
   MAX_SECRET_VALUE_LENGTH,
   MAX_SECRETS,
   secretNameProblem,
+  type KeepSessionSecretRequest,
   type SaveSecretRequest,
   type SecretDto,
 } from '@claude-remote-manager/shared-types';
@@ -32,6 +33,7 @@ import {
   secretMasker,
   type SecretMasker,
 } from './secret-masker';
+import { SessionOwnSecrets } from './session-own-secrets';
 
 /** Nest token of the {@link SecretCipher}. */
 export const SECRET_CIPHER = Symbol('SECRET_CIPHER');
@@ -46,11 +48,14 @@ export interface SecretSummary {
 
 /**
  * Secrets: CRUD for the UI (values never leave the server), what sessions
- * received (grants), the values for `read_secret`, and masking of the
- * values a session received in its events.
+ * received (grants), the values for `read_secret`, the secrets of single
+ * sessions (`own`), and masking of the values a session received or has of
+ * its own in its events.
  */
 @Injectable()
 export class SecretsService {
+  /** Secrets that belong to one session only. */
+  readonly own: SessionOwnSecrets;
   /** Maskers by session, valid while the grants and values are unchanged. */
   private readonly maskers = new Map<
     string,
@@ -61,7 +66,9 @@ export class SecretsService {
     @Inject(DATABASE) private readonly db: AppDatabase,
     @Inject(SECRET_CIPHER) private readonly cipher: SecretCipher,
     @Optional() private readonly files?: SecretFiles,
-  ) {}
+  ) {
+    this.own = new SessionOwnSecrets(db, cipher, files);
+  }
 
   list(): SecretDto[] {
     return this.db
@@ -166,6 +173,32 @@ export class SecretsService {
     this.db.delete(secrets).where(eq(secrets.id, id)).run();
   }
 
+  /** Stores the value of a session's own secret as an app-wide one too. */
+  keepOwn(
+    sessionId: string,
+    id: string,
+    request: KeepSessionSecretRequest,
+  ): void {
+    const row = this.own.require(sessionId, id);
+    const { name, description } = requireObject(request);
+    if (row.keptSecretId) {
+      throw new ConflictException('It is an app-wide secret already');
+    }
+    if (row.binary) {
+      throw new BadRequestException(
+        'App-wide secrets are text; download the file instead',
+      );
+    }
+    this.db.transaction(() => {
+      const kept = this.create({
+        name: name as string,
+        description: description as string | null | undefined,
+        value: this.own.text(row),
+      });
+      this.own.kept(id, kept.id);
+    });
+  }
+
   /** The plain value of a secret. */
   value(row: SecretRow): string {
     try {
@@ -231,8 +264,8 @@ export class SecretsService {
   }
 
   /**
-   * Masks the current values of the secrets a session received in what the
-   * app stores and shows (its events).
+   * Masks the current values of the secrets a session received, and all
+   * values of its own, in what the app stores and shows (its events).
    */
   masker(sessionId: string): SecretMasker {
     const rows = this.db
@@ -242,13 +275,15 @@ export class SecretsService {
       .where(eq(sessionSecrets.sessionId, sessionId))
       .orderBy(asc(secrets.id))
       .all();
-    if (rows.length === 0) {
+    const own = this.own.ids(sessionId);
+    if (rows.length === 0 && own.length === 0) {
       this.maskers.delete(sessionId);
       return NO_MASKING;
     }
-    const key = rows
-      .map((row) => `${row.id}:${row.updatedAt.getTime()}`)
-      .join(',');
+    const key = [
+      ...rows.map((row) => `${row.id}:${row.updatedAt.getTime()}`),
+      ...own,
+    ].join(',');
     const cached = this.maskers.get(sessionId);
     if (cached?.key === key) {
       return cached.masker;
@@ -263,7 +298,9 @@ export class SecretsService {
         kind: 'variable' as const,
         value: this.value(row.secrets),
       }));
-    const masker = secretMasker(maskedStrings(values));
+    const masker = secretMasker(
+      maskedStrings([...values, ...this.own.maskedValues(sessionId)]),
+    );
     this.maskers.set(sessionId, { key, masker });
     return masker;
   }

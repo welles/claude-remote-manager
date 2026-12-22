@@ -57,6 +57,7 @@ describe('openDatabase', () => {
       'session_chrome_browsers',
       'session_directories',
       'session_events',
+      'session_own_secrets',
       'session_secrets',
       'session_turns',
       'sessions',

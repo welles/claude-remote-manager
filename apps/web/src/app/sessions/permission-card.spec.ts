@@ -52,6 +52,39 @@ describe('PermissionCard', () => {
     expect(answers).toEqual([{ decision: 'allow' }]);
   });
 
+  it('takes the value of a secret Claude asks for, hidden, and never as an answer', async () => {
+    const element = await render(
+      permissionRequest({
+        toolName: 'mcp__crm__request_secret',
+        input: { name: 'API_TOKEN' },
+        secretRequest: {
+          name: 'API_TOKEN',
+          description: 'Token of the <b>API</b>',
+          reason: 'Deploy',
+          replaces: false,
+        },
+      }),
+    );
+    const entered: string[] = [];
+    fixture.componentInstance.secretEntered.subscribe((value) =>
+      entered.push(value),
+    );
+    expect(element.textContent).toContain('Secret needed');
+    expect(element.textContent).toContain('Token of the <b>API</b>');
+    expect(element.querySelector('[data-testid="allow"]')).toBeNull();
+    const provide = element.querySelector(
+      '[data-testid="provide-secret"]',
+    ) as HTMLButtonElement;
+    expect(provide.disabled).toBe(true);
+    await type(element, 'secret-request-value', 'line 1\nline 2\n');
+    await click(element, 'provide-secret');
+    expect(entered).toEqual(['line 1\nline 2\n']);
+    expect(answers).toEqual([]);
+    await click(element, 'deny');
+    await click(element, 'confirm-deny');
+    expect(answers).toEqual([{ decision: 'deny' }]);
+  });
+
   it('shows which repository Claude wants to add, from where and why, as plain text', async () => {
     const element = await render(
       permissionRequest({

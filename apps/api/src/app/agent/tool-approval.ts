@@ -14,6 +14,7 @@ import type {
   RepositoryAdditionCall,
   ReviewThreadReplyCall,
   SecretReadCall,
+  SecretRequestCall,
 } from '@claude-remote-manager/shared-types';
 
 /** A `permission.request` event before the log assigns `seq` and `at`. */
@@ -60,6 +61,8 @@ export interface ToolApprovalRequest {
   diff?: FileDiff | null;
   /** For the app's `read_secret` tool: the secret and why. */
   secretRead?: SecretReadCall | null;
+  /** For the app's `request_secret` tool: the value it asks for. */
+  secretRequest?: SecretRequestCall | null;
   /** The agent's suggestions for not asking again. */
   suggestions: AgentPermissionUpdate[];
   /** Claude Code says not to offer "don't ask again" for this request. */

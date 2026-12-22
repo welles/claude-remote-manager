@@ -144,6 +144,7 @@
           [directories]="session()?.directories ?? []"
           [agent]="agent()"
           (answer)="respond(request, $event)"
+          (secretEntered)="provideSecret(request, $event)"
         />
         }
       </div>
@@ -327,6 +328,14 @@
       <app-session-previews
         [previews]="s.previews"
         (embed)="embedPreview($event)"
+      />
+    </section>
+    } @if (s.secrets && s.secrets.length > 0) {
+    <section class="panel-section" id="details-secrets">
+      <app-session-secrets-panel
+        [sessionId]="s.id"
+        [secrets]="s.secrets"
+        (changed)="session.set($event)"
       />
     </section>
     }

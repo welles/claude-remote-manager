@@ -46,7 +46,7 @@ export class SecretFiles {
   async write(
     sessionId: string,
     name: string,
-    content: string,
+    content: string | Buffer,
   ): Promise<string> {
     if (!isSegment(sessionId) || !isSegment(name)) {
       throw new Error('Invalid session ID or secret name');

@@ -39,6 +39,7 @@ import {
   RepositoryRepository,
   type RepositoryRecord,
 } from '../repositories/repository.repository';
+import { SecretsService } from '../secrets/secrets.service';
 import { ShownFilesService } from '../shown-files/shown-files.service';
 import {
   cloneRule,
@@ -57,6 +58,7 @@ import {
   SessionRepository,
   type SessionDirectoryRecord,
   type SessionRecord,
+  isActiveDirectory,
   transcriptDirectory,
 } from './session.repository';
 import { SessionsService } from './sessions.service';
@@ -142,6 +144,7 @@ export class SessionManagementService {
     @Optional() private readonly shownFileStore?: ShownFilesService,
     @Optional() private readonly previews?: PreviewsService,
     @Optional() private readonly engines?: AgentEngines,
+    @Optional() private readonly secrets?: SecretsService,
   ) {}
 
   // --- Cleanup -------------------------------------------------------------
@@ -158,6 +161,8 @@ export class SessionManagementService {
       directories: (await this.describeAll(record)).map((entry) => entry.view),
       remoteBranches: await this.remoteBranches.describe(record),
       previews: this.previews?.forSession(sessionId).length ?? 0,
+      secrets: this.secrets?.own.atRisk(sessionId) ?? [],
+      unusable: isUnusable(record),
     };
   }
 
@@ -177,11 +182,13 @@ export class SessionManagementService {
       if (blocked) {
         throw new ConflictException(blocked);
       }
+      this.checkSecretLoss(record, choices, body['acceptSecretLoss']);
       const { outcomes, remoteBranches } = await this.runCleanup(
         record,
         choices,
         branches,
       );
+      this.removeSecretsIfUnusable(sessionId);
       return {
         session: this.sessions.get(sessionId),
         outcomes,
@@ -214,6 +221,7 @@ export class SessionManagementService {
       if (blocked) {
         throw new ConflictException(blocked);
       }
+      this.checkSecretLoss(record, choices, body['acceptSecretLoss']);
       if (record.status !== 'finished') {
         await this.sessions.end(sessionId);
       }
@@ -222,6 +230,7 @@ export class SessionManagementService {
         choices,
         branches,
       );
+      this.removeSecretsIfUnusable(sessionId);
       this.sessions.recordEvent(sessionId, {
         type: 'notice',
         level: 'info',
@@ -279,6 +288,7 @@ export class SessionManagementService {
       transcript,
       attachments: countOf(attachments),
       shownFiles: countOf(shownFiles),
+      secrets: this.secrets?.own.atRisk(sessionId) ?? [],
       pullRequests: record.pullRequests.length,
       usage: this.usage.totalsForSession(sessionId),
     };
@@ -305,6 +315,10 @@ export class SessionManagementService {
       const blocked = this.deletionBlocked(record);
       if (blocked) {
         throw new ConflictException(blocked);
+      }
+      const secrets = this.secrets?.own.atRisk(sessionId) ?? [];
+      if (secrets.length > 0 && body['acceptSecretLoss'] !== true) {
+        throw new ConflictException(secretLossMessage(secrets));
       }
       const described = await this.describeAll(record);
       const dirty = described.filter(
@@ -367,6 +381,45 @@ export class SessionManagementService {
   }
 
   // -------------------------------------------------------------------------
+
+  /**
+   * Refuses choices after which the session may not be continued (its own
+   * secrets are removed then), unless the owner accepted losing them.
+   */
+  private checkSecretLoss(
+    record: SessionRecord,
+    choices: CleanupChoice[],
+    accepted: unknown,
+  ): void {
+    const secrets = this.secrets?.own.atRisk(record.id) ?? [];
+    if (
+      secrets.length > 0 &&
+      accepted !== true &&
+      (isUnusable(record) || choices.some((choice) => choice.action !== 'keep'))
+    ) {
+      throw new ConflictException(secretLossMessage(secrets));
+    }
+  }
+
+  /**
+   * Removes the session's own secrets once it cannot be continued. Only
+   * after a cleanup or archiving by the owner: what removes clones on its
+   * own (autoclose) leaves them, so nothing is lost unseen.
+   */
+  private removeSecretsIfUnusable(sessionId: string): void {
+    if (!this.secrets || !isUnusable(this.require(sessionId))) {
+      return;
+    }
+    const names = this.secrets.own.removeAll(sessionId);
+    if (names.length > 0) {
+      this.sessions.recordEvent(sessionId, {
+        type: 'notice',
+        level: 'info',
+        text: `The secrets of this session were removed: ${names.join(', ')}.`,
+      });
+      this.sessions.publishUpdate(sessionId);
+    }
+  }
 
   private require(sessionId: string): SessionRecord {
     const record = this.records.get(sessionId);
@@ -809,6 +862,17 @@ export class SessionManagementService {
       }
     }
   }
+}
+
+/** A directory the session needs is gone: it cannot be continued. */
+function isUnusable(record: SessionRecord): boolean {
+  return record.directories.some(
+    (directory) => isActiveDirectory(directory) && directory.state !== 'ready',
+  );
+}
+
+function secretLossMessage(secrets: { name: string }[]): string {
+  return `The session's own secrets would be lost: ${secrets.map((secret) => secret.name).join(', ')}; confirm it (acceptSecretLoss)`;
 }
 
 function toLoss(loss: {

@@ -4,6 +4,7 @@ import type { PendingRequestSummary } from './pending-requests';
 import type { MergeQueueDto, PullRequestAutomationDto } from './pr-automation';
 import type { SessionChromeBrowserDto } from './chrome';
 import type { PreviewDto } from './previews';
+import type { SessionSecretDto } from './session-secrets';
 import type { RepositoryAdditionDto } from './repository-additions';
 import type { SessionReviewDto } from './reviews';
 /**
@@ -542,6 +543,11 @@ export interface SessionDto {
    * first (see `PreviewDto`).
    */
   previews: PreviewDto[];
+  /**
+   * The session's own secrets, oldest first; without those replaced or
+   * removed by a cleanup. Absent from older servers.
+   */
+  secrets?: SessionSecretDto[];
   /**
    * When the session was archived (hidden from the default list, ended,
    * history readable); `null` while it is not.

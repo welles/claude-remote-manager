@@ -26,6 +26,7 @@ import type {
   SessionStatus,
   SessionTitleSource,
   SetupStatus,
+  SessionSecretOrigin,
   ShownFileKind,
   ShownFileOrigin,
 } from '@claude-remote-manager/shared-types';
@@ -283,6 +284,46 @@ export const sessionSecrets = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.sessionId, table.secretId] }),
     index('session_secrets_secret').on(table.secretId),
+  ],
+);
+
+/**
+ * Secrets of one session: values the user entered on request
+ * (`request_secret`, origin `user`) or the agent handed over
+ * (`hand_over_secret`, origin `agent`). `encrypted` holds the text, or
+ * Base64 for `binary` content, bound to the row's ID. A new value of a name
+ * is a new row and the old one is superseded; a cleanup sets `removedAt`.
+ * Such rows are used only to mask the values in the session's history, and
+ * go with the session.
+ */
+export const sessionOwnSecrets = sqliteTable(
+  'session_own_secrets',
+  {
+    id: text('id').primaryKey(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description'),
+    origin: text('origin').$type<SessionSecretOrigin>().notNull(),
+    fileName: text('file_name'),
+    encrypted: text('encrypted').notNull(),
+    binary: integer('binary', { mode: 'boolean' }).notNull().default(false),
+    /** Characters of the text, bytes of binary content. */
+    length: integer('length').notNull(),
+    createdAt: timestamp('created_at').notNull(),
+    /** When the user first fetched a value the agent handed over. */
+    retrievedAt: timestamp('retrieved_at'),
+    /** The app-wide secret it was kept as, while that exists. */
+    keptSecretId: text('kept_secret_id').references(() => secrets.id, {
+      onDelete: 'set null',
+    }),
+    supersededAt: timestamp('superseded_at'),
+    removedAt: timestamp('removed_at'),
+  },
+  (table) => [
+    index('session_own_secrets_session').on(table.sessionId),
+    index('session_own_secrets_kept').on(table.keptSecretId),
   ],
 );
 

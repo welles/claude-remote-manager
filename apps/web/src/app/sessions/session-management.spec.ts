@@ -12,7 +12,9 @@ import type {
   DeletionPreview,
   DirectoryLoss,
   RemoteBranch,
+  SessionSecretDto,
 } from '@claude-remote-manager/shared-types';
+import { sessionSecret } from '../secrets/testing/session-secret';
 import { words } from '../testing/text';
 import { Toasts } from '../ui/toasts';
 import { CleanupDialog, type CleanupMode, lossOf } from './cleanup-dialog';
@@ -290,6 +292,58 @@ describe('session management', () => {
         lines: ['acme/app: deleted claude/x on the remote (merged by #3)'],
       },
     ]);
+  });
+
+  const secret = (overrides: Partial<SessionSecretDto> = {}) => ({
+    ...sessionSecret(),
+    ...overrides,
+  });
+
+  it('asks to accept losing secrets once a clone is removed', async () => {
+    const view = await openCleanup('archive', {
+      sessionId: 's1',
+      blocked: null,
+      archiveBlocked: null,
+      directories: [directory({ loss: clean, hasCommits: false })],
+      remoteBranches: [],
+      previews: 0,
+      secrets: [
+        secret(),
+        secret({ id: 'x2', name: 'API_TOKEN', origin: 'user' }),
+      ],
+      unusable: false,
+    });
+    const confirm = view.find('cleanup-confirm') as HTMLButtonElement;
+    expect(view.all('secret-loss')).toEqual([]);
+    expect(confirm.disabled).toBe(false);
+    await view.click('[data-testid="choice-discard"] input');
+    expect(view.all('secret-loss')[0]).toContain('SIGNING_KEY');
+    expect(view.all('secret-loss')[0]).toContain('API_TOKEN');
+    expect(view.all('secret-never-saved')).toHaveLength(1);
+    expect(confirm.disabled).toBe(true);
+    await view.click('[data-testid="accept-secret-loss"] input');
+    expect(confirm.disabled).toBe(false);
+    await view.click('[data-testid="cleanup-confirm"]');
+    const request = http.expectOne('/api/sessions/s1/archive');
+    expect(request.request.body).toMatchObject({ acceptSecretLoss: true });
+    request.flush({ session: sessionDto(), outcomes: [], remoteBranches: [] });
+  });
+
+  it('warns about secrets when the session cannot be continued anyway', async () => {
+    const view = await openCleanup('archive', {
+      sessionId: 's1',
+      blocked: null,
+      archiveBlocked: null,
+      directories: [],
+      remoteBranches: [],
+      previews: 0,
+      secrets: [secret()],
+      unusable: true,
+    });
+    expect(view.all('secret-loss')).toHaveLength(1);
+    expect((view.find('cleanup-confirm') as HTMLButtonElement).disabled).toBe(
+      true,
+    );
   });
 
   it('does not delete a branch whose clone is pushed in the same cleanup', async () => {

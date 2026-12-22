@@ -7,6 +7,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatRadioModule } from '@angular/material/radio';
 import {
   PERMISSION_MODE_INFO,
+  MAX_SECRET_VALUE_LENGTH,
   type PermissionRequestEvent,
   type PermissionResponse,
   type SessionDirectoryDto,
@@ -73,6 +74,8 @@ export class PermissionCard {
   /** E.g. "1 of 3" when more requests wait. */
   readonly position = input<string | null>(null);
   readonly answer = output<PermissionResponse>();
+  /** The value the user entered for a `request_secret` call. */
+  readonly secretEntered = output<string>();
   /** The session's directories, to name changed files shortly. */
   readonly directories = input<SessionDirectoryDto[]>([]);
   /** The session's agent in sentences ("Claude", "Codex"). */
@@ -106,7 +109,9 @@ export class PermissionCard {
       case 'plan':
         return 'Plan for approval';
       default:
-        return 'Approval needed';
+        return this.request().secretRequest
+          ? 'Secret needed'
+          : 'Approval needed';
     }
   });
   /** Whether the push goes only to the session branch, plainly. */
@@ -119,6 +124,12 @@ export class PermissionCard {
   /** The deny (or "keep planning") form is open. */
   protected readonly denying = signal(false);
   protected readonly message = signal('');
+  protected readonly secretValue = signal('');
+  protected readonly secretShown = signal(false);
+  protected readonly maxSecretLength = MAX_SECRET_VALUE_LENGTH;
+  protected readonly secretTooLong = computed(
+    () => this.secretValue().length > MAX_SECRET_VALUE_LENGTH,
+  );
   protected readonly planMode = signal<PlanApprovalMode>('default');
   protected readonly choices = signal(new Map<string, QuestionState>());
 
@@ -196,6 +207,16 @@ export class PermissionCard {
         ? { decision: 'allow', scope }
         : { decision: 'allow' },
     );
+  }
+
+  protected onSecret(event: Event): void {
+    this.secretValue.set((event.target as HTMLTextAreaElement).value);
+  }
+
+  protected enterSecret(): void {
+    if (this.enabled() && this.secretValue().trim() && !this.secretTooLong()) {
+      this.secretEntered.emit(this.secretValue());
+    }
   }
 
   protected sendAnswers(): void {

@@ -24,6 +24,7 @@ export * from './lib/reviews';
 export * from './lib/search';
 export * from './lib/session';
 export * from './lib/session-diff';
+export * from './lib/session-secrets';
 export * from './lib/session-management';
 export * from './lib/session-events';
 export * from './lib/settings';

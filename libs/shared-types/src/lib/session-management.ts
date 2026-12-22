@@ -1,4 +1,5 @@
 import type { SessionDto, UsageTotals } from './session';
+import type { SessionSecretDto } from './session-secrets';
 
 /**
  * Managing sessions: cleaning up their directories, archiving, deleting.
@@ -90,6 +91,17 @@ export interface CleanupPreview {
   remoteBranches: RemoteBranch[];
   /** Previews of dev servers that would be stopped. */
   previews: number;
+  /**
+   * The session's own secrets that are lost once it can no longer be
+   * continued (not those kept as app-wide secrets). Absent from older
+   * servers.
+   */
+  secrets?: SessionSecretDto[];
+  /**
+   * A directory it needs is gone already, so it cannot be continued,
+   * whatever is chosen now.
+   */
+  unusable?: boolean;
 }
 
 /**
@@ -152,6 +164,11 @@ export interface CleanupRequest {
   directories: CleanupChoice[];
   /** Session branches to delete on the remote (after the directories). */
   remoteBranches?: RemoteBranchChoice[];
+  /**
+   * The owner accepted losing the session's own secrets; needed when it
+   * cannot be continued afterwards.
+   */
+  acceptSecretLoss?: boolean;
 }
 
 /** What happened to a session branch on the remote. */
@@ -192,6 +209,8 @@ export interface CleanupResult {
 export interface ArchiveRequest {
   cleanup?: CleanupChoice[];
   remoteBranches?: RemoteBranchChoice[];
+  /** As in {@link CleanupRequest}. */
+  acceptSecretLoss?: boolean;
 }
 
 /** `GET /api/sessions/:id/deletion`: what deleting the session removes. */
@@ -207,6 +226,8 @@ export interface DeletionPreview {
   attachments: number;
   /** Snapshots of files Claude showed. */
   shownFiles: number;
+  /** The session's own secrets that are lost (see {@link CleanupPreview}). */
+  secrets?: SessionSecretDto[];
   /** Pull requests on GitHub stay; the session's record of them goes. */
   pullRequests: number;
   /** Usage stays in the statistics (with the title and repositories). */
@@ -219,4 +240,6 @@ export interface DeleteSessionRequest {
   confirm: boolean;
   /** Needed when a directory holds work that would be lost. */
   acceptLoss?: boolean;
+  /** Needed when the session has secrets of its own that would be lost. */
+  acceptSecretLoss?: boolean;
 }

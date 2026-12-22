@@ -302,6 +302,13 @@
       "when": 1797773843632,
       "tag": "0042_secrets",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1797980918291,
+      "tag": "0043_session_own_secrets",
+      "breakpoints": true
     }
   ]
 }

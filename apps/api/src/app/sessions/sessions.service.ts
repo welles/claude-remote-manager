@@ -44,7 +44,13 @@ import {
   type PendingRequestSummary,
   type PermissionModeOverride,
   type PermissionRequestEvent,
+  type KeepSessionSecretRequest,
+  MAX_SECRET_VALUE_LENGTH,
+  type PermissionResponse,
   type PermissionResponseResult,
+  type ProvideSecretRequest,
+  type SecretRequestCall,
+  type SessionSecretValue,
   type PullRequestCall,
   type PullRequestAutomationCall,
   type PullRequestMergeCall,
@@ -66,6 +72,7 @@ import {
   type AgentRun,
   type AgentGateDecision,
   type AgentToolCall,
+  type AgentToolContext,
   type AgentUserMessage,
 } from '../agent/agent-runner';
 import { AttachmentStore } from '../attachments/attachment.store';
@@ -87,6 +94,8 @@ import { SessionTurnRepository } from './session-turn.repository';
 import {
   ToolApprover,
   type PermissionResolvedInput,
+  type ToolApprovalDecision,
+  type ToolApprovalRequest,
 } from '../agent/tool-approval';
 import {
   ADD_REPOSITORY_TOOL,
@@ -109,8 +118,10 @@ import {
   REQUEST_REVIEW_TOOL_NAME,
   LIST_SECRETS_TOOL,
   LIST_SECRETS_TOOL_NAME,
+  HAND_OVER_SECRET_TOOL_NAME,
   READ_SECRET_TOOL,
   READ_SECRET_TOOL_NAME,
+  REQUEST_SECRET_TOOL_NAME,
 } from './app-tools';
 import type { AgentTool } from '../agent/agent-runner';
 import { zeroTurnMessages } from '../agent/sdk-agent-runner';
@@ -133,6 +144,7 @@ import {
   optionalUuid,
   optionalUuidArray,
   requireObject,
+  requireString,
 } from '../common/validation';
 import { TranscriptReader } from '../agent/transcript-reader';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
@@ -180,6 +192,7 @@ import {
 } from './session.repository';
 import type { LimitWait } from '../db/schema';
 import { SecretsService } from '../secrets/secrets.service';
+import { sessionSecretTools } from './session-secret-tools';
 import {
   NO_MASKING,
   StreamMasker,
@@ -1598,6 +1611,95 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     response: unknown,
   ): Promise<PermissionResponseResult> {
     this.requireRecord(sessionId);
+    if (
+      this.pendingSecretRequest(sessionId, requestId) &&
+      (response as PermissionResponse | null)?.decision === 'allow'
+    ) {
+      throw new BadRequestException(
+        'The agent asks for a secret: enter its value, or deny the request',
+      );
+    }
+    return this.answerPermission(sessionId, requestId, response);
+  }
+
+  /**
+   * Stores the value the user entered for a `request_secret` call and lets
+   * the call go on. The value goes nowhere else (no event, no log).
+   */
+  async provideSecret(
+    sessionId: string,
+    requestId: string,
+    request: ProvideSecretRequest,
+  ): Promise<PermissionResponseResult> {
+    this.requireRecord(sessionId);
+    const value = requireString(requireObject(request), 'value', {
+      maxLength: MAX_SECRET_VALUE_LENGTH,
+      notBlank: true,
+    });
+    const asked = this.pendingSecretRequest(sessionId, requestId);
+    if (!asked || !this.secrets) {
+      throw new ConflictException(
+        'The agent no longer waits for this secret; the value was not stored',
+      );
+    }
+    // No await between the check and the answer: it is still pending.
+    this.secrets.own.store(sessionId, {
+      name: asked.name,
+      description: asked.description,
+      origin: 'user',
+      value,
+    });
+    const answer = this.answerPermission(sessionId, requestId, {
+      decision: 'allow',
+    });
+    this.publishUpdate(sessionId);
+    return answer;
+  }
+
+  /** The value of a secret the agent handed over, for the user. */
+  retrieveSecret(sessionId: string, secretId: string): SessionSecretValue {
+    this.requireRecord(sessionId);
+    const value = this.requireSecrets().own.retrieve(sessionId, secretId);
+    this.publishUpdate(sessionId);
+    return value;
+  }
+
+  /** Keeps a secret of the session as an app-wide one too. */
+  keepSecret(
+    sessionId: string,
+    secretId: string,
+    request: KeepSessionSecretRequest,
+  ): SessionDto {
+    this.requireRecord(sessionId);
+    this.requireSecrets().keepOwn(sessionId, secretId, request);
+    this.publishUpdate(sessionId);
+    return this.get(sessionId);
+  }
+
+  private requireSecrets(): SecretsService {
+    if (!this.secrets) {
+      throw new NotFoundException('This server has no secrets');
+    }
+    return this.secrets;
+  }
+
+  /** What a pending `request_secret` call asks for. */
+  private pendingSecretRequest(
+    sessionId: string,
+    requestId: string,
+  ): SecretRequestCall | null {
+    return (
+      this.approver
+        .pendingRequests(sessionId)
+        .find((event) => event.requestId === requestId)?.secretRequest ?? null
+    );
+  }
+
+  private async answerPermission(
+    sessionId: string,
+    requestId: string,
+    response: unknown,
+  ): Promise<PermissionResponseResult> {
     const resolution = this.approver.respond(sessionId, requestId, response);
     if (resolution) {
       const live = this.live.get(sessionId);
@@ -2695,7 +2797,14 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
             ...(offersReview ? [REQUEST_REVIEW_TOOL_NAME] : []),
             // Names only; read_secret asks the user in its handler.
             ...(this.secrets
-              ? [LIST_SECRETS_TOOL_NAME, READ_SECRET_TOOL_NAME]
+              ? [
+                  LIST_SECRETS_TOOL_NAME,
+                  READ_SECRET_TOOL_NAME,
+                  // Asks in its handler as well.
+                  REQUEST_SECRET_TOOL_NAME,
+                  // Only the user sees what it hands over.
+                  HAND_OVER_SECRET_TOOL_NAME,
+                ]
               : []),
           ],
           env: { ...SESSION_ENV, ...extras.env },
@@ -2713,8 +2822,9 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
             ...(offersReview ? [this.requestReviewTool(live)] : []),
             ...(this.secrets
               ? [
-                  this.listSecretsTool(this.secrets),
+                  this.listSecretsTool(live, this.secrets),
                   this.readSecretTool(live, this.secrets),
+                  ...this.ownSecretTools(live, this.secrets),
                 ]
               : []),
           ].filter((tool) => allTools || !tool.unavailable),
@@ -4429,20 +4539,35 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * The tool `list_secrets`: the names and descriptions of the secrets,
    * never their values. No approval.
    */
-  private listSecretsTool(secrets: SecretsService): AgentTool {
+  private listSecretsTool(
+    live: LiveSession,
+    secrets: SecretsService,
+  ): AgentTool {
     return {
       name: LIST_SECRETS_TOOL,
       description:
         'List the secrets the user keeps for sessions (API tokens, keys, credentials): their ' +
         'names and descriptions, never their values. To use one, call read_secret with its ' +
-        'name; the user has to allow it.',
+        'name; the user has to allow it. Secrets of this session only (entered on ' +
+        'request_secret, or handed over with hand_over_secret) are marked; read_secret gives ' +
+        'them without asking.',
       readOnly: true,
       inputSchema: () => ({}),
       handler: async () => {
-        const list = secrets.summaries();
+        const own = secrets.own.list(live.id);
+        const names = new Set(own.map((secret) => secret.name));
+        // The session's own come first and win over app-wide ones of the
+        // same name, as in read_secret.
+        const list = [
+          ...own.map((secret) => ({
+            name: `${secret.name} (this session)`,
+            description: secret.description,
+          })),
+          ...secrets.summaries().filter((secret) => !names.has(secret.name)),
+        ];
         if (list.length === 0) {
           return {
-            text: 'There are no secrets. The user can add them on the Secrets page of the session manager.',
+            text: 'There are no secrets. Ask the user for a value with request_secret; they can also add secrets on the Secrets page of the session manager.',
           };
         }
         return {
@@ -4457,12 +4582,83 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  /** The tools `request_secret` and `hand_over_secret`. */
+  private ownSecretTools(
+    live: LiveSession,
+    secrets: SecretsService,
+  ): AgentTool[] {
+    return sessionSecretTools({
+      sessionId: live.id,
+      secrets,
+      workingDirectory: () => workingDirectory(this.requireRecord(live.id)),
+      ask: (call, context) =>
+        this.askAboutSecret(live, context, {
+          toolName: REQUEST_SECRET_TOOL_NAME,
+          input: { ...call },
+          secretRequest: call,
+          title: `${call.replaces ? 'A new value for' : 'A value for'} the secret ${call.name} is needed`,
+          description: call.reason,
+          displayName: 'Request secret',
+          suggestions: [],
+        }),
+      handedOver: (toolUseId, secret) => {
+        this.append(live, { type: 'secret.handed_over', toolUseId, secret });
+        this.publishUpdate(live.id);
+      },
+    });
+  }
+
+  /**
+   * Shows the user a request of the tools for secrets and waits for the
+   * answer, whatever the engine and permission mode.
+   */
+  private askAboutSecret(
+    live: LiveSession,
+    context: AgentToolContext,
+    request: Pick<
+      ToolApprovalRequest,
+      | 'toolName'
+      | 'input'
+      | 'title'
+      | 'description'
+      | 'displayName'
+      | 'suggestions'
+      | 'secretRead'
+      | 'secretRequest'
+    >,
+  ): Promise<ToolApprovalDecision> {
+    return this.approver.decide({
+      ...request,
+      sessionId: live.id,
+      gitPushes: [],
+      pullRequest: null,
+      toolUseId: context.toolUseId ?? randomUUID(),
+      decisionReason: null,
+      blockedPath: null,
+      agentId: null,
+      mcpServer: { name: APP_MCP_SERVER, source: 'sdk' },
+      suppressAlwaysAllow: false,
+      // Also cancelled with the session's other requests (interrupt,
+      // end, process exit).
+      signal: context.signal ?? new AbortController().signal,
+      onRequest: (event) => {
+        this.append(live, event);
+        this.publishStatus(live);
+      },
+      onResolve: (event) => {
+        this.append(live, event);
+        this.publishStatus(live);
+      },
+    });
+  }
+
   /**
    * The tool `read_secret`: asks the user (in every permission mode and
    * engine, also during Autofix runs: the handler waits for the answer
    * itself), then writes the value into a file of the session's own and
    * returns only its path, so the value does not enter Claude's context.
-   * Once the user allowed a secret for the session, it is given unasked.
+   * Once the user allowed a secret for the session, it is given unasked,
+   * and so are the session's own secrets.
    */
   private readSecretTool(
     live: LiveSession,
@@ -4472,7 +4668,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       name: READ_SECRET_TOOL,
       description:
         'Get one of the secrets list_secrets names, as a file: the user is asked to allow it ' +
-        '(once, or for the rest of the session), then the result gives the path of a file ' +
+        '(once, or for the rest of the session; not for secrets of this session only), then the result gives the path of a file ' +
         "(outside the repositories, readable only by the session's user) that holds the value, never the value itself. Use it from " +
         'there, e.g. `curl -H "Authorization: Bearer $(cat <path>)"` or ' +
         '`export NAME="$(cat <path>)"`. Never print the value, and never write it into ' +
@@ -4493,35 +4689,42 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       handler: async (input, context) => {
         const name = String(input['name']).trim();
         const reason = String(input['reason'] ?? '').trim() || null;
+        const own = secrets.own.byName(live.id, name);
+        if (own) {
+          try {
+            const path = await secrets.own.provide(own);
+            return {
+              text:
+                `The secret ${name} of this session is in the file ${path} (outside the repositories; it exists until this process ends).` +
+                ' Use it from the file; never print its content or copy it into files that may be committed or shared.',
+            };
+          } catch (error) {
+            return {
+              isError: true,
+              text: `The secret ${name} could not be given: ${errorMessage(error)}`,
+            };
+          }
+        }
         const row = secrets.byName(name);
         if (!row) {
           return {
             isError: true,
-            text: `There is no secret named ${name}; list_secrets names the secrets there are.`,
+            text: `There is no secret named ${name}; list_secrets names the secrets there are, and request_secret asks the user for a value.`,
           };
         }
         let forSession = secrets.allowedForSession(live.id, row.id);
         if (!forSession) {
-          const toolUseId = context.toolUseId ?? randomUUID();
-          const decision = await this.approver.decide({
-            sessionId: live.id,
+          const decision = await this.askAboutSecret(live, context, {
             toolName: READ_SECRET_TOOL_NAME,
             input: { name, reason },
-            gitPushes: [],
-            pullRequest: null,
             secretRead: {
               name: row.name,
               description: row.description,
               reason,
             },
-            toolUseId,
             title: `Claude wants to read the secret ${row.name}`,
             description: reason,
             displayName: 'Read secret',
-            decisionReason: null,
-            blockedPath: null,
-            agentId: null,
-            mcpServer: { name: APP_MCP_SERVER, source: 'sdk' },
             suggestions: [
               {
                 type: 'addRules',
@@ -4532,18 +4735,6 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
                 destination: 'session',
               },
             ],
-            suppressAlwaysAllow: false,
-            // Also cancelled with the session's other requests (interrupt,
-            // end, process exit).
-            signal: context.signal ?? new AbortController().signal,
-            onRequest: (event) => {
-              this.append(live, event);
-              this.publishStatus(live);
-            },
-            onResolve: (event) => {
-              this.append(live, event);
-              this.publishStatus(live);
-            },
           });
           if (decision.behavior === 'deny') {
             // Without a message the text tells the agent to stop; the app
@@ -6976,6 +7167,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       autoclosedAt: record.autoclosedAt?.toISOString() ?? null,
       autoclose: record.autoclose,
       previews: this.previews?.forSession(record.id) ?? [],
+      secrets: this.secrets?.own.list(record.id) ?? [],
       archivedAt: record.archivedAt?.toISOString() ?? null,
       review: {
         mode: record.reviewMode,

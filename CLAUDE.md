@@ -86,6 +86,9 @@ Instructions for Claude sessions working on this repository. What the app is and
 - Since 2026-12-22: the Claude Agent SDK and Codex are updated weekly or by hand by
   `update-engines.yml` and merged on green CI (secret `ENGINE_UPDATE_TOKEN`, a fine-grained token
   that expires).
+- Since 2026-12-23: secrets of a single session (`request_secret`: the owner enters a value;
+  `hand_over_secret`: Claude gives the owner a file's content to copy), lost with the session
+  after a warning, or kept as app-wide secrets.
 - Deferred by the owner: **Rewind** (undo a turn with its file changes).
 - Open: previews of dev servers are built but off (no preview domain yet; a
   wildcard two labels below the app's domain needs Cloudflare's Advanced Certificate, or a
