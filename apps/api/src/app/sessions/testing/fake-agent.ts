@@ -137,9 +137,15 @@ export class FakeRun implements AgentRun {
   /** Set to make the next switch fail. */
   failSwitch: Error | null = null;
 
-  async setPermissionMode(mode: SessionPermissionMode): Promise<void> {
+  /** The mode the next switches answer as in effect; `null`: none named. */
+  effectiveMode: string | null = null;
+
+  async setPermissionMode(
+    mode: SessionPermissionMode,
+  ): Promise<string | null> {
     this.takeFailure();
     this.switches.push({ permissionMode: mode });
+    return this.effectiveMode;
   }
 
   async setModel(model: string | null): Promise<void> {
