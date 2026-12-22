@@ -155,6 +155,46 @@ describe('withCompactedMessages', () => {
     ]);
   });
 
+  it('reads each part once more at most, however many compactions there are', async () => {
+    const entries: ReturnType<typeof line>[] = [
+      user(1, null, 'q'),
+      assistant(2, 1, 'r'),
+    ];
+    for (let n = 10; n <= 50; n += 10) {
+      const kept = n === 10 ? 2 : n - 7;
+      entries.push(
+        ...compaction(n, kept, 'auto'),
+        user(n + 2, kept, 'q'),
+        assistant(n + 3, n + 2, 'r'),
+      );
+    }
+    write(entries);
+    const messages = await read(entries);
+    const sizes: number[] = [];
+    const counting = {
+      getSessionMessages: async (
+        id: string,
+        options?: GetSessionMessagesOptions,
+      ) => {
+        const part = await options?.sessionStore?.load({
+          projectKey: 'p',
+          sessionId: id,
+        });
+        sizes.push(part?.length ?? 0);
+        return sdk.getSessionMessages(id, options);
+      },
+    };
+
+    const all = await withCompactedMessages(counting, messages, ID, configDir);
+
+    expect(all.map((message) => message.uuid)).toEqual(
+      [1, 2, ...[10, 20, 30, 40, 50].flatMap((n) => [n + 1, n + 2, n + 3])].map(
+        uuid,
+      ),
+    );
+    expect(sizes).toEqual([2, 6, 8, 8, 8]);
+  });
+
   it('does not look for a file of a session that was never compacted', async () => {
     const messages = await read(ENTRIES.slice(0, 2));
     expect(messages).toHaveLength(2);

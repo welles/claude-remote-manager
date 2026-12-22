@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import type {
   SessionMessage,
   SessionStoreEntry,
@@ -132,13 +133,18 @@ export async function withCompactedMessages(
         );
       }
     };
-    for (const boundary of boundaries) {
+    for (const [index, boundary] of boundaries.entries()) {
+      // With the part before, which has the messages the compaction kept;
+      // not all before it, so the work does not grow with each compaction.
+      const start = boundaries[index - 2] ?? 0;
+      // Other sessions go on between the parts of a long transcript.
+      await setImmediate();
       add(
         await sdk.getSessionMessages(sdkSessionId, {
           dir: configDir,
           sessionStore: {
             append: () => Promise.resolve(),
-            load: () => Promise.resolve(entries.slice(0, boundary)),
+            load: () => Promise.resolve(entries.slice(start, boundary)),
           },
         }),
       );
