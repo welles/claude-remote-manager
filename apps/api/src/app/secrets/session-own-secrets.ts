@@ -211,23 +211,26 @@ export class SessionOwnSecrets {
    */
   maskedValues(
     sessionId: string,
-  ): { kind: 'variable' | 'file'; value: string }[] {
+  ): { kind: 'variable' | 'file' | 'content'; value: string }[] {
     return this.db
       .select()
       .from(sessionOwnSecrets)
       .where(eq(sessionOwnSecrets.sessionId, sessionId))
       .all()
-      .flatMap((row) => {
-        const value = this.text(row);
-        if (!row.binary) {
-          return [{ kind: 'variable' as const, value }];
-        }
-        const lines = value.match(BASE64_LINE) ?? [];
-        return [
-          { kind: 'file' as const, value: lines.join('\n') },
-          { kind: 'variable' as const, value: lines.slice(-2).join('') },
-        ];
-      });
+      .flatMap(
+        (row): { kind: 'variable' | 'file' | 'content'; value: string }[] => {
+          const value = this.text(row);
+          if (!row.binary) {
+            const kind = row.origin === 'agent' ? 'content' : 'variable';
+            return [{ kind, value }];
+          }
+          const lines = value.match(BASE64_LINE) ?? [];
+          return [
+            { kind: 'file' as const, value: lines.join('\n') },
+            { kind: 'variable' as const, value: lines.slice(-2).join('') },
+          ];
+        },
+      );
   }
 
   private usable(sessionId: string) {

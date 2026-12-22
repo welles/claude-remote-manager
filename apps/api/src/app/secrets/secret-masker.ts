@@ -35,6 +35,8 @@ export const NO_MASKING: SecretMasker = masker(
 
 /** Lines of a secret file masked on their own: long and without spaces. */
 const MIN_FILE_LINE_LENGTH = 20;
+/** Values within a file the agent handed over masked on their own. */
+const MIN_CONTENT_VALUE_LENGTH = 16;
 /** `KEY=value`, `key: value`, `key = "value"` in a secret file. */
 const ASSIGNMENT = /^\s*(?:export\s+)?["']?[\w.-]+["']?\s*[:=]\s*(.+?)\s*,?$/;
 
@@ -99,18 +101,28 @@ function fileSecrets(content: string): string[] {
  * The strings to mask for secrets: each secret
  * variable's value, and for secret files what {@link fileSecrets} finds,
  * all of at least {@link MIN_MASKED_SECRET_LENGTH} characters (shorter
- * ones would mask ordinary text).
+ * ones would mask ordinary text). `content` is text the agent chose, not
+ * the user: of several lines only what looks like a key or token is masked
+ * on its own, or a configuration file handed over by mistake would mask
+ * words like `production` in the whole session.
  */
 export function maskedStrings(
-  secrets: { kind: 'variable' | 'file'; value: string }[],
+  secrets: { kind: 'variable' | 'file' | 'content'; value: string }[],
 ): string[] {
   const strings = new Set<string>();
   for (const secret of secrets) {
     // A multi-line variable (e.g. a PEM key) is treated like a file.
-    const candidates =
+    let candidates =
       secret.kind === 'file' || secret.value.trim().includes('\n')
         ? fileSecrets(secret.value)
         : [secret.value, secret.value.trim()];
+    if (secret.kind === 'content' && secret.value.trim().includes('\n')) {
+      candidates = candidates.filter(
+        (text) =>
+          text.trim().includes('\n') ||
+          (text.length >= MIN_CONTENT_VALUE_LENGTH && !/\s/.test(text)),
+      );
+    }
     for (const candidate of candidates) {
       if (candidate.length >= MIN_MASKED_SECRET_LENGTH) {
         strings.add(candidate);
@@ -247,6 +259,24 @@ export class StreamMasker {
     }
     const masked = mask.text(draft.raw);
     return masked.startsWith(draft.sent) ? masked.slice(draft.sent.length) : '';
+  }
+
+  /**
+   * Goes on with another masker (a secret was added): what was sent counts
+   * as if it had been masked with it, so the next pieces still follow it.
+   */
+  rebase(mask: SecretMasker): void {
+    for (const draft of this.drafts.values()) {
+      const whole = mask.text(draft.raw);
+      // Not inside an occurrence: the rest of it is not sent any more.
+      while (
+        draft.released < draft.raw.length &&
+        !whole.startsWith(mask.text(draft.raw.slice(0, draft.released)))
+      ) {
+        draft.released += 1;
+      }
+      draft.sent = mask.text(draft.raw.slice(0, draft.released));
+    }
   }
 
   /** Forgets a draft (its complete text arrived). */

@@ -24,6 +24,7 @@ import type {
   RemoteBranchChoice,
   RemoteBranchOutcome,
   SessionDto,
+  SessionSecretDto,
 } from '@claude-remote-manager/shared-types';
 import { AttachmentStore } from '../attachments/attachment.store';
 import { TranscriptReader } from '../agent/transcript-reader';
@@ -188,7 +189,7 @@ export class SessionManagementService {
         choices,
         branches,
       );
-      this.removeSecretsIfUnusable(sessionId);
+      this.removeSecretsIfUnusable(sessionId, body['acceptSecretLoss']);
       return {
         session: this.sessions.get(sessionId),
         outcomes,
@@ -230,7 +231,7 @@ export class SessionManagementService {
         choices,
         branches,
       );
-      this.removeSecretsIfUnusable(sessionId);
+      this.removeSecretsIfUnusable(sessionId, body['acceptSecretLoss']);
       this.sessions.recordEvent(sessionId, {
         type: 'notice',
         level: 'info',
@@ -316,8 +317,11 @@ export class SessionManagementService {
       if (blocked) {
         throw new ConflictException(blocked);
       }
-      const secrets = this.secrets?.own.atRisk(sessionId) ?? [];
-      if (secrets.length > 0 && body['acceptSecretLoss'] !== true) {
+      const secrets = this.unacceptedSecrets(
+        sessionId,
+        body['acceptSecretLoss'],
+      );
+      if (secrets.length > 0) {
         throw new ConflictException(secretLossMessage(secrets));
       }
       const described = await this.describeAll(record);
@@ -383,6 +387,21 @@ export class SessionManagementService {
   // -------------------------------------------------------------------------
 
   /**
+   * The session's own secrets that would be lost and whose loss the owner
+   * did not accept: those not among the accepted IDs, e.g. one the agent
+   * handed over after the owner saw the list.
+   */
+  private unacceptedSecrets(
+    sessionId: string,
+    accepted: unknown,
+  ): SessionSecretDto[] {
+    const ids = new Set<unknown>(Array.isArray(accepted) ? accepted : []);
+    return (this.secrets?.own.atRisk(sessionId) ?? []).filter(
+      (secret) => !ids.has(secret.id),
+    );
+  }
+
+  /**
    * Refuses choices after which the session may not be continued (its own
    * secrets are removed then), unless the owner accepted losing them.
    */
@@ -391,11 +410,19 @@ export class SessionManagementService {
     choices: CleanupChoice[],
     accepted: unknown,
   ): void {
-    const secrets = this.secrets?.own.atRisk(record.id) ?? [];
+    const secrets = this.unacceptedSecrets(record.id, accepted);
+    const removed = new Set(
+      choices
+        .filter((choice) => choice.action !== 'keep')
+        .map((choice) => choice.position),
+    );
     if (
       secrets.length > 0 &&
-      accepted !== true &&
-      (isUnusable(record) || choices.some((choice) => choice.action !== 'keep'))
+      (isUnusable(record) ||
+        record.directories.some(
+          (directory) =>
+            removed.has(directory.position) && isActiveDirectory(directory),
+        ))
     ) {
       throw new ConflictException(secretLossMessage(secrets));
     }
@@ -404,10 +431,15 @@ export class SessionManagementService {
   /**
    * Removes the session's own secrets once it cannot be continued. Only
    * after a cleanup or archiving by the owner: what removes clones on its
-   * own (autoclose) leaves them, so nothing is lost unseen.
+   * own (autoclose) leaves them, so nothing is lost unseen; so does one
+   * during which another secret came.
    */
-  private removeSecretsIfUnusable(sessionId: string): void {
-    if (!this.secrets || !isUnusable(this.require(sessionId))) {
+  private removeSecretsIfUnusable(sessionId: string, accepted: unknown): void {
+    if (
+      !this.secrets ||
+      !isUnusable(this.require(sessionId)) ||
+      this.unacceptedSecrets(sessionId, accepted).length > 0
+    ) {
       return;
     }
     const names = this.secrets.own.removeAll(sessionId);
@@ -496,6 +528,7 @@ export class SessionManagementService {
       path: directory.path,
       branch: directory.branch,
       baseBranch: directory.baseBranch,
+      needed: isActiveDirectory(directory),
       actions: ['keep'],
       hasCommits: false,
       loss: null,
@@ -872,7 +905,7 @@ function isUnusable(record: SessionRecord): boolean {
 }
 
 function secretLossMessage(secrets: { name: string }[]): string {
-  return `The session's own secrets would be lost: ${secrets.map((secret) => secret.name).join(', ')}; confirm it (acceptSecretLoss)`;
+  return `The session's own secrets would be lost: ${secrets.map((secret) => secret.name).join(', ')}; look at the current list and accept losing them (acceptSecretLoss)`;
 }
 
 function toLoss(loss: {

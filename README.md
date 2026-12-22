@@ -880,7 +880,9 @@ above, never asked about by the engine:
 `list_secrets` marks them "(this session)" and `read_secret` gives them without asking, also to
 later processes, but never to another session. Names must not be those of app-wide secrets, and
 the user's and Claude's values do not replace each other. All values the session ever had are
-masked, replaced ones too (binary content as Base64). When a value is stored, what the app has of
+masked, replaced ones too (binary content as Base64; of several lines Claude handed over, the whole text
+and, on their own, only values and lines without spaces of at least 16 characters, as a
+configuration file handed over by mistake would otherwise mask ordinary words for good). When a value is stored, what the app has of
 the session already (log, stored events, search index, title) is masked again, as the value may
 have been in the conversation before; an open page shows it until it is loaded again.
 Copy, Show and "Keep…" leave out the line break at the end of a single-line value; Download and
@@ -889,7 +891,7 @@ Claude's file have the exact content.
 They are listed under "Secrets of this session" in the session details, where "Keep…" stores a
 text value as an app-wide secret too (`POST …/secrets/:secretId/keep`). The others are lost with
 the session: a cleanup or archiving after which it cannot be continued, and deleting it, list
-them (values handed over but never fetched stand out) and need `acceptSecretLoss`, else 409.
+them (values handed over but never fetched stand out) and need their IDs in `acceptSecretLoss`, else 409 (also when another secret came after the list was read).
 Removed values cannot be used or shown any more; they stay encrypted until the session is
 deleted, only for masking. Archiving with the clones kept, and clones removed otherwise
 (autoclose, a single clone), leave the secrets as they are.
