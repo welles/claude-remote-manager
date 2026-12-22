@@ -228,6 +228,11 @@ export function sessionSecretTools(host: SessionSecretToolsHost): AgentTool[] {
       const path = resolve(host.workingDirectory(), String(input['path']));
       try {
         const value = await readHandedOverFile(path);
+        // The user may have entered a value of that name meanwhile.
+        const taken = nameProblem(name, 'agent');
+        if (taken) {
+          return { isError: true, text: taken };
+        }
         const secret = secrets.own.store(sessionId, {
           name,
           description: String(input['description'] ?? '').trim() || null,

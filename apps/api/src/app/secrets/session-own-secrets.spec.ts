@@ -279,6 +279,29 @@ describe('secrets of a session', () => {
       expect((await result).isError).toBe(true);
     });
 
+    it('is not replaced by a value handed over at the same time', async () => {
+      const session = await started();
+      const asked = ask(session);
+      const requestId = await pendingId(session.id);
+      await writeFile(join(session.cwd, 'key.txt'), 'value-of-the-agent');
+      // The file is still being read when the user enters the value.
+      const handingOver = session.handOver.handler(
+        {
+          path: join(session.cwd, 'key.txt'),
+          name: 'API_TOKEN',
+          description: 'x',
+        },
+        { toolUseId: 'h1' },
+      );
+      await harness.service.provideSecret(session.id, requestId, {
+        value: SECRET,
+      });
+      const refused = await handingOver;
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain('The user entered API_TOKEN');
+      expect(readFileSync(pathIn((await asked).text), 'utf8')).toBe(SECRET);
+    });
+
     it('does not ask when the session can have no further value', async () => {
       const session = await started();
       for (let index = 0; index < MAX_SESSION_SECRETS; index++) {
