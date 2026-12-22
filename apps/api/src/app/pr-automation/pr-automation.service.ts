@@ -674,6 +674,16 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       patch.automergeFailedSha = null;
       patch.automergeFailure = null;
       patch.automergeWaiting = null;
+      if (
+        wantsAutomerge &&
+        !pull.reviewLoop &&
+        pull.reviewLoopPaused !== null
+      ) {
+        // A pause kept when Claude turned the loop off with automerge: the
+        // owner allows merging without the loop (Claude cannot get here
+        // while it is kept, see `setAutomationByClaude`).
+        patch.reviewLoopPaused = null;
+      }
     }
     const wantsLoop = wantsAutomerge === false ? false : reviewLoop;
     if (wantsLoop === true) {

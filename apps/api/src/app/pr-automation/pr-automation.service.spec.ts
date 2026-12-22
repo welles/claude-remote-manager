@@ -2573,6 +2573,14 @@ describe('PrAutomationService', () => {
       expect(merge.text).toContain('only the user');
       expect(record(pull).automerge).toBe(false);
 
+      // The owner turning automerge on in the session view ends it too.
+      automation.update(session.id, pull.id, { automerge: true });
+      expect(record(pull).reviewLoopPaused).toBeNull();
+      automation.update(session.id, pull.id, { automerge: false });
+      harness.sessions.updatePullRequest(pull.id, {
+        reviewLoopPaused: 'Claude changed nothing after the findings',
+      });
+
       // The owner's message ends the kept pause.
       automation.ownerMessage(session.id);
       expect(record(pull).reviewLoopPaused).toBeNull();
