@@ -221,6 +221,39 @@ describe('withCompactedMessages', () => {
     );
   });
 
+  it('finds the kept messages of a compaction that names only the first and last', async () => {
+    const [boundary, summary] = compaction(10, 3, 'auto');
+    const { preservedMessages, ...metadata } = (
+      boundary as unknown as {
+        compactMetadata: Record<string, Record<string, unknown>>;
+      }
+    ).compactMetadata;
+    expect(preservedMessages).toBeDefined();
+    metadata['preservedSegment']['headUuid'] = uuid(2);
+    const entries = [
+      user(1, null, 'q'),
+      assistant(2, 1, 'r'),
+      assistant(3, 2, 'r, too'),
+      { ...boundary, compactMetadata: metadata },
+      summary,
+      user(12, 3, 'q2'),
+      ...compaction(20, 12, 'auto'),
+      user(22, 12, 'q3'),
+    ];
+    write(entries);
+
+    const all = await withCompactedMessages(
+      sdk,
+      await read(entries),
+      ID,
+      configDir,
+    );
+
+    expect(all.map((message) => message.uuid)).toEqual(
+      [1, 2, 3, 11, 12, 21, 22].map(uuid),
+    );
+  });
+
   it('does not look for a file of a session that was never compacted', async () => {
     const messages = await read(ENTRIES.slice(0, 2));
     expect(messages).toHaveLength(2);

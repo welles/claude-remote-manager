@@ -40,25 +40,57 @@ function compactionOf(boundary: SessionStoreEntry): Compaction {
   };
 }
 
-/** UUIDs of the entries a compaction kept besides its summary. */
-function keptBy(boundary: SessionStoreEntry): string[] {
-  const metadata = (boundary['compactMetadata'] ?? {}) as {
+/**
+ * Positions of the entries a compaction kept besides its summary, in order:
+ * those it lists, or (without a list) from the last one back to the first.
+ */
+function keptBy(
+  boundary: number,
+  entries: SessionStoreEntry[],
+  positions: Map<string, number>,
+): number[] {
+  const { preservedMessages, preservedSegment } = (entries[boundary][
+    'compactMetadata'
+  ] ?? {}) as {
     preservedMessages?: { uuids?: unknown; allUuids?: unknown };
+    preservedSegment?: { headUuid?: unknown; tailUuid?: unknown };
   };
-  const { uuids, allUuids } = metadata.preservedMessages ?? {};
-  return [
-    ...new Set(
-      [uuids, allUuids]
-        .flatMap((list) => (Array.isArray(list) ? (list as unknown[]) : []))
-        .filter((uuid): uuid is string => typeof uuid === 'string'),
-    ),
-  ];
+  const kept = new Set<number>();
+  const add = (uuid: unknown): number | undefined => {
+    const position = typeof uuid === 'string' ? positions.get(uuid) : undefined;
+    if (position === undefined || position >= boundary || kept.has(position)) {
+      return undefined;
+    }
+    kept.add(position);
+    return position;
+  };
+  if (preservedMessages) {
+    for (const list of [preservedMessages.uuids, preservedMessages.allUuids]) {
+      (Array.isArray(list) ? (list as unknown[]) : []).forEach(add);
+    }
+  } else if (preservedSegment) {
+    let uuid = preservedSegment.tailUuid;
+    for (;;) {
+      const position = add(uuid);
+      if (position === undefined || uuid === preservedSegment.headUuid) {
+        break;
+      }
+      uuid = entries[position]['parentUuid'];
+    }
+  }
+  return [...kept].sort((one, other) => one - other);
 }
 
+/** Lines parsed before other work of the server gets its turn. */
+const PARSE_BATCH = 500;
+
 /** The entries of a transcript file; a line cut off while writing is skipped. */
-function parseEntries(text: string): SessionStoreEntry[] {
+async function parseEntries(text: string): Promise<SessionStoreEntry[]> {
   const entries: SessionStoreEntry[] = [];
-  for (const line of text.split('\n')) {
+  for (const [index, line] of text.split('\n').entries()) {
+    if (index % PARSE_BATCH === PARSE_BATCH - 1) {
+      await setImmediate();
+    }
     if (!line.trim()) {
       continue;
     }
@@ -117,7 +149,7 @@ export async function withCompactedMessages(
     return messages;
   }
   for (const file of await transcriptFiles(configDir, sdkSessionId)) {
-    const entries = parseEntries(await readFile(file, 'utf8'));
+    const entries = await parseEntries(await readFile(file, 'utf8'));
     const positions = new Map(
       entries.flatMap((entry, index): [string, number][] =>
         entry.uuid ? [[entry.uuid, index]] : [],
@@ -151,10 +183,7 @@ export async function withCompactedMessages(
     };
     for (const [index, boundary] of boundaries.entries()) {
       const previous = boundaries[index - 1] ?? 0;
-      const kept = (index > 0 ? keptBy(entries[previous]) : [])
-        .flatMap((uuid) => positions.get(uuid) ?? [])
-        .filter((position) => position < previous)
-        .sort((one, other) => one - other);
+      const kept = index > 0 ? keptBy(previous, entries, positions) : [];
       const part = [
         ...kept.map((position) => entries[position]),
         ...entries.slice(previous, boundary),

@@ -145,7 +145,8 @@ const COMPACTION_NOTICE = /^Conversation compacted \(/;
  * anchored to; if that entry is unknown, at the end of its user message's
  * turn. If that is unknown too, or it has no anchor (e.g. a restart
  * notice), it keeps its place among the stored events: after the one before
- * it if a later one can be placed, else at the end (e.g. a failed start,
+ * it (without an anchor: after that one's turn, which a restart ended) if a
+ * later one can be placed, else at the end (e.g. a failed start,
  * whose message never reached the transcript).
  *
  * The conversation starts with a compaction only when what came before could
@@ -217,11 +218,14 @@ export function buildHistory(
       : -1;
   // Where the stored event before was placed.
   let previous = first;
+  // The turn it belongs to, if known.
+  let turnId: string | null = null;
   for (const [index, item] of stored.entries()) {
     const list = anchored(item);
     if (list) {
       list.push(item);
       previous = list;
+      turnId = item.anchor.userId;
     } else if (item.event.type === 'prompt.suggestion' && entries.length > 0) {
       // Its turn was compacted away, so the user has answered since:
       // placed at the end it would be offered again.
@@ -230,6 +234,10 @@ export function buildHistory(
       index < Math.max(newestPlaced, newestCompacted + 1) &&
       !CLOSING_EVENT_TYPES.has(item.event.type)
     ) {
+      const { uuid, userId } = item.anchor;
+      if (!uuid && !userId && turnId && userIds.has(turnId)) {
+        previous = listOf(endOfTurn, turnId);
+      }
       previous.push(item);
     } else {
       last.push(item);

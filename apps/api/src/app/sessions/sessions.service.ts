@@ -992,7 +992,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
     const ids = this.sessions.stopRunningSessions();
     for (const id of ids) {
-      // Where in the conversation is unknown: placed at the end.
+      // Where in the conversation is unknown: see buildHistory.
       const anchor = { uuid: null, userId: null };
       this.closeLeftovers(id, (event) =>
         this.storedEvents.add(id, event, anchor),
