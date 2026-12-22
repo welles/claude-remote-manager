@@ -13,6 +13,8 @@ permissions:
   actions: read
 jobs:
   review:
+    # Not for the version bumps of update-engines.yml (merged on green CI)
+    if: ${{ !startsWith(github.head_ref, 'deps/engine-') }}
     uses: welles/claude-reviewer/.github/workflows/review.yml@v1
     # Only the secrets of the review, not `inherit`: the workflow lives in another repository
     secrets:

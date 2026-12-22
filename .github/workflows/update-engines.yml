@@ -1,0 +1,151 @@
+name: Update engines
+# Keeps the bundled agent engines current: the Claude Agent SDK (which brings
+# Claude Code and with it new models) and Codex. Weekly, or by hand
+# (Actions → Update engines → Run workflow). For each package with a newer
+# version on npm it opens or updates one pull request on the branch
+# deps/engine-<id>: the version in the root and apps/api package.json and in
+# package-lock.json. Updates within the same major version get the label
+# "engine-automerge"; merge-engine-updates.yml merges them once CI is green.
+#
+# Needs the secret ENGINE_UPDATE_TOKEN: a fine-grained token for this
+# repository only, with "Contents: read and write" and "Pull requests: read
+# and write". Pushes and pull requests made with the workflow's own token
+# start no CI, so a merge would publish no image.
+on:
+  schedule:
+    - cron: '0 5 * * 1' # Mondays 05:00 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-engines
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # range: the prefix the version is written with
+          - id: claude-agent-sdk
+            package: '@anthropic-ai/claude-agent-sdk'
+            range: '~'
+          - id: codex
+            package: '@openai/codex'
+            range: ''
+    env:
+      TOKEN: ${{ secrets.ENGINE_UPDATE_TOKEN }}
+      PACKAGE: ${{ matrix.package }}
+      RANGE: ${{ matrix.range }}
+      BRANCH: deps/engine-${{ matrix.id }}
+      LABEL: engine-automerge
+    steps:
+      - name: Skipped (no token)
+        if: env.TOKEN == ''
+        run: echo "::warning::ENGINE_UPDATE_TOKEN is not set; no update pull request is made."
+
+      - uses: actions/checkout@v5
+        if: env.TOKEN != ''
+        with:
+          token: ${{ env.TOKEN }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        if: env.TOKEN != ''
+        with:
+          node-version: 24
+
+      - name: Compare versions
+        id: versions
+        if: env.TOKEN != ''
+        run: |
+          current=$(jq -r --arg p "$PACKAGE" '.packages["node_modules/" + $p].version' package-lock.json)
+          latest=$(npm view "$PACKAGE" version)
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          if [ "$current" = "$latest" ]; then
+            echo "$PACKAGE is current ($current)."
+            exit 0
+          fi
+          newest=$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -n1)
+          if [ "$newest" != "$latest" ]; then
+            echo "::warning::npm's latest $PACKAGE ($latest) is older than the locked $current; nothing to do."
+            exit 0
+          fi
+          echo "update=true" >> "$GITHUB_OUTPUT"
+          [ "${current%%.*}" = "${latest%%.*}" ] && echo "automerge=true" >> "$GITHUB_OUTPUT" || true
+
+      # Commits on the branch that are not this workflow's (a manual fix
+      # after red CI) are never overwritten.
+      - name: Check the branch
+        id: branch
+        if: steps.versions.outputs.update == 'true'
+        run: |
+          if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
+            git fetch origin "$BRANCH"
+            foreign=$(git log --format='%s' origin/main.."origin/$BRANCH" | grep -v '^build(deps): update ' || true)
+            if [ -n "$foreign" ]; then
+              echo "::warning::$BRANCH has commits of its own; left as it is."
+              exit 0
+            fi
+          fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Update
+        if: steps.branch.outputs.ok == 'true'
+        env:
+          LATEST: ${{ steps.versions.outputs.latest }}
+        run: |
+          for file in package.json apps/api/package.json; do
+            jq --arg p "$PACKAGE" --arg v "$RANGE$LATEST" '.dependencies[$p] = $v' "$file" > "$file.new"
+            mv "$file.new" "$file"
+          done
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          locked=$(jq -r --arg p "$PACKAGE" '.packages["node_modules/" + $p].version' package-lock.json)
+          if [ "$locked" != "$LATEST" ]; then
+            echo "::error::package-lock.json has $PACKAGE $locked, expected $LATEST."
+            exit 1
+          fi
+
+      - name: Push and open the pull request
+        if: steps.branch.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ env.TOKEN }}
+          CURRENT: ${{ steps.versions.outputs.current }}
+          LATEST: ${{ steps.versions.outputs.latest }}
+          AUTOMERGE: ${{ steps.versions.outputs.automerge }}
+        run: |
+          title="build(deps): update $PACKAGE to $LATEST"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -C "$BRANCH"
+          git commit -am "$title"
+          # The branch holds only this workflow's commits (checked above).
+          git push --force origin "$BRANCH"
+
+          if [ "$AUTOMERGE" = "true" ]; then
+            note="Same major version: merged automatically once CI is green (merge-engine-updates.yml). If CI fails, the pull request stays open for a fix on this branch."
+          else
+            note="**New major version:** not merged automatically; check the changes and merge by hand."
+          fi
+          body=$(printf '%s\n\n%s\n\n%s\n' \
+            "Updates \`$PACKAGE\` from $CURRENT to $LATEST (root and \`apps/api\` package.json, package-lock.json)." \
+            "$note" \
+            "Opened by the workflow update-engines.yml.")
+
+          number=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --title "$title" --body "$body"
+          else
+            gh pr create --base main --head "$BRANCH" --title "$title" --body "$body"
+            number=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          fi
+          if [ "$AUTOMERGE" = "true" ]; then
+            gh label create "$LABEL" --color 0E8A16 \
+              --description 'Engine update, merged automatically on green CI' 2> /dev/null || true
+            gh pr edit "$number" --add-label "$LABEL"
+          else
+            gh pr edit "$number" --remove-label "$LABEL" 2> /dev/null || true
+          fi
