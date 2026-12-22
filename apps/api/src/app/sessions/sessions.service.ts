@@ -3922,6 +3922,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       title,
       autofix: flag('autofix'),
       automerge: flag('automerge'),
+      reviewLoop: flag('review_loop'),
       autoclose: flag('autoclose'),
     };
   }

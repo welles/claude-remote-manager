@@ -840,10 +840,13 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
    * (tool `set_pr_automation`, after the approval the permission mode asks
    * for), as the switches of the session view do. Switches already as asked
    * are left alone (turning automerge on again would lift a hold and retry
-   * a refused merge). Turning on is refused during an Autofix run (it acts
-   * on GitHub's untrusted content, which must not turn on fixing or
-   * merging), and automerge while the session waits for the owner's
-   * decision (`request_owner_decision`). Returns what Claude is told.
+   * a refused merge, the review loop would start from round 1 again).
+   * Turning on is refused during an Autofix run (it acts on GitHub's
+   * untrusted content, which must not turn on fixing or merging), automerge
+   * and the review loop while the session waits for the owner's decision
+   * (`request_owner_decision`), and the review loop while the session's
+   * loop pauses (turning it on would lift the pause, which only the owner's
+   * next message does). Returns what Claude is told.
    */
   setAutomationByClaude(
     sessionId: string,
@@ -861,21 +864,27 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       );
     }
     const name = `${pull.repositoryName}#${pull.number}`;
-    const names = ['autofix', 'automerge'] as const;
+    const names = ['autofix', 'automerge', 'reviewLoop'] as const;
     if (
       names.every((key) => switches[key] === undefined) &&
       switches.autoclose === undefined
     ) {
       throw new BadRequestException(
-        'Name at least one of autofix, automerge, autoclose',
+        'Name at least one of autofix, automerge, review_loop, autoclose',
       );
     }
     if (switches.automerge === true && switches.autofix === false) {
       throw new BadRequestException('Automerge needs autofix');
     }
+    if (
+      switches.reviewLoop === true &&
+      (switches.automerge === false || switches.autofix === false)
+    ) {
+      throw new BadRequestException('The review loop needs automerge');
+    }
     const changes: Pick<
       PullRequestAutomationSwitches,
-      'autofix' | 'automerge'
+      'autofix' | 'automerge' | 'reviewLoop'
     > = {};
     for (const key of names) {
       const value = switches[key];
@@ -901,17 +910,28 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       );
     }
     if (
-      changes.automerge === true &&
+      (changes.automerge === true || changes.reviewLoop === true) &&
       session.pullRequests.some((entry) => entry.automergeHeldAt !== null)
     ) {
       throw new ConflictException(
         "Automerge waits for the user's decision (request_owner_decision); only the user's next message lifts that",
       );
     }
+    const paused = session.pullRequests.find(
+      (entry) => entry.reviewLoop && entry.reviewLoopPaused !== null,
+    );
+    if (changes.reviewLoop === true && paused) {
+      // Starting the loop lifts its pause, which is the owner's to lift.
+      throw new ConflictException(
+        `The review loop of this session pauses (${paused.reviewLoopPaused}); only the user's next message lets it continue`,
+      );
+    }
     const state = (on: boolean) => (on ? 'on' : 'off');
+    const label = (key: (typeof names)[number]) =>
+      key === 'reviewLoop' ? 'review loop' : key;
     const describe = (current: PullRequestRecord) =>
       [
-        ...names.map((key) => `${key} ${state(current[key])}`),
+        ...names.map((key) => `${label(key)} ${state(current[key])}`),
         `autoclose of the session ${state(this.records.get(sessionId)?.autoclose ?? false)}`,
       ].join(', ');
     if (Object.keys(changes).length === 0 && autoclose === undefined) {
@@ -942,7 +962,11 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       text: `Claude switched the automation of ${name}: ${describe(updated)}.`,
     });
     this.logger.log(`Claude switched the automation of ${name}`);
-    return `${name}: ${describe(updated)}.`;
+    const loopStarted =
+      changes.reviewLoop === true && updated.reviewLoop
+        ? ' The review loop starts its first review once your turn is over; end your turn when your work is done (no request_review needed).'
+        : '';
+    return `${name}: ${describe(updated)}.${loopStarted}`;
   }
 
   /**

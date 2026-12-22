@@ -84,8 +84,16 @@ export class PermissionCard {
   protected readonly automationSwitches = [
     'autofix',
     'automerge',
+    'reviewLoop',
     'autoclose',
   ] as const;
+  /** How the approval names a `set_pr_automation` switch. */
+  protected readonly automationLabels = {
+    autofix: 'autofix',
+    automerge: 'automerge',
+    reviewLoop: 'review loop',
+    autoclose: 'autoclose (session)',
+  } as const;
   protected readonly summary = computed(() => requestSummary(this.request()));
   protected readonly diffLabel = computed(() => {
     const diff = this.request().diff;
