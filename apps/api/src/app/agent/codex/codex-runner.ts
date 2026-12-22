@@ -1918,9 +1918,10 @@ class CodexProcess implements AgentRun {
     return readPlanUsage(this.server);
   }
 
-  async setPermissionMode(mode: SessionPermissionMode): Promise<void> {
+  async setPermissionMode(mode: SessionPermissionMode): Promise<null> {
     // From the next turn on.
     this.policy = codexPolicy(mode);
+    return null;
   }
 
   /**

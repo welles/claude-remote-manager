@@ -206,8 +206,12 @@ export interface AgentRun {
   contextUsage(): Promise<AgentContextUsage>;
   /** The account's plan limits. */
   planUsage(): Promise<AgentPlanUsage>;
-  /** Switches the permission mode of the running process. */
-  setPermissionMode(mode: SessionPermissionMode): Promise<void>;
+  /**
+   * Switches the permission mode of the running process. Resolves to the
+   * mode now in effect where the engine names it (it can differ from the
+   * one asked for), else `null`.
+   */
+  setPermissionMode(mode: SessionPermissionMode): Promise<string | null>;
   /** Switches the model for the next requests; `null`: the default. */
   setModel(model: string | null): Promise<void>;
   /** The slash commands and skills of the process (its project's too). */

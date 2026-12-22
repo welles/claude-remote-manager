@@ -1476,6 +1476,17 @@ describe('SessionsService', () => {
       expect(service.get(session.id).permissionMode).toBe('plan');
     });
 
+    it('shows the override when Claude Code answers a switch with another mode', async () => {
+      const session = await startSession();
+      runner.last.effectiveMode = 'default';
+      await service.update(session.id, { permissionMode: 'auto' });
+      await flush();
+      expect(service.get(session.id)).toMatchObject({
+        permissionMode: 'auto',
+        permissionModeOverride: { mode: 'default', reason: 'auto_unavailable' },
+      });
+    });
+
     it('refuses the switch to auto when Claude Code cannot use it', async () => {
       const session = await startSession();
       runner.last.failSwitch = new Error(
