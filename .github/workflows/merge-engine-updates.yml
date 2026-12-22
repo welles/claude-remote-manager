@@ -34,8 +34,8 @@ jobs:
             exit 0
           fi
           pr=$(gh pr list --head "$BRANCH" --state open \
-            --json number,headRefOid,labels \
-            --jq '.[0] // empty')
+            --json number,headRefOid,labels,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not)) | .[0] // empty')
           if [ -z "$pr" ]; then
             echo "No open pull request for $BRANCH."
             exit 0
