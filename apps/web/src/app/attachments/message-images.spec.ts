@@ -11,7 +11,7 @@ describe('MessageImages', () => {
         id: 'f1',
         name: 'Q3.xlsx',
         mediaType: 'application/vnd.ms-excel',
-        size: 14_500,
+        size: 14_400,
         kind: 'file',
       },
     ]);
@@ -33,7 +33,8 @@ describe('MessageImages', () => {
 
   it('formats sizes', () => {
     expect(formatSize(812)).toBe('812 B');
-    expect(formatSize(14_500)).toBe('14 KB');
-    expect(formatSize(3.1 * 1024 * 1024)).toBe('3.1 MB');
+    expect(formatSize(14_400)).toBe('14 KB');
+    expect(formatSize(3_100_000)).toBe('3.1 MB');
+    expect(formatSize(100_000_000)).toBe('100.0 MB');
   });
 });
