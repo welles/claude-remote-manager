@@ -329,11 +329,14 @@ export class NewSessionForm implements OnInit {
   );
 
   constructor() {
+    const destroyRef = inject(DestroyRef);
     // Not lost to a reload by the app (a new version).
     inject(UnsavedWork).register(
       () => this.promptText().trim() !== '' || this.images.images().length > 0,
-      inject(DestroyRef),
+      destroyRef,
     );
+    // Uploads still running are of no use once the form is gone.
+    destroyRef.onDestroy(() => this.images.clear());
     effect(() => {
       const prefill = this.prefill();
       if (prefill) {

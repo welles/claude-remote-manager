@@ -83,7 +83,15 @@ export async function storeShare(
     files: content.files.map((file) => ({ name: file.name, type: file.type })),
     createdAt: now,
   };
-  await Promise.all(
+  // The metadata first: files whose storing is cut short are found by it
+  // (see dropOldShares).
+  await cache.put(
+    metaKey(id),
+    new Response(JSON.stringify(meta), {
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+  const stored = await Promise.allSettled(
     content.files.map((file, index) =>
       cache.put(
         fileKey(id, index),
@@ -91,12 +99,15 @@ export async function storeShare(
       ),
     ),
   );
-  await cache.put(
-    metaKey(id),
-    new Response(JSON.stringify(meta), {
-      headers: { 'Content-Type': 'application/json' },
-    }),
-  );
+  const failed = stored.find((result) => result.status === 'rejected');
+  if (failed) {
+    // E.g. no room left: what was stored must not keep using it up.
+    await Promise.all(
+      content.files.map((_, index) => cache.delete(fileKey(id, index))),
+    );
+    await cache.delete(metaKey(id));
+    throw failed.reason;
+  }
 }
 
 /** The shared content with this ID, removed from the cache. */

@@ -88,6 +88,13 @@ describe('MessageComposer', () => {
     expect(element.querySelector('[data-testid="draft-image"]')).toBeNull();
   });
 
+  it('stops running uploads when the input goes away', async () => {
+    await paste(png('a.png'));
+    const upload = http.expectOne('/api/attachments');
+    fixture.destroy();
+    expect(upload.cancelled).toBe(true);
+  });
+
   it('lets images be removed and attaches other files as files', async () => {
     await paste(png('a.png'), png('b.png'));
     const [first, second] = http.match('/api/attachments');

@@ -75,6 +75,26 @@ describe('share target', () => {
     expect(await takeShare(cache, '../other')).toBeNull();
   });
 
+  it('leaves nothing behind when there is no room for all files', async () => {
+    const cache = new MemoryCache();
+    const put = cache.put.bind(cache);
+    cache.put = async (request, response) => {
+      if (request.endsWith('/file/1')) {
+        throw new Error('QuotaExceededError');
+      }
+      await put(request, response);
+    };
+    await expect(
+      storeShare(cache, 'full', {
+        title: '',
+        text: '',
+        url: '',
+        files: [png('a.png'), png('b.png'), png('c.png')],
+      }),
+    ).rejects.toThrow('QuotaExceededError');
+    expect(cache.entries.size).toBe(0);
+  });
+
   it('drops shares nobody took after a day', async () => {
     const cache = new MemoryCache();
     await storeShare(

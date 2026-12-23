@@ -17,7 +17,7 @@ function upload(
   body: Buffer,
   headers: Record<string, string>,
   path = '/api/attachments',
-): Promise<{ status: number; body: string }> {
+): Promise<{ status: number; body: string; connection?: string }> {
   return new Promise((resolve, reject) => {
     const request = httpRequest(
       { host: '127.0.0.1', port, method: 'POST', path, headers },
@@ -26,7 +26,11 @@ function upload(
         response.setEncoding('utf8');
         response.on('data', (chunk: string) => (data += chunk));
         response.on('end', () =>
-          resolve({ status: response.statusCode ?? 0, body: data }),
+          resolve({
+            status: response.statusCode ?? 0,
+            body: data,
+            connection: response.headers.connection,
+          }),
         );
       },
     );
@@ -141,13 +145,11 @@ describe('AttachmentsController', () => {
     ).toBe(413);
     // Without a declared length: counted while it arrives.
     expect(
-      (
-        await upload(app.port, Buffer.alloc(MAX_FILE_ATTACHMENT_BYTES + 1), {
-          'content-type': 'application/octet-stream',
-          'transfer-encoding': 'chunked',
-        })
-      ).status,
-    ).toBe(413);
+      await upload(app.port, Buffer.alloc(MAX_FILE_ATTACHMENT_BYTES + 1), {
+        'content-type': 'application/octet-stream',
+        'transfer-encoding': 'chunked',
+      }),
+    ).toMatchObject({ status: 413, connection: 'close' });
     // Image bodies are accepted on this route only.
     expect(
       (
