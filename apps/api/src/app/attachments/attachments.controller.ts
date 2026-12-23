@@ -73,6 +73,8 @@ export class AttachmentsController {
     }
     const length = Number(request.headers['content-length']);
     if (Number.isFinite(length)) {
+      // The connection stays open here: closing it while the client still
+      // sends could lose the answer.
       this.store.checkSize(length);
     }
     // Not destroyed when the store stops reading (too large): the answer

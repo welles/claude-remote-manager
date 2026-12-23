@@ -58,13 +58,13 @@ export function attachedFiles(
   return files;
 }
 
-/** A size to show: `812 B`, `14 KB`, `3.1 MB`. */
+/** A size to show, decimal like the limit: `812 B`, `14 KB`, `3.1 MB`. */
 export function formatSize(size: number): string {
-  if (size < 1024) {
+  if (size < 1000) {
     return `${size} B`;
   }
-  const kb = size / 1024;
-  return kb < 1024 ? `${Math.round(kb)} KB` : `${(kb / 1024).toFixed(1)} MB`;
+  const kb = size / 1000;
+  return kb < 1000 ? `${Math.round(kb)} KB` : `${(kb / 1000).toFixed(1)} MB`;
 }
 
 let nextKey = 1;

@@ -39,6 +39,36 @@ function upload(
   });
 }
 
+/** POST of pieces without a declared length that never ends by itself. */
+function endlessUpload(
+  port: number,
+  piece: Buffer,
+  count: number,
+): Promise<{ status: number; connection?: string }> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(
+      {
+        host: '127.0.0.1',
+        port,
+        method: 'POST',
+        path: '/api/attachments',
+        headers: { 'content-type': 'application/octet-stream' },
+      },
+      (response) => {
+        resolve({
+          status: response.statusCode ?? 0,
+          connection: response.headers.connection,
+        });
+        request.destroy();
+      },
+    );
+    request.on('error', reject);
+    for (let index = 0; index < count; index++) {
+      request.write(piece);
+    }
+  });
+}
+
 describe('AttachmentsController', () => {
   let app: TestApp;
 
@@ -143,12 +173,15 @@ describe('AttachmentsController', () => {
         })
       ).status,
     ).toBe(413);
-    // Without a declared length: counted while it arrives.
+    // Without a declared length: counted while it arrives, and answered
+    // although the client has not finished.
+    const piece = Buffer.alloc(1_000_000);
     expect(
-      await upload(app.port, Buffer.alloc(MAX_FILE_ATTACHMENT_BYTES + 1), {
-        'content-type': 'application/octet-stream',
-        'transfer-encoding': 'chunked',
-      }),
+      await endlessUpload(
+        app.port,
+        piece,
+        MAX_FILE_ATTACHMENT_BYTES / piece.length + 1,
+      ),
     ).toMatchObject({ status: 413, connection: 'close' });
     // Image bodies are accepted on this route only.
     expect(
