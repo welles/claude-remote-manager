@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   Param,
+  PayloadTooLargeException,
   Post,
   Req,
   Res,
@@ -48,7 +49,10 @@ export class AttachmentsController {
    */
   @Post()
   @HttpCode(201)
-  async upload(@Req() request: Request): Promise<AttachmentDto> {
+  async upload(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<AttachmentDto> {
     const mediaType = (value: unknown) =>
       (typeof value === 'string' ? value : '')
         .split(';')[0]
@@ -73,11 +77,22 @@ export class AttachmentsController {
     }
     // Not destroyed when the store stops reading (too large): the answer
     // still has to go out on the same connection.
-    return this.store.create(
-      request.iterator({ destroyOnReturn: false }),
-      type,
-      name,
-    );
+    try {
+      return await this.store.create(
+        request.iterator({ destroyOnReturn: false }),
+        type,
+        name,
+      );
+    } catch (error) {
+      if (error instanceof PayloadTooLargeException) {
+        // The rest of the body is not read: no further request can follow.
+        response.setHeader('Connection', 'close');
+      } else if (request.destroyed && !request.complete) {
+        // Cancelled by the user or cut off: no error of the server.
+        throw new BadRequestException('The upload was aborted');
+      }
+      throw error;
+    }
   }
 
   @Get(':id')

@@ -220,7 +220,10 @@ export class MessageComposer {
 
   constructor() {
     // Not lost to a reload by the app (a new version).
-    inject(UnsavedWork).register(() => this.hasContent(), inject(DestroyRef));
+    const destroyRef = inject(DestroyRef);
+    inject(UnsavedWork).register(() => this.hasContent(), destroyRef);
+    // Uploads still running are of no use once the input is gone.
+    destroyRef.onDestroy(() => this.images.clear());
     this.queries
       .pipe(
         debounceTime(120),
