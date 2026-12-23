@@ -69,11 +69,18 @@ export function appCsp(previews: PreviewConfig | null): string {
 export const MAX_BODY_SIZE = '1mb';
 
 /**
+ * How long a request may take to arrive. Node's default of 5 minutes would
+ * cut off a large attachment sent over a slow (mobile) connection.
+ */
+export const REQUEST_TIMEOUT_MS = 60 * 60_000;
+
+/**
  * Settings shared by the server and tests. The app must be created with
  * `bodyParser: false`: only JSON bodies are parsed (see RequestPolicy).
  */
 export function configureApp(app: NestExpressApplication): void {
   const config = app.get<AppConfig>(APP_CONFIG);
+  app.getHttpServer().requestTimeout = REQUEST_TIMEOUT_MS;
   // In front of everything: preview host names go to the dev servers and
   // never reach the app; the app's host names never reach a preview.
   if (config.previews) {

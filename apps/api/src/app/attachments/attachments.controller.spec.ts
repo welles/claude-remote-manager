@@ -139,6 +139,15 @@ describe('AttachmentsController', () => {
         })
       ).status,
     ).toBe(413);
+    // Without a declared length: counted while it arrives.
+    expect(
+      (
+        await upload(app.port, Buffer.alloc(MAX_FILE_ATTACHMENT_BYTES + 1), {
+          'content-type': 'application/octet-stream',
+          'transfer-encoding': 'chunked',
+        })
+      ).status,
+    ).toBe(413);
     // Image bodies are accepted on this route only.
     expect(
       (

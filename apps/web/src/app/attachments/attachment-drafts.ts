@@ -9,6 +9,7 @@ import {
   type AttachmentKind,
   type ImageAttachmentType,
 } from '@claude-remote-manager/shared-types';
+import type { Subscription } from 'rxjs';
 import { errorMessage } from '../repositories/repositories-api';
 import { attachmentUrl, type AttachmentsApi } from './attachments-api';
 
@@ -89,6 +90,9 @@ export class AttachmentDrafts {
   /** Why files were not added (size, count). */
   readonly notice = signal<string | null>(null);
 
+  /** Uploads by draft key, to stop one that is removed. */
+  private readonly uploads = new Map<number, Subscription>();
+
   constructor(private readonly api: AttachmentsApi) {}
 
   add(files: File[]): void {
@@ -106,7 +110,7 @@ export class AttachmentDrafts {
       }
       if (file.size > MAX_FILE_ATTACHMENT_BYTES) {
         problems.push(
-          `${file.name || 'The file'} is larger than ${MAX_FILE_ATTACHMENT_BYTES / 1024 / 1024} MB.`,
+          `${file.name || 'The file'} is larger than ${MAX_FILE_ATTACHMENT_BYTES / 1000 / 1000} MB.`,
         );
         continue;
       }
@@ -115,7 +119,10 @@ export class AttachmentDrafts {
     this.notice.set(problems.length > 0 ? problems.join(' ') : null);
   }
 
+  /** Removes a draft; an upload still running is stopped. */
   remove(key: number): void {
+    this.uploads.get(key)?.unsubscribe();
+    this.uploads.delete(key);
     const image = this.images().find((entry) => entry.key === key);
     if (image?.preview?.startsWith('blob:')) {
       URL.revokeObjectURL(image.preview);
@@ -144,6 +151,10 @@ export class AttachmentDrafts {
   }
 
   clear(): void {
+    for (const upload of this.uploads.values()) {
+      upload.unsubscribe();
+    }
+    this.uploads.clear();
     for (const image of this.images()) {
       if (image.preview?.startsWith('blob:')) {
         URL.revokeObjectURL(image.preview);
@@ -175,7 +186,7 @@ export class AttachmentDrafts {
           entry.key === key ? { ...entry, ...patch } : entry,
         ),
       );
-    this.api.upload(file, file.name || null, image).subscribe({
+    const upload = this.api.upload(file, file.name || null, image).subscribe({
       next: (attachment) => {
         // The server decides: an image whose content is none is a file.
         const preview = this.images().find(
@@ -201,5 +212,7 @@ export class AttachmentDrafts {
           error: errorMessage(error, 'The upload failed.'),
         }),
     });
+    this.uploads.set(key, upload);
+    upload.add(() => this.uploads.delete(key));
   }
 }

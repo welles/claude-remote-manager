@@ -1,5 +1,8 @@
 import type { ImageAttachmentType } from '@claude-remote-manager/shared-types';
 
+/** How many first bytes {@link sniffImageType} needs. */
+export const IMAGE_HEAD_BYTES = 12;
+
 /**
  * The image type of a file from its first bytes (magic numbers), or `null`
  * when it is none of the types Claude accepts.

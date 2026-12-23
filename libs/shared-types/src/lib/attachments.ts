@@ -23,8 +23,12 @@ export type ImageAttachmentType = (typeof IMAGE_ATTACHMENT_TYPES)[number];
  */
 export const MAX_IMAGE_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
-/** Largest attached file (bytes). */
-export const MAX_FILE_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+/**
+ * Largest attached file (bytes): 100 MB, decimal on purpose. Cloudflare
+ * refuses request bodies above 100 MB (Free and Pro plans) before they
+ * reach the app.
+ */
+export const MAX_FILE_ATTACHMENT_BYTES = 100 * 1000 * 1000;
 
 /** Most attachments (images and files) per message. */
 export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
