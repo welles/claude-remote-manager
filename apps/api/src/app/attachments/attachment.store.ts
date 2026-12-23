@@ -16,6 +16,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  PayloadTooLargeException,
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
@@ -31,7 +32,7 @@ import {
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import { DATABASE, type AppDatabase } from '../db/database';
 import { attachments, sessions, type AttachmentRow } from '../db/schema';
-import { sniffImageType } from './image-type';
+import { IMAGE_HEAD_BYTES, sniffImageType } from './image-type';
 
 /** Uploads no message took are removed after this long. */
 export const UNCLAIMED_TTL_MS = 24 * 60 * 60_000;
@@ -89,6 +90,8 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
   private readonly sessionsDir: string;
   /** Removals of a message's copies still running, by directory. */
   private readonly removals = new Map<string, Promise<void>>();
+  /** Uploads being written: files without a row yet. */
+  private readonly uploading = new Set<string>();
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -112,53 +115,71 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Refuses a file larger than {@link MAX_FILE_ATTACHMENT_BYTES}. */
+  checkSize(size: number): void {
+    if (size > MAX_FILE_ATTACHMENT_BYTES) {
+      throw new PayloadTooLargeException(
+        `The file is larger than ${MAX_FILE_ATTACHMENT_BYTES / 1000 / 1000} MB`,
+      );
+    }
+  }
+
   /**
-   * Stores an upload (not yet part of a message). An image of a type
+   * Stores an upload (not yet part of a message), written to disk as it
+   * arrives: it is never held in memory as a whole. An image of a type
    * Claude accepts, by its content, and of at most
    * {@link MAX_IMAGE_ATTACHMENT_BYTES} is an image; anything else a file.
    * `declaredType`: the type the browser gave (a file's `X-Media-Type`).
    */
   async create(
-    data: Buffer,
+    data: Buffer | AsyncIterable<Buffer>,
     declaredType: string,
     name: string | null,
   ): Promise<AttachmentDto> {
-    if (data.length === 0) {
-      throw new BadRequestException('The file is empty');
-    }
-    if (data.length > MAX_FILE_ATTACHMENT_BYTES) {
-      throw new BadRequestException(
-        `The file is larger than ${MAX_FILE_ATTACHMENT_BYTES / 1024 / 1024} MB`,
-      );
-    }
-    const image =
-      data.length <= MAX_IMAGE_ATTACHMENT_BYTES ? sniffImageType(data) : null;
-    const kind: AttachmentKind = image ? 'image' : 'file';
-    // A file's type is only shown (and named to the engine); it is served
-    // as a download whatever it says.
-    const mediaType =
-      image ?? (MEDIA_TYPE.test(declaredType) ? declaredType : FALLBACK_TYPE);
     const id = randomUUID();
-    // The row first: the sweep removes files without a row.
-    const row = this.db
-      .insert(attachments)
-      .values({
-        id,
-        name: cleanName(name),
-        mediaType,
-        size: data.length,
-        kind,
-      })
-      .returning()
-      .get();
+    let size = 0;
+    let head = Buffer.alloc(0);
+    const checkSize = (total: number) => this.checkSize(total);
+    async function* checked(): AsyncGenerator<Buffer> {
+      for await (const chunk of Buffer.isBuffer(data) ? [data] : data) {
+        size += chunk.length;
+        checkSize(size);
+        if (head.length < IMAGE_HEAD_BYTES) {
+          head = Buffer.concat([
+            head,
+            chunk.subarray(0, IMAGE_HEAD_BYTES - head.length),
+          ]);
+        }
+        yield chunk;
+      }
+    }
+    // Until the row exists, this keeps the sweep off the file.
+    this.uploading.add(id);
     try {
       await mkdir(this.dir, { recursive: true, mode: 0o700 });
-      await writeFile(this.path(id), data, { mode: 0o600, flag: 'wx' });
+      await writeFile(this.path(id), checked(), { mode: 0o600, flag: 'wx' });
+      if (size === 0) {
+        throw new BadRequestException('The file is empty');
+      }
+      const image =
+        size <= MAX_IMAGE_ATTACHMENT_BYTES ? sniffImageType(head) : null;
+      const kind: AttachmentKind = image ? 'image' : 'file';
+      // A file's type is only shown (and named to the engine); it is served
+      // as a download whatever it says.
+      const mediaType =
+        image ?? (MEDIA_TYPE.test(declaredType) ? declaredType : FALLBACK_TYPE);
+      const row = this.db
+        .insert(attachments)
+        .values({ id, name: cleanName(name), mediaType, size, kind })
+        .returning()
+        .get();
+      return toDto(row);
     } catch (error) {
-      this.db.delete(attachments).where(eq(attachments.id, id)).run();
+      await rm(this.path(id), { force: true });
       throw error;
+    } finally {
+      this.uploading.delete(id);
     }
-    return toDto(row);
   }
 
   /** Checks that uploads exist and no message took them yet. */
@@ -411,15 +432,17 @@ export class AttachmentStore implements OnModuleInit, OnModuleDestroy {
           ),
         )
         .run();
-      // Files first: a file listed here has its row already.
+      // Files first: a file listed here has its row already, or is still
+      // being uploaded.
       const files = await readdir(this.dir);
-      const known = new Set(
-        this.db
+      const known = new Set([
+        ...this.uploading,
+        ...this.db
           .select({ id: attachments.id })
           .from(attachments)
           .all()
           .map((row) => row.id),
-      );
+      ]);
       for (const name of files) {
         if (!known.has(name)) {
           await rm(join(this.dir, name), { force: true });

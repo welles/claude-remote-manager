@@ -79,6 +79,15 @@ describe('MessageComposer', () => {
     expect(element.querySelector('[data-testid="draft-image"]')).toBeNull();
   });
 
+  it('stops the upload of a file removed while it runs', async () => {
+    await paste(png('a.png'));
+    const upload = http.expectOne('/api/attachments');
+    button('remove-image').click();
+    await fixture.whenStable();
+    expect(upload.cancelled).toBe(true);
+    expect(element.querySelector('[data-testid="draft-image"]')).toBeNull();
+  });
+
   it('lets images be removed and attaches other files as files', async () => {
     await paste(png('a.png'), png('b.png'));
     const [first, second] = http.match('/api/attachments');
@@ -100,7 +109,7 @@ describe('MessageComposer', () => {
       type: 'application/vnd.ms-excel',
     });
     const huge = new File(['x'], 'huge.zip', { type: 'application/zip' });
-    Object.defineProperty(huge, 'size', { value: 26 * 1024 * 1024 });
+    Object.defineProperty(huge, 'size', { value: 100_000_001 });
     Object.defineProperty(picker, 'files', {
       value: [sheet, huge],
       configurable: true,
@@ -109,7 +118,7 @@ describe('MessageComposer', () => {
     await fixture.whenStable();
     expect(
       element.querySelector('[data-testid="image-notice"]')?.textContent,
-    ).toContain('huge.zip is larger than 25 MB');
+    ).toContain('huge.zip is larger than 100 MB');
     const upload = http.expectOne('/api/attachments');
     // As a file: a body type no cross-site form can send, its own type aside.
     expect(upload.request.headers.get('Content-Type')).toBe(

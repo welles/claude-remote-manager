@@ -5,7 +5,6 @@ import {
   Get,
   HttpCode,
   Param,
-  PayloadTooLargeException,
   Post,
   Req,
   Res,
@@ -13,7 +12,6 @@ import {
 import type { Request, Response } from 'express';
 import {
   FILE_UPLOAD_CONTENT_TYPE,
-  MAX_FILE_ATTACHMENT_BYTES,
   type AttachmentDto,
 } from '@claude-remote-manager/shared-types';
 import { contentDisposition } from '../shown-files/shown-file-headers';
@@ -31,35 +29,6 @@ export const CONTENT_SECURITY_HEADERS: Record<string, string> = {
   'Cross-Origin-Resource-Policy': 'same-origin',
   'Cache-Control': 'private, max-age=31536000, immutable',
 };
-
-/** Reads a raw request body, refusing more than `limit` bytes. */
-export function readBody(request: Request, limit: number): Promise<Buffer> {
-  const length = Number(request.headers['content-length']);
-  if (Number.isFinite(length) && length > limit) {
-    return Promise.reject(
-      new PayloadTooLargeException(`The body is larger than ${limit} bytes`),
-    );
-  }
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    request.on('data', (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > limit) {
-        request.pause();
-        reject(
-          new PayloadTooLargeException(
-            `The body is larger than ${limit} bytes`,
-          ),
-        );
-        return;
-      }
-      chunks.push(chunk);
-    });
-    request.on('end', () => resolve(Buffer.concat(chunks)));
-    request.on('error', reject);
-  });
-}
 
 /**
  * Images and files for user messages. Uploads are the API's only non-JSON
@@ -89,7 +58,6 @@ export class AttachmentsController {
     if (type === FILE_UPLOAD_CONTENT_TYPE) {
       type = mediaType(request.headers['x-media-type']) || type;
     }
-    const body = await readBody(request, MAX_FILE_ATTACHMENT_BYTES);
     let name: string | null = null;
     const header = request.headers['x-file-name'];
     if (typeof header === 'string' && header) {
@@ -99,7 +67,17 @@ export class AttachmentsController {
         throw new BadRequestException('X-File-Name must be URL-encoded');
       }
     }
-    return this.store.create(body, type, name);
+    const length = Number(request.headers['content-length']);
+    if (Number.isFinite(length)) {
+      this.store.checkSize(length);
+    }
+    // Not destroyed when the store stops reading (too large): the answer
+    // still has to go out on the same connection.
+    return this.store.create(
+      request.iterator({ destroyOnReturn: false }),
+      type,
+      name,
+    );
   }
 
   @Get(':id')

@@ -106,11 +106,37 @@ describe('AttachmentStore', () => {
       [
         Buffer.alloc(MAX_FILE_ATTACHMENT_BYTES + 1),
         'text/csv',
-        'larger than 25 MB',
+        'larger than 100 MB',
       ],
     ] as const) {
       await expect(store.create(data, type, null)).rejects.toThrow(message);
     }
+    expect(files()).toEqual([attachment.id]);
+  });
+
+  it('writes an upload as it arrives, safe from the sweep, and drops a broken one', async () => {
+    const image = pngImage();
+    async function* pieces() {
+      yield image.subarray(0, 5);
+      // The file is there, its row is not.
+      while (files().length === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      await store.sweep();
+      yield image.subarray(5);
+    }
+    const attachment = await store.create(pieces(), 'image/png', 'a.png');
+    expect(attachment).toMatchObject({ kind: 'image', size: image.length });
+    expect(files()).toEqual([attachment.id]);
+    expect(readFileSync(store.content(attachment.id).path)).toEqual(image);
+
+    async function* broken() {
+      yield Buffer.from('half');
+      throw new Error('aborted');
+    }
+    await expect(store.create(broken(), 'text/csv', null)).rejects.toThrow(
+      'aborted',
+    );
     expect(files()).toEqual([attachment.id]);
   });
 

@@ -608,7 +608,8 @@ the limits and the app badge load afresh.
   their GitHub references as chips in place.
 - Attachments: images and other files pasted, dropped or picked in the input (or the
   new-session form, or shared to the installed app), each uploaded right away
-  (`POST /api/attachments`, body = the file, at most 25 MB, at most 10 per message) into
+  (`POST /api/attachments`, body = the file, at most 100 MB (Cloudflare's limit
+  for a request on the Free and Pro plans), at most 10 per message), written as it arrives into
   `FILES_DIR/attachments` (`0600`, API user only), and named by the message (`attachmentIds`
   on `message.send`, `POST /api/sessions/:id/messages` and `POST /api/sessions`, also with an
   empty text). A PNG, JPEG, GIF or WebP (checked by content) of at most 5 MB is an **image**: it

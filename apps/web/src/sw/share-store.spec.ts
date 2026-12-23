@@ -44,7 +44,7 @@ describe('share target', () => {
     // Empty (e.g. a folder) or larger than an attachment may be: left out.
     form.append('images', new File([], 'folder'));
     const huge = new File(['x'], 'huge.zip');
-    Object.defineProperty(huge, 'size', { value: 26 * 1024 * 1024 });
+    Object.defineProperty(huge, 'size', { value: 100_000_001 });
     form.append('images', huge);
     const content = readShareForm(form);
     expect(content.title).toBe('Bug report');
