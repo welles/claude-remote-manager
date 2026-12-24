@@ -199,6 +199,24 @@ describe('DeleteSessionsDialog', () => {
     ]);
   });
 
+  it('shows a deletion that still runs after coming back, and closes with it', async () => {
+    const first = await open('a', 'b');
+    flushPreview('a');
+    flushPreview('b');
+    await first.settle();
+    await first.click('delete-sessions-confirm');
+    first.fixture.destroy();
+    const second = await open('a', 'b'); // reads nothing, starts nothing
+    expect(words(second.find('delete-sessions-progress'))).toContain('1 of 2');
+    await second.click('delete-sessions-stop');
+    expectDelete('a').flush(null);
+    await second.settle();
+    http.expectNone('/api/sessions/b/delete');
+    expect(second.find('delete-sessions-progress')).toBeNull();
+    expect(second.host.finished).toBe(1);
+    expect(TestBed.inject(Toasts).all()).toHaveLength(1);
+  });
+
   it('goes on after the page was left', async () => {
     const view = await open('a', 'b');
     flushPreview('a');

@@ -358,7 +358,11 @@ describe('repositories REST API', () => {
       const elsewhere = `${project.localPath}-moved`;
       await rename(project.localPath, elsewhere);
       await symlink(elsewhere, project.localPath);
-      expect((await remove(project.id)).status).toBe(500);
+      const refused = await remove(project.id);
+      expect(refused.status).toBe(409);
+      expect(refused.json<{ message: string }>().message).toContain(
+        'symbolic link',
+      );
       expect(existsSync(join(elsewhere, 'HEAD'))).toBe(true);
       expect((await get(`/api/repositories/${project.id}`)).status).toBe(200);
     });
