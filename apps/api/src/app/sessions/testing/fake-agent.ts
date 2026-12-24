@@ -36,6 +36,7 @@ import {
 } from '../../agent/claude-events';
 import { translateMessages } from '../../agent/sdk-agent-runner';
 import type { TranscriptReader } from '../../agent/transcript-reader';
+import type { SecretMasker } from '../../secrets/secret-masker';
 import type { SessionPermissionMode } from '@claude-remote-manager/shared-types';
 
 /**
@@ -140,9 +141,7 @@ export class FakeRun implements AgentRun {
   /** The mode the next switches answer as in effect; `null`: none named. */
   effectiveMode: string | null = null;
 
-  async setPermissionMode(
-    mode: SessionPermissionMode,
-  ): Promise<string | null> {
+  async setPermissionMode(mode: SessionPermissionMode): Promise<string | null> {
     this.takeFailure();
     this.switches.push({ permissionMode: mode });
     return this.effectiveMode;
@@ -312,6 +311,22 @@ export class FakeTranscriptReader implements TranscriptReader {
     return (await this.exists(sdkSessionId))
       ? `${this.transcripts.get(sdkSessionId)?.length ?? 0}@${this.version}`
       : null;
+  }
+
+  /** Makes `scrub` fail, like a transcript that cannot be written. */
+  scrubFailing = false;
+  /** Runs while a transcript is scrubbed. */
+  onScrub: () => void | Promise<void> = () => undefined;
+
+  async scrub(sdkSessionId: string, mask: SecretMasker): Promise<void> {
+    await this.onScrub();
+    if (this.scrubFailing) {
+      throw new Error('read-only file system');
+    }
+    const messages = this.transcripts.get(sdkSessionId);
+    if (messages) {
+      this.transcripts.set(sdkSessionId, mask(messages));
+    }
   }
 
   /** Makes `read` fail, like an unreadable transcript. */

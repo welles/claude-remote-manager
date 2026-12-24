@@ -855,9 +855,19 @@ other secrets: values of at least 6 characters (for multi-line values the values
 stored, sent or indexed (also `lastError`, titles set by Claude, streamed text, which is held
 back until it cannot be part of a secret), and when an older conversation is loaded from the
 transcript. Claude can still read the file and print the value; diffs, the file browser and
-shown files are not masked. A secret cannot be deleted while any session that received it
-exists, archived ones included (their history may hold the value, masked only while the secret
-exists).
+shown files are not masked.
+
+A secret cannot be deleted while a session that received it is not archived (409). For archived
+ones the value is first replaced by `***` for good, as nothing masks it afterwards: in the engine's
+files (Claude Code: `projects/*/<id>.jsonl` and `<id>/` with subagents and long tool results;
+Codex: the thread's rollouts, also `.zst`) and in what the app stores (events, search index, title,
+last error, message contexts). The session's other secrets are replaced there too, as one may
+contain another; a session unarchived later goes on with the masked transcript. Files are replaced
+atomically; thinking that contained a value is emptied, as it is signed. If a session cannot be
+rewritten, the secret stays (409) and masks as before. Not changed are the places that are not
+masked anyway (clones, Claude Code's `file-history`, shown files, attachments), values shorter
+than 6 characters, earlier values of a secret that was replaced, and Codex's own databases (thread
+title, first message).
 
 #### Secrets of a session
 

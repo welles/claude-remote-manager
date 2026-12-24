@@ -1,13 +1,4 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  HttpCode,
-  Param,
-  Post,
-  Put,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put } from '@nestjs/common';
 import type {
   SaveSecretRequest,
   SecretDto,
@@ -15,7 +6,10 @@ import type {
 } from '@claude-remote-manager/shared-types';
 import { SecretsService } from './secrets.service';
 
-/** Secrets; values are write-only (see the service). */
+/**
+ * Secrets; values are write-only (see the service). Deleting is in
+ * `SecretRemovalController`, as it changes sessions.
+ */
 @Controller('secrets')
 export class SecretsController {
   constructor(private readonly secrets: SecretsService) {}
@@ -42,11 +36,5 @@ export class SecretsController {
     @Body() request: SaveSecretRequest,
   ): SecretDto {
     return this.secrets.update(id, request);
-  }
-
-  @Delete(':id')
-  @HttpCode(204)
-  remove(@Param('id') id: string): void {
-    this.secrets.remove(id);
   }
 }

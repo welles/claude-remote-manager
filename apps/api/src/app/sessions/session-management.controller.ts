@@ -47,7 +47,7 @@ export class SessionManagementController {
 
   @Post('unarchive')
   @HttpCode(200)
-  unarchive(@Param('id') id: string): SessionDto {
+  unarchive(@Param('id') id: string): Promise<SessionDto> {
     return this.management.unarchive(id);
   }
 

@@ -47,6 +47,14 @@ export interface SecretSummary {
   description: string | null;
 }
 
+/** A secret to delete and the archived sessions that received it. */
+export interface SecretRemovalPlan {
+  id: string;
+  /** When the secret was last changed (ms). */
+  updatedAt: number;
+  sessionIds: string[];
+}
+
 /**
  * Secrets: CRUD for the UI (values never leave the server), what sessions
  * received (grants), the values for `read_secret`, the secrets of single
@@ -153,25 +161,50 @@ export class SecretsService {
   }
 
   /**
-   * Deletes a secret no session received, archived ones included: their
-   * history may hold the value, which is masked only while the secret
-   * exists.
+   * What deleting a secret needs first: its value removed from the history
+   * of these sessions (all archived), where only the stored secret hides
+   * it. 409 while a session that is not archived received it.
    */
-  remove(id: string): void {
-    this.requireRow(id);
+  planRemoval(id: string): SecretRemovalPlan {
+    const row = this.requireRow(id);
     const users = this.sessionsOf(id);
-    if (users.length > 0) {
-      const names = users
-        .map(
-          (session) =>
-            `"${session.title ?? session.id}"${session.archived ? ' (archived)' : ''}`,
-        )
+    const active = users.filter((session) => !session.archived);
+    if (active.length > 0) {
+      const names = active
+        .map((session) => `"${session.title ?? session.id}"`)
         .join(', ');
       throw new ConflictException(
-        `The secret was given to ${users.length === 1 ? 'the session' : 'the sessions'} ${names}; delete ${users.length === 1 ? 'it' : 'them'} first (their history may hold the value, masked only while the secret exists)`,
+        `The secret was given to ${active.length === 1 ? 'the session' : 'the sessions'} ${names}; archive or delete ${active.length === 1 ? 'it' : 'them'} first`,
       );
     }
-    this.db.delete(secrets).where(eq(secrets.id, id)).run();
+    return {
+      id,
+      updatedAt: row.updatedAt.getTime(),
+      sessionIds: users.map((session) => session.id),
+    };
+  }
+
+  /**
+   * Deletes a secret whose value was removed from the sessions of the plan;
+   * 409 if another session received it or its value changed meanwhile.
+   */
+  remove(plan: SecretRemovalPlan): void {
+    const now = this.planRemoval(plan.id);
+    if (
+      now.updatedAt !== plan.updatedAt ||
+      now.sessionIds.some((id) => !plan.sessionIds.includes(id))
+    ) {
+      throw new ConflictException(
+        'The secret changed or was used meanwhile; try again',
+      );
+    }
+    this.db.transaction((tx) => {
+      tx.delete(sessionSecrets)
+        .where(eq(sessionSecrets.secretId, plan.id))
+        .run();
+      tx.delete(secrets).where(eq(secrets.id, plan.id)).run();
+    });
+    this.maskers.clear();
   }
 
   /** Stores the value of a session's own secret as an app-wide one too. */
@@ -289,6 +322,28 @@ export class SecretsService {
     if (cached?.key === key) {
       return cached.masker;
     }
+    const masker = secretMasker(this.stringsToMask(sessionId));
+    this.maskers.set(sessionId, { key, masker });
+    return masker;
+  }
+
+  /**
+   * Like {@link masker}, for rewriting what is stored of a session: also
+   * finds values inside JSON kept as a string (Codex's tool arguments),
+   * where quotes, backslashes and line breaks are escaped, up to twice.
+   */
+  scrubber(sessionId: string): SecretMasker {
+    const escaped = (text: string) => JSON.stringify(text).slice(1, -1);
+    return secretMasker(
+      this.stringsToMask(sessionId).flatMap((text) => [
+        text,
+        escaped(text),
+        escaped(escaped(text)),
+      ]),
+    );
+  }
+
+  private stringsToMask(sessionId: string): string[] {
     const values = this.db
       .select()
       .from(sessionSecrets)
@@ -299,11 +354,7 @@ export class SecretsService {
         kind: 'variable' as const,
         value: this.value(row.secrets),
       }));
-    const masker = secretMasker(
-      maskedStrings([...values, ...this.own.maskedValues(sessionId)]),
-    );
-    this.maskers.set(sessionId, { key, masker });
-    return masker;
+    return maskedStrings([...values, ...this.own.maskedValues(sessionId)]);
   }
 
   private parse(

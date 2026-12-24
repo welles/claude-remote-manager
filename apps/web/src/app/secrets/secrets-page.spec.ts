@@ -149,32 +149,54 @@ describe('SecretsPage', () => {
     http.expectOne('/api/secrets').flush({ secrets: [secret()] });
   });
 
+  const deleteDialog = () =>
+    document.querySelector('[data-testid="secret-delete-dialog"]');
+  const confirmButton = () =>
+    document.querySelector(
+      '[data-testid="secret-delete-confirm"]',
+    ) as HTMLButtonElement;
+
   it('names the sessions that block deleting', async () => {
+    const { fixture, element } = await render([
+      secret({
+        sessions: [
+          { id: 'x', title: 'One', archived: false },
+          { id: 'y', title: 'Two', archived: true },
+        ],
+      }),
+    ]);
+    click(element, 'secret-delete');
+    await settle(fixture);
+    expect(deleteDialog()?.textContent).toContain('One');
+    expect(deleteDialog()?.textContent).not.toContain('Two');
+    expect(confirmButton().disabled).toBe(true);
+  });
+
+  it('deletes a secret only archived sessions received', async () => {
     const { fixture, element } = await render([
       secret({ sessions: [{ id: 'x', title: 'One', archived: true }] }),
     ]);
     click(element, 'secret-delete');
     await settle(fixture);
-    const dialog = document.querySelector(
-      '[data-testid="secret-delete-dialog"]',
-    );
-    expect(dialog?.textContent).toContain('One');
-    expect(dialog?.textContent).toContain('(archived)');
-    (
-      document.querySelector(
-        '[data-testid="secret-delete-confirm"]',
-      ) as HTMLElement
-    ).click();
+    expect(deleteDialog()?.textContent).toContain('An archived session');
+    expect(confirmButton().disabled).toBe(false);
+    confirmButton().click();
     http
       .expectOne({ method: 'DELETE', url: '/api/secrets/s1' })
       .flush(
-        { message: 'The secret was given to the session "One"' },
+        { message: 'The secret was kept: read-only' },
         { status: 409, statusText: 'Conflict' },
       );
     await settle(fixture);
     expect(
       document.querySelector('[data-testid="secret-delete-error"]')
         ?.textContent,
-    ).toContain('given to the session');
+    ).toContain('The secret was kept');
+    confirmButton().click();
+    http
+      .expectOne({ method: 'DELETE', url: '/api/secrets/s1' })
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await settle(fixture);
+    expect(element.querySelector('[data-testid="secret"]')).toBeNull();
   });
 });

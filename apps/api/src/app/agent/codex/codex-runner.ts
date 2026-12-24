@@ -10,6 +10,8 @@ import {
   type SessionPermissionMode,
 } from '@claude-remote-manager/shared-types';
 import type { ProcessLauncher } from '../../common/process-isolation';
+import type { SecretMasker } from '../../secrets/secret-masker';
+import { conversationFiles, scrubFile } from '../transcript-scrubber';
 import {
   AgentReviewRefused,
   type AgentAccount,
@@ -891,6 +893,25 @@ export class CodexTranscriptReader implements TranscriptReader {
       threadId,
     ]);
     forgetRollouts(threadId);
+  }
+
+  /**
+   * The thread's rollouts. Codex's databases (the thread's title and first
+   * message for its own lists) are not changed.
+   */
+  async scrub(threadId: string, mask: SecretMasker): Promise<void> {
+    for (const area of ['sessions', 'archived_sessions']) {
+      const files = await conversationFiles(
+        join(this.baseHome, area),
+        3,
+        (path) =>
+          path.endsWith(`-${threadId}.jsonl`) ||
+          path.endsWith(`-${threadId}.jsonl.zst`),
+      );
+      for (const file of files) {
+        await scrubFile(file, mask);
+      }
+    }
   }
 
   read(threadId: string): Promise<AgentHistoryEntry[]> {

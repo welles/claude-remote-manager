@@ -243,17 +243,61 @@ export class SessionManagementService {
   }
 
   /** Shows an archived session in the default list again. */
-  unarchive(sessionId: string): SessionDto {
-    const record = this.require(sessionId);
-    if (!record.archivedAt) {
-      return this.sessions.get(sessionId);
-    }
-    this.sessions.recordEvent(sessionId, {
-      type: 'notice',
-      level: 'info',
-      text: 'The session was unarchived.',
+  unarchive(sessionId: string): Promise<SessionDto> {
+    return this.locks.run(sessionId, async () => {
+      const record = this.require(sessionId);
+      if (!record.archivedAt) {
+        return this.sessions.get(sessionId);
+      }
+      this.sessions.recordEvent(sessionId, {
+        type: 'notice',
+        level: 'info',
+        text: 'The session was unarchived.',
+      });
+      return this.sessions.setArchived(sessionId, null);
     });
-    return this.sessions.setArchived(sessionId, null);
+  }
+
+  // --- Secrets -------------------------------------------------------------
+
+  /**
+   * Deletes an app-wide secret. The sessions that received it must all be
+   * archived; its value is removed from their transcripts and from what the
+   * app stores of them first (with the other secrets of those sessions,
+   * which may contain it), as nothing masks it afterwards. If that fails
+   * for one, the secret stays and masks as before.
+   */
+  async deleteSecret(secretId: string): Promise<void> {
+    const store = this.secrets;
+    if (!store) {
+      throw new NotFoundException(`Secret ${secretId} not found`);
+    }
+    const { sessionIds } = store.planRemoval(secretId);
+    // Held to the end, so none is unarchived in between.
+    await this.withLocks([...sessionIds].sort(), async () => {
+      const plan = store.planRemoval(secretId);
+      for (const sessionId of plan.sessionIds) {
+        try {
+          await this.sessions.scrubSecrets(
+            sessionId,
+            store.scrubber(sessionId),
+          );
+        } catch (error) {
+          throw new ConflictException(
+            `The secret was kept: its value could not be removed from the session "${this.records.get(sessionId)?.title ?? sessionId}" (${errorText(error)})`,
+          );
+        }
+      }
+      store.remove(plan);
+    });
+  }
+
+  /** Runs a task with the locks of several sessions (sorted, so no deadlock). */
+  private withLocks<T>(ids: string[], task: () => Promise<T>): Promise<T> {
+    const [first, ...rest] = ids;
+    return first === undefined
+      ? task()
+      : this.locks.run(first, () => this.withLocks(rest, task));
   }
 
   // --- Delete --------------------------------------------------------------

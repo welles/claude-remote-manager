@@ -205,7 +205,7 @@ describe('secrets in sessions', () => {
     ).toHaveLength(1);
   });
 
-  it('keeps a secret a session received until the session is deleted', async () => {
+  it('keeps a secret a session received until it is archived or deleted', async () => {
     const secret = harness.secrets.create({ name: 'API_TOKEN', value: SECRET });
     const { session, read } = await started();
     harness.approver.autoAnswer = { decision: 'allow', scope: 'once' };
@@ -214,11 +214,12 @@ describe('secrets in sessions', () => {
     expect(harness.secrets.get(secret.id).sessions).toEqual([
       { id: session.id, title: 'Work', archived: false },
     ]);
-    expect(() => harness.secrets.remove(secret.id)).toThrow(/Work/);
+    const plan = { id: secret.id, updatedAt: 0, sessionIds: [session.id] };
+    expect(() => harness.secrets.remove(plan)).toThrow(/Work/);
     await harness.service.end(session.id);
     harness.sessions.delete(session.id);
     harness.service.forget(session.id);
-    harness.secrets.remove(secret.id);
+    harness.secrets.remove(harness.secrets.planRemoval(secret.id));
     expect(harness.secrets.list()).toEqual([]);
   });
 
