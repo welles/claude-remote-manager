@@ -178,6 +178,20 @@ describe('SecretsPage', () => {
     expect(confirmButton().disabled).toBe(true);
   });
 
+  it('lets the server decide when the sessions cannot be read again', async () => {
+    const { fixture, element } = await render([
+      secret({ sessions: [{ id: 'x', title: 'One', archived: false }] }),
+    ]);
+    click(element, 'secret-delete');
+    await settle(fixture);
+    expect(confirmButton().disabled).toBe(true);
+    http
+      .expectOne({ method: 'GET', url: '/api/secrets/s1' })
+      .flush('', { status: 500, statusText: 'Error' });
+    await settle(fixture);
+    expect(confirmButton().disabled).toBe(false);
+  });
+
   it('deletes a secret only archived sessions received', async () => {
     const { fixture, element } = await render([
       secret({ sessions: [{ id: 'x', title: 'One', archived: true }] }),

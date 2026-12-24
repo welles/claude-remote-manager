@@ -1727,10 +1727,12 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       );
     }
     // Claude Code uses the app's ID until it names another one.
-    const ids =
-      record.engine === 'claude-code'
-        ? [record.id, record.sdkSessionId]
-        : [record.sdkSessionId];
+    const ids = [
+      ...(record.engine === 'claude-code' ? [record.id] : []),
+      record.sdkSessionId,
+      // Earlier ones, whose transcripts are still there.
+      ...this.usage.engineSessionIds(sessionId),
+    ];
     await this.historyGate.run(sessionId, async () => {
       for (const id of new Set(ids)) {
         if (id) {
