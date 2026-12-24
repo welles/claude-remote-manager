@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, stat } from 'node:fs/promises';
+import { mkdir, readdir, rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   BadGatewayException,
@@ -7,7 +7,6 @@ import {
   ConflictException,
   Inject,
   Injectable,
-  InternalServerErrorException,
   Logger,
   NotFoundException,
   type OnModuleInit,
@@ -62,6 +61,9 @@ export const MAX_SETUP_SCRIPT_LENGTH = 20_000;
 
 /** Owner of local projects (repositories without remote). */
 export const LOCAL_OWNER = 'local';
+
+/** Mirrors of deleted projects until removed: `local/.deleted-<ID>`. */
+const DELETED_PREFIX = '.deleted-';
 
 /** Subdirectories of a directory; none if it does not exist. */
 async function subdirectories(path: string): Promise<string[]> {
@@ -139,6 +141,7 @@ export class RepositoriesService implements OnModuleInit {
     if (warning) {
       this.logger.warn(warning);
     }
+    await this.finishDeletions();
   }
 
   async list(): Promise<RepositoryListResponse> {
@@ -581,22 +584,69 @@ export class RepositoriesService implements OnModuleInit {
     };
     const { localPath } = deletable();
     await this.git.withMirror(localPath, async () => {
-      // Refuses a path that is not a local project's before anything goes.
-      await this.entries.verify(localPath, LOCAL_PROJECT_RULE);
-      const record = deletable();
-      // The record first, in the same step as the check: from here on no
-      // session and no update can use the project.
-      this.repositories.delete(id);
-      try {
-        await this.entries.remove(localPath, LOCAL_PROJECT_RULE);
-      } catch (error) {
-        // Listed again, so that what is left can be seen and deleted.
-        const lastError = `Deleting the project failed: ${errorText(error)}`;
-        this.repositories.restore({ ...record, lastError });
-        throw new InternalServerErrorException(lastError);
+      // Set aside first: from the moment the record is gone, a new project
+      // may take the name and path.
+      const aside = this.asidePath(id);
+      const exists = await this.entries.verify(localPath, LOCAL_PROJECT_RULE);
+      if (exists) {
+        await rename(localPath, aside);
       }
-      this.logger.log(`Local project ${record.owner}/${record.name} deleted`);
+      try {
+        // Checked again in the same step as removing the record: after it
+        // no session and no update can use the project.
+        deletable();
+        this.repositories.delete(id);
+      } catch (error) {
+        if (exists) {
+          await rename(aside, localPath);
+        }
+        throw error;
+      }
+      this.logger.log(`Local project ${localPath} was deleted`);
+      if (exists) {
+        await this.removeAside(aside);
+      }
     });
+  }
+
+  /** Where a deleted project's mirror waits for its removal (no valid name). */
+  private asidePath(id: string): string {
+    return join(this.config.reposDir, LOCAL_OWNER, `${DELETED_PREFIX}${id}`);
+  }
+
+  /** Removes a mirror set aside; what is left goes at the next start. */
+  private async removeAside(path: string): Promise<void> {
+    await this.entries
+      .remove(path, LOCAL_PROJECT_RULE)
+      .catch((error: unknown) =>
+        this.logger.warn(
+          `Removing ${path} failed, tried again at the next start: ${errorText(error)}`,
+        ),
+      );
+  }
+
+  /**
+   * Finishes deletions the last run did not: a mirror set aside whose
+   * project still has its record goes back, the others are removed.
+   */
+  private async finishDeletions(): Promise<void> {
+    const root = join(this.config.reposDir, LOCAL_OWNER);
+    for (const name of await subdirectories(root)) {
+      if (!name.startsWith(DELETED_PREFIX)) {
+        continue;
+      }
+      const path = join(root, name);
+      const record = this.repositories.get(name.slice(DELETED_PREFIX.length));
+      if (!record) {
+        void this.removeAside(path);
+        continue;
+      }
+      await rename(path, record.localPath).catch((error: unknown) =>
+        this.logger.warn(
+          `Could not put ${path} back to ${record.localPath}: ${errorText(error)}`,
+        ),
+      );
+    }
   }
 
   /** Why the repository cannot be deleted now; `null` if it can. */

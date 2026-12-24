@@ -119,11 +119,6 @@ export class RepositoryRepository {
     this.db.delete(repositories).where(eq(repositories.id, id)).run();
   }
 
-  /** Puts back a record as it was before {@link delete}. */
-  restore(record: RepositoryRecord): void {
-    this.db.insert(repositories).values(record).run();
-  }
-
   /**
    * Sessions with a directory of the repository in any state, also removed
    * ones; newest change first.

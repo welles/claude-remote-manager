@@ -18,6 +18,8 @@ import {
   startTestApp,
   type TestApp,
 } from '../testing/test-app';
+import { WorkspaceEntries } from '../workspaces/workspace-entries';
+import { RepositoriesService } from './repositories.service';
 
 describe('repositories REST API', () => {
   let sandbox: ReturnType<typeof gitSandbox>;
@@ -309,6 +311,36 @@ describe('repositories REST API', () => {
       expect(usage.body.series.map((series) => series.label)).toEqual([
         'local/new-app',
       ]);
+    });
+
+    it('leaves the name free when removing the files fails, and removes them at the next start', async () => {
+      const project = await createProject();
+      const failing = jest
+        .spyOn(WorkspaceEntries.prototype, 'remove')
+        .mockRejectedValue(new Error('disk trouble'));
+      expect((await remove(project.id)).status).toBe(204);
+      const aside = join(
+        testApp.config.reposDir,
+        'local',
+        `.deleted-${project.id}`,
+      );
+      expect(existsSync(join(aside, 'HEAD'))).toBe(true);
+      expect(existsSync(project.localPath)).toBe(false);
+      const again = await createProject();
+      expect(again.localPath).toBe(project.localPath);
+      failing.mockRestore();
+      // Stopped before the record was removed: the mirror goes back.
+      const kept = join(
+        testApp.config.reposDir,
+        'local',
+        `.deleted-${again.id}`,
+      );
+      await rename(again.localPath, kept);
+
+      await testApp.app.get(RepositoriesService).onModuleInit();
+      await waitFor(() => !existsSync(aside));
+      expect(existsSync(join(again.localPath, 'HEAD'))).toBe(true);
+      expect(existsSync(kept)).toBe(false);
     });
 
     it('never deletes a repository with a remote', async () => {
