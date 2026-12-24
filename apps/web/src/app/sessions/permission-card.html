@@ -232,6 +232,7 @@
     </dl>
     } @if (r.pullRequestAutomation; as automation) {
     <dl class="field-list" data-testid="pull-request-automation">
+      @if (!switchesOnlyAutoclose(automation)) {
       <div>
         <dt>Pull request</dt>
         <dd>
@@ -241,8 +242,8 @@
           >@if (automation.title) { {{ automation.title }} }
         </dd>
       </div>
-      @for (name of automationSwitches; track name) { @if ((automation[name] ??
-      null) !== null) {
+      } @for (name of automationSwitches; track name) { @if ((automation[name]
+      ?? null) !== null) {
       <div>
         <dt>{{ automationLabels[name] }}</dt>
         <dd [attr.data-testid]="'automation-' + name">

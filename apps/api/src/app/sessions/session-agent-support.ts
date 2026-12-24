@@ -804,8 +804,9 @@ export class SessionAgentSupportService extends SessionAgentSupport {
         'independent review once your turn is over and repeats it after the turns that fix its ' +
         'findings (they come to you as messages; no request_review needed), until a review ' +
         'finds nothing above nit; automerge merges only then. Autoclose is a switch of the ' +
-        'whole session (whichever pull request you name): it ends the session once none of its ' +
-        'pull requests is open any more. Omitted switches stay as they are. During an Autofix ' +
+        'whole session: it ends the session once a pull request of it was merged or closed and ' +
+        'none is open any more. To switch only autoclose, omit pull_request; that works before ' +
+        'the first pull request exists, too. Omitted switches stay as they are. During an Autofix ' +
         'run switches can only be turned off.',
       inputSchema: (z) => ({
         repository: z
@@ -819,7 +820,10 @@ export class SessionAgentSupportService extends SessionAgentSupport {
           .number()
           .int()
           .positive()
-          .describe('Number of the pull request'),
+          .optional()
+          .describe(
+            'Number of the pull request; required for every switch but autoclose',
+          ),
         autofix: z.boolean().optional().describe('Turn autofix on or off'),
         automerge: z
           .boolean()
@@ -838,30 +842,44 @@ export class SessionAgentSupportService extends SessionAgentSupport {
       }),
       handler: async (input) => {
         const set = this.automation?.setAutomation;
-        if (!set) {
+        const setAutoclose = this.automation?.setAutoclose;
+        if (!set || !setAutoclose) {
           return {
             isError: true,
             text: 'The PR automation is not available on this server. Ask the user to switch it in the session view.',
           };
         }
         try {
+          const flag = (name: string) =>
+            typeof input[name] === 'boolean'
+              ? (input[name] as boolean)
+              : undefined;
+          const switches = {
+            autofix: flag('autofix'),
+            automerge: flag('automerge'),
+            reviewLoop: flag('review_loop'),
+            autoclose: flag('autoclose'),
+          };
+          if (typeof input['pull_request'] !== 'number') {
+            const { autoclose, ...ofPullRequest } = switches;
+            if (
+              autoclose === undefined ||
+              Object.values(ofPullRequest).some((value) => value !== undefined)
+            ) {
+              throw new Error(
+                'Name the pull request (pull_request); only autoclose alone can be switched without one',
+              );
+            }
+            return { text: setAutoclose(sessionId, autoclose) };
+          }
           const repositoryId = this.repositoryOf(
             sessionId,
             typeof input['repository'] === 'string'
               ? input['repository']
               : null,
           );
-          const flag = (name: string) =>
-            typeof input[name] === 'boolean'
-              ? (input[name] as boolean)
-              : undefined;
           return {
-            text: set(sessionId, repositoryId, Number(input['pull_request']), {
-              autofix: flag('autofix'),
-              automerge: flag('automerge'),
-              reviewLoop: flag('review_loop'),
-              autoclose: flag('autoclose'),
-            }),
+            text: set(sessionId, repositoryId, input['pull_request'], switches),
           };
         } catch (error) {
           return {

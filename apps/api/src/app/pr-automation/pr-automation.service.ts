@@ -523,6 +523,8 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       this.reviewLoopSatisfied(sessionId);
     this.hooks.setAutomation = (sessionId, repositoryId, number, switches) =>
       this.setAutomationByClaude(sessionId, repositoryId, number, switches);
+    this.hooks.setAutoclose = (sessionId, autoclose) =>
+      this.setAutocloseByClaude(sessionId, autoclose);
     this.hooks.mayMergeUnasked = (sessionId, repositoryId, number) =>
       this.mayMergeUnasked(sessionId, repositoryId, number);
     this.hooks.continueAutofix = (sessionId, pullRequestIds, send) =>
@@ -579,6 +581,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     this.hooks.ownerMessage = null;
     this.hooks.reviewLoopSatisfied = null;
     this.hooks.setAutomation = null;
+    this.hooks.setAutoclose = null;
     this.hooks.mayMergeUnasked = null;
     this.hooks.continueAutofix = null;
   }
@@ -924,11 +927,7 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
       names.some((key) => changes[key] === true) ||
       autoclose === true ||
       dropsLoop;
-    if (
-      turnsOn &&
-      (this.sessions.inAutofixRun(sessionId) ||
-        session.pullRequests.some((entry) => entry.autofixRunning))
-    ) {
+    if (turnsOn && this.autofixRuns(session)) {
       throw new ConflictException(
         dropsLoop
           ? 'During an Autofix run the review loop can only be turned off together with automerge; ask the user'
@@ -1013,6 +1012,49 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
         ? ' The review loop starts its first review once your turn is over (if the pull request has changes to review); end your turn when your work is done (no request_review needed).'
         : '';
     return `${name}: ${describe(updated)}.${loopStarted}`;
+  }
+
+  /**
+   * Claude switches autoclose of the session without naming a pull request
+   * (tool `set_pr_automation`), so also before the first one exists. Like
+   * `setAutomationByClaude`, it cannot turn it on during an Autofix run.
+   * Returns what Claude is told.
+   */
+  setAutocloseByClaude(sessionId: string, autoclose: boolean): string {
+    const session = this.requireSession(sessionId);
+    const state = autoclose ? 'on' : 'off';
+    const changed = session.autoclose !== autoclose;
+    if (changed) {
+      if (autoclose && this.autofixRuns(session)) {
+        throw new ConflictException(
+          'During an Autofix run autoclose can only be turned off; ask the user to turn it on',
+        );
+      }
+      this.updateAutoclose(sessionId, { autoclose });
+      this.sessions.recordEvent(sessionId, {
+        type: 'notice',
+        level: 'info',
+        text: `Claude turned autoclose of the session ${state}.`,
+      });
+      this.logger.log(
+        `Claude turned autoclose of session ${sessionId} ${state}`,
+      );
+    }
+    const told = changed
+      ? `Autoclose of the session is ${state} now.`
+      : `Nothing changed: autoclose of the session is ${state} already.`;
+    return autoclose &&
+      !session.pullRequests.some((pull) => pull.state === 'open')
+      ? `${told} No pull request of the session is open: it ends only after one created from now on is merged or closed.`
+      : told;
+  }
+
+  /** Whether an Autofix run goes on in the session (its message to its turn's end). */
+  private autofixRuns(session: SessionRecord): boolean {
+    return (
+      this.sessions.inAutofixRun(session.id) ||
+      session.pullRequests.some((entry) => entry.autofixRunning)
+    );
   }
 
   /**

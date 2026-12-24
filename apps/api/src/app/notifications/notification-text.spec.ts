@@ -214,6 +214,23 @@ describe('notification texts', () => {
     expect(
       approvalSummary(
         request({
+          toolName: 'mcp__crm__set_pr_automation',
+          pullRequestAutomation: {
+            repository: 'acme/app',
+            pullRequest: null,
+            title: null,
+            autofix: null,
+            automerge: null,
+            reviewLoop: null,
+            autoclose: true,
+          },
+        }),
+        session,
+      ),
+    ).toEqual({ action: 'Switch autoclose of the session', detail: 'on' });
+    expect(
+      approvalSummary(
+        request({
           toolName: 'WebFetch',
           input: { url: 'https://example.com/a' },
         }),
