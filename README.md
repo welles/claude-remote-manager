@@ -997,9 +997,10 @@ session processes (see [Authentication](#authentication)).
   `confirm: true`): removes its record and its mirror `repos/local/<name>`, the only copy of its
   code here. Only local projects without remote, and only while no session refers to it:
   archived sessions and ones whose clones were removed count too; the dialog links them, delete
-  them first. Refused as well while the project is updated or put on GitHub. The record goes
-  first (the database refuses it while a session refers to it); if removing the mirror fails,
-  the project is listed again with the error. Its name stays in the statistics.
+  them first. Refused as well while the project is updated or put on GitHub. The mirror is
+  first set aside as `repos/local/.deleted-<id>`, then the record goes (the database refuses it
+  while a session refers to it), then the files. What could not be removed is removed at the
+  next start; a mirror set aside whose record still exists is put back then. Its name stays in the statistics.
 
 ### Removing directories safely
 
