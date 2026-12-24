@@ -10,7 +10,9 @@ import {
 import type {
   ConnectGitHubRequest,
   CreateRepositoryRequest,
+  DeleteRepositoryRequest,
   RepositoryBranchesResponse,
+  RepositoryDeletionPreview,
   RepositoryDto,
   RepositoryListResponse,
   UpdateRepositoryRequest,
@@ -68,6 +70,22 @@ export class RepositoriesController {
     @Body() request: ConnectGitHubRequest,
   ): Promise<RepositoryDto> {
     return this.repositories.connectGitHub(id, request);
+  }
+
+  /** Whether a local project can be deleted, and what goes with it. */
+  @Get(':id/deletion')
+  deletionPreview(@Param('id') id: string): Promise<RepositoryDeletionPreview> {
+    return this.repositories.deletionPreview(id);
+  }
+
+  /** Deletes a local project no session uses, for good. */
+  @Post(':id/delete')
+  @HttpCode(204)
+  delete(
+    @Param('id') id: string,
+    @Body() request: DeleteRepositoryRequest,
+  ): Promise<void> {
+    return this.repositories.deleteProject(id, request);
   }
 
   @Get(':id/branches')

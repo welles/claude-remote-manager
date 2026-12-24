@@ -7,6 +7,7 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
   type OnModuleInit,
@@ -14,9 +15,11 @@ import {
 import type {
   ConnectGitHubRequest,
   CreateRepositoryRequest,
+  DeleteRepositoryRequest,
   GitHubRepositoryDto,
   GitHubRepositoryListResponse,
   RepositoryBranchesResponse,
+  RepositoryDeletionPreview,
   RepositoryDto,
   RepositoryListResponse,
   SessionCloneDto,
@@ -41,6 +44,10 @@ import {
   githubFullName,
 } from '../github/github.service';
 import { SettingsService } from '../settings/settings.service';
+import {
+  LOCAL_PROJECT_RULE,
+  WorkspaceEntries,
+} from '../workspaces/workspace-entries';
 import {
   isGitHubRepository,
   RepositoryCredentials,
@@ -117,6 +124,7 @@ export class RepositoriesService implements OnModuleInit {
     private readonly settings: SettingsService,
     private readonly credentials: RepositoryCredentials,
     private readonly github: GitHubService,
+    private readonly entries: WorkspaceEntries,
   ) {}
 
   /** Creates the workspace directories and checks they share a filesystem. */
@@ -414,6 +422,26 @@ export class RepositoriesService implements OnModuleInit {
     id: string,
     request: ConnectGitHubRequest,
   ): Promise<RepositoryDto> {
+    this.connecting.set(id, (this.connecting.get(id) ?? 0) + 1);
+    try {
+      return await this.connectProject(id, request);
+    } finally {
+      const left = (this.connecting.get(id) ?? 1) - 1;
+      if (left > 0) {
+        this.connecting.set(id, left);
+      } else {
+        this.connecting.delete(id);
+      }
+    }
+  }
+
+  /** Projects being put on GitHub: not deleted meanwhile (calls per ID). */
+  private readonly connecting = new Map<string, number>();
+
+  private async connectProject(
+    id: string,
+    request: ConnectGitHubRequest,
+  ): Promise<RepositoryDto> {
     const body = requireObject(request);
     const record = this.require(id);
     if (record.cloneUrl !== null) {
@@ -505,6 +533,88 @@ export class RepositoriesService implements OnModuleInit {
       localPath: join(this.config.reposDir, LOCAL_OWNER, trimmed),
       setupScript,
     });
+  }
+
+  /** Whether a local project can be deleted, and what goes with it. */
+  async deletionPreview(id: string): Promise<RepositoryDeletionPreview> {
+    const record = this.require(id);
+    const local = record.cloneUrl === null;
+    const branches = local
+      ? await this.git.branches(record.localPath).catch(() => [])
+      : [];
+    const bytes = local
+      ? await this.entries
+          .diskUsage(record.localPath, LOCAL_PROJECT_RULE)
+          .catch(() => null)
+      : null;
+    return {
+      repositoryId: id,
+      blocked: this.deletionBlocked(record),
+      sessions: this.repositories.sessionsOf(id),
+      branches,
+      bytes,
+    };
+  }
+
+  /**
+   * Deletes a local project for good: its record and its mirror, which is
+   * the only copy of its code. Only after `confirm`, and only while no
+   * session refers to it (archived ones included).
+   */
+  async deleteProject(
+    id: string,
+    request: DeleteRepositoryRequest,
+  ): Promise<void> {
+    const body = requireObject(request);
+    if (body['confirm'] !== true) {
+      throw new BadRequestException(
+        'Deleting a project needs confirm: true (after showing what is lost)',
+      );
+    }
+    const deletable = (): RepositoryRecord => {
+      const record = this.require(id);
+      const blocked = this.deletionBlocked(record);
+      if (blocked) {
+        throw new ConflictException(blocked);
+      }
+      return record;
+    };
+    const { localPath } = deletable();
+    await this.git.withMirror(localPath, async () => {
+      // Refuses a path that is not a local project's before anything goes.
+      await this.entries.verify(localPath, LOCAL_PROJECT_RULE);
+      const record = deletable();
+      // The record first, in the same step as the check: from here on no
+      // session and no update can use the project.
+      this.repositories.delete(id);
+      try {
+        await this.entries.remove(localPath, LOCAL_PROJECT_RULE);
+      } catch (error) {
+        // Listed again, so that what is left can be seen and deleted.
+        const lastError = `Deleting the project failed: ${errorText(error)}`;
+        this.repositories.restore({ ...record, lastError });
+        throw new InternalServerErrorException(lastError);
+      }
+      this.logger.log(`Local project ${record.owner}/${record.name} deleted`);
+    });
+  }
+
+  /** Why the repository cannot be deleted now; `null` if it can. */
+  private deletionBlocked(record: RepositoryRecord): string | null {
+    if (record.cloneUrl !== null) {
+      return 'Only local projects can be deleted';
+    }
+    const sessions = this.repositories.sessionsOf(record.id);
+    if (sessions.length > 0) {
+      return `${sessions.length} ${sessions.length === 1 ? 'session uses' : 'sessions use'} the project; delete ${sessions.length === 1 ? 'it' : 'them'} first (archived ones too)`;
+    }
+    if (this.connecting.has(record.id)) {
+      return 'The project is being put on GitHub';
+    }
+    if (this.git.isUpdating(record.localPath)) {
+      return 'The project is being updated; try again in a moment';
+    }
+    return null;
   }
 
   async updateSettings(

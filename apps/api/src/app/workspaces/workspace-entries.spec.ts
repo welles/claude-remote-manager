@@ -18,6 +18,7 @@ import {
   checkLexical,
   cloneRule,
   IncompleteRemovalError,
+  LOCAL_PROJECT_RULE,
   scratchRule,
   UnsafePathError,
   WorkspaceEntries,
@@ -56,6 +57,20 @@ describe('checkLexical', () => {
     refused('', rule);
     refused('/ws/sessions/s1/acme/app', cloneRule(null)); // no slug: nothing
     refused('/ws/sessions/s1/acme/app', cloneRule(''));
+  });
+
+  it('accepts only mirrors of local projects under the local rule', () => {
+    const check = (path: string) =>
+      checkLexical('/ws/repos', path, LOCAL_PROJECT_RULE);
+    expect(check('/ws/repos/local/tool')).toEqual(['local', 'tool']);
+    for (const path of [
+      '/ws/repos/local',
+      '/ws/repos/acme/app',
+      '/ws/repos/local/tool/objects',
+      '/ws/sessions/local/tool',
+    ]) {
+      expect(() => check(path)).toThrow(UnsafePathError);
+    }
   });
 
   it('allows any depth the rule names, for orphans', () => {

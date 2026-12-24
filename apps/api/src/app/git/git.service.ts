@@ -155,6 +155,11 @@ export class GitService {
     return this.updates.has(mirrorPath);
   }
 
+  /** Runs a task while nothing else of the app works in the mirror. */
+  withMirror<T>(mirrorPath: string, task: () => Promise<T>): Promise<T> {
+    return this.locks.run(mirrorPath, task);
+  }
+
   /**
    * Creates the mirror if it does not exist yet (clone from `remoteUrl`, or
    * an empty repository on `main` for a local project), otherwise fetches

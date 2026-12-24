@@ -101,9 +101,20 @@
   <mat-card appearance="outlined" data-testid="repository">
     <mat-card-content>
       <div class="flex items-center justify-between gap-2">
-        <h2 class="m-0 type-title-medium wrap-anywhere">
+        <h2 class="m-0 flex-1 type-title-medium wrap-anywhere">
           {{ repository.fullName }}
         </h2>
+        @if (repository.local) {
+        <button
+          type="button"
+          class="icon-btn"
+          (click)="deleteDialog.show(repository)"
+          title="Delete the project"
+          data-testid="delete-project"
+        >
+          <app-icon name="trash" /><span class="sr-only">Delete project</span>
+        </button>
+        }
         <button
           type="button"
           class="icon-btn"
@@ -359,3 +370,5 @@
   </ul>
 </section>
 }
+
+<app-delete-project-dialog #deleteDialog (deleted)="projectDeleted($event)" />

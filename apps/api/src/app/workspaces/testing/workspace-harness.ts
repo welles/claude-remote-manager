@@ -44,6 +44,7 @@ import { RepositoryCredentials } from '../../repositories/repository-credentials
 import { SessionTurnRepository } from '../../sessions/session-turn.repository';
 import { SettingsService } from '../../settings/settings.service';
 import { SetupScriptRunner } from '../setup-script-runner';
+import { WorkspaceEntries } from '../workspace-entries';
 
 /**
  * The real approver, recording the requests; with `autoAnswer` set it
@@ -124,6 +125,7 @@ export class WorkspaceHarness {
       this.settings,
       this.credentials,
       this.github.service,
+      new WorkspaceEntries(this.config),
     );
     this.workspaces = new SessionWorkspaceService(
       this.config,

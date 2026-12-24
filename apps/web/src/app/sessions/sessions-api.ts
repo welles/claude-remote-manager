@@ -123,6 +123,20 @@ export class SessionsApi {
     });
   }
 
+  /** Deletes a session only if it is (still) archived. */
+  deleteArchived(
+    sessionId: string,
+    acceptLoss: boolean,
+    acceptSecretLoss: string[] = [],
+  ): Observable<void> {
+    return this.http.post<void>(`${sessionPath(sessionId)}/delete`, {
+      confirm: true,
+      onlyArchived: true,
+      acceptLoss,
+      ...(acceptSecretLoss.length > 0 ? { acceptSecretLoss } : {}),
+    });
+  }
+
   /** Full-text search over sessions and their conversations. */
   search(query: string): Observable<SearchResponse> {
     return this.http.get<SearchResponse>('/api/search', {

@@ -1,15 +1,17 @@
 import { existsSync } from 'node:fs';
-import { mkdir, rename } from 'node:fs/promises';
+import { mkdir, rename, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   RepositoryBranchesResponse,
+  RepositoryDeletionPreview,
   RepositoryDto,
   RepositoryListResponse,
   SessionDto,
+  UsageStatistics,
 } from '@claude-remote-manager/shared-types';
 import { GitService } from '../git/git.service';
 import { createOrigin, git, gitSandbox } from '../git/testing/git-fixtures';
-import { waitFor } from '../sessions/testing/fake-agent';
+import { resultMessage, waitFor } from '../sessions/testing/fake-agent';
 import {
   postJson,
   rawRequest,
@@ -212,6 +214,122 @@ describe('repositories REST API', () => {
         })
       ).status,
     ).toBe(400);
+  });
+
+  describe('deleting', () => {
+    const createProject = async (): Promise<RepositoryDto> => {
+      const { id } = (
+        await postJson(testApp.port, '/api/repositories', {
+          projectName: 'new-app',
+        })
+      ).json<RepositoryDto>();
+      for (let i = 0; i < 300; i++) {
+        const { body } = await get<RepositoryDto>(`/api/repositories/${id}`);
+        if (body.clonedAt && body.activity === null) {
+          return body;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      throw new Error('The project was not created');
+    };
+    const remove = (id: string, body: unknown = { confirm: true }) =>
+      postJson(testApp.port, `/api/repositories/${id}/delete`, body);
+
+    it('deletes a local project and frees its name', async () => {
+      const project = await createProject();
+      expect(
+        (
+          await get<RepositoryDeletionPreview>(
+            `/api/repositories/${project.id}/deletion`,
+          )
+        ).body,
+      ).toEqual({
+        repositoryId: project.id,
+        blocked: null,
+        sessions: [],
+        branches: ['main'],
+        bytes: expect.any(Number),
+      });
+      expect((await remove(project.id, {})).status).toBe(400);
+      expect(existsSync(project.localPath)).toBe(true);
+
+      expect((await remove(project.id)).status).toBe(204);
+      expect(existsSync(project.localPath)).toBe(false);
+      expect((await get(`/api/repositories/${project.id}`)).status).toBe(404);
+      expect((await remove(project.id)).status).toBe(404);
+      expect((await createProject()).id).not.toBe(project.id);
+    });
+
+    it('refuses while sessions use the project, archived ones included', async () => {
+      const project = await createProject();
+      const session = (
+        await postJson(testApp.port, '/api/sessions', {
+          prompt: 'Work',
+          repositories: [{ repositoryId: project.id }],
+        })
+      ).json<SessionDto>();
+      await waitFor(() => testApp.runner.runs.length === 1);
+      testApp.runner.last.emit(resultMessage(10, 0.01));
+      const waiting = async () =>
+        (await get<SessionDto>(`/api/sessions/${session.id}`)).body.waitingFor;
+      for (let i = 0; i < 300 && (await waiting()) !== 'message'; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      const archived = await postJson(
+        testApp.port,
+        `/api/sessions/${session.id}/archive`,
+        { cleanup: [{ position: 0, action: 'discard' }] },
+      );
+      expect(archived.status).toBe(200);
+
+      const { body } = await get<RepositoryDeletionPreview>(
+        `/api/repositories/${project.id}/deletion`,
+      );
+      expect(body.sessions).toEqual([
+        { id: session.id, title: 'Work', archived: true },
+      ]);
+      const refused = await remove(project.id);
+      expect(refused.status).toBe(409);
+      expect(refused.json<{ message: string }>().message).toContain(
+        '1 session uses the project',
+      );
+      expect(existsSync(project.localPath)).toBe(true);
+
+      const deleted = await postJson(
+        testApp.port,
+        `/api/sessions/${session.id}/delete`,
+        { confirm: true, onlyArchived: true },
+      );
+      expect(deleted.status).toBe(204);
+      expect((await remove(project.id)).status).toBe(204);
+      // The usage stays under the deleted project's name.
+      const usage = await get<UsageStatistics>(
+        `/api/usage?groupBy=repository&granularity=day&tz=UTC`,
+      );
+      expect(usage.body.series.map((series) => series.label)).toEqual([
+        'local/new-app',
+      ]);
+    });
+
+    it('never deletes a repository with a remote', async () => {
+      const repository = await register();
+      const refused = await remove(repository.id);
+      expect(refused.status).toBe(409);
+      expect(refused.json<{ message: string }>().message).toContain(
+        'Only local projects',
+      );
+      expect(existsSync(repository.localPath)).toBe(true);
+    });
+
+    it('leaves a project alone whose path points elsewhere, and keeps it listed', async () => {
+      const project = await createProject();
+      const elsewhere = `${project.localPath}-moved`;
+      await rename(project.localPath, elsewhere);
+      await symlink(elsewhere, project.localPath);
+      expect((await remove(project.id)).status).toBe(500);
+      expect(existsSync(join(elsewhere, 'HEAD'))).toBe(true);
+      expect((await get(`/api/repositories/${project.id}`)).status).toBe(200);
+    });
   });
 
   it('lists session clones per repository and marks orphaned and missing ones', async () => {

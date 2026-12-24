@@ -115,3 +115,35 @@ export interface RepositoryBranchesResponse {
   /** Branches of the mirror (the remote's as last fetched), sorted. */
   branches: string[];
 }
+
+/** A session that uses (or used) a repository. */
+export interface RepositorySessionDto {
+  id: string;
+  title: string | null;
+  archived: boolean;
+}
+
+/**
+ * `GET /api/repositories/:id/deletion`: whether a local project can be
+ * deleted, and what goes with it.
+ */
+export interface RepositoryDeletionPreview {
+  repositoryId: string;
+  /** Why it cannot be deleted now; `null` if it can. */
+  blocked: string | null;
+  /**
+   * Sessions of the project, archived ones and ones whose clones were
+   * removed included: they must be deleted first.
+   */
+  sessions: RepositorySessionDto[];
+  /** Branches of the project: with no remote, their only copy. */
+  branches: string[];
+  /** Disk usage in bytes; `null` if unknown. */
+  bytes: number | null;
+}
+
+/** Body of `POST /api/repositories/:id/delete`. */
+export interface DeleteRepositoryRequest {
+  /** Must be `true`: the owner confirmed. */
+  confirm: boolean;
+}
