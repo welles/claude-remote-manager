@@ -181,6 +181,33 @@ describe('scrubbing transcripts', () => {
     expect(readFileSync(outside, 'utf8')).toBe(SECRET);
   });
 
+  it('does not follow a link in place of a session directory', async () => {
+    const clone = put('clone/.env', `A=${SECRET}`);
+    mkdirSync(join(dir, 'tasks'), { recursive: true });
+    symlinkSync(dirname(clone), join(dir, 'tasks', ID));
+    await scrubClaude();
+    expect(readFileSync(clone, 'utf8')).toBe(`A=${SECRET}`);
+  });
+
+  it('shortens only the last line that was cut off, and keeps odd bytes', async () => {
+    const file = put(
+      `projects/-a/${ID}.jsonl`,
+      Buffer.concat([
+        Buffer.from('{"broken": pass\n{"a":"'),
+        Buffer.from([0xff]),
+        Buffer.from(`${SECRET}"}\n{"b":"sk_live`),
+      ]),
+    );
+    await scrubClaude();
+    expect(readFileSync(file)).toEqual(
+      Buffer.concat([
+        Buffer.from('{"broken": pass\n{"a":"'),
+        Buffer.from([0xff]),
+        Buffer.from('***"}\n{"b":"'),
+      ]),
+    );
+  });
+
   it('has nothing to do without transcripts and refuses links', async () => {
     await scrubClaude();
     const outside = put('outside.jsonl', `"${SECRET}"`);

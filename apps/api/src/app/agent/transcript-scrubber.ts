@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   chmod,
+  lstat,
   readdir,
   readFile,
   rename,
@@ -90,6 +91,7 @@ export async function scrubJsonLines(
   mask: SecretMasker,
 ): Promise<string> {
   const lines = text.split('\n');
+  const last = lines.findLastIndex((line) => line.trim());
   for (const [index, line] of lines.entries()) {
     if (index % LINE_BATCH === LINE_BATCH - 1) {
       await setImmediate();
@@ -101,8 +103,9 @@ export async function scrubJsonLines(
     try {
       entry = JSON.parse(line);
     } catch {
-      // Cut off while it was written.
-      lines[index] = mask.withoutPartialEnd(mask.text(line));
+      // The last one was cut off while it was written, maybe in a value.
+      const masked = mask.text(line);
+      lines[index] = index === last ? mask.withoutPartialEnd(masked) : masked;
       continue;
     }
     const scrubbed = isObject(entry)
@@ -132,8 +135,9 @@ export async function scrubFile(
   const lines = /\.jsonl(\.zst)?$/.test(path);
   const utf8 = content.toString('utf8');
   // Latin-1 keeps every byte as one character.
-  const encoding =
-    lines || Buffer.from(utf8, 'utf8').equals(content) ? 'utf8' : 'latin1';
+  const encoding = Buffer.from(utf8, 'utf8').equals(content)
+    ? 'utf8'
+    : 'latin1';
   const text = encoding === 'utf8' ? utf8 : content.toString(encoding);
   const scrubbed = lines ? await scrubJsonLines(text, mask) : mask.text(text);
   if (scrubbed === text) {
@@ -161,8 +165,8 @@ export async function scrubFile(
  * The regular files below a directory (up to `depth` directories down)
  * whose path `matches` (default: all); none if it does not exist. Links are
  * not followed: one that `matches` is an error, as a conversation it points
- * to would stay unmasked; without `matches` they are left out, as what they
- * point to is not the engine's.
+ * to would stay unmasked; without `matches` they are left out (`dir` itself
+ * too), as what they point to is not the engine's.
  */
 export async function conversationFiles(
   dir: string,
@@ -171,6 +175,9 @@ export async function conversationFiles(
 ): Promise<string[]> {
   let entries;
   try {
+    if (!matches && (await lstat(dir)).isSymbolicLink()) {
+      return [];
+    }
     entries = await readdir(dir, { withFileTypes: true });
   } catch (error) {
     if (['ENOENT', 'ENOTDIR'].includes((error as { code: string }).code)) {
