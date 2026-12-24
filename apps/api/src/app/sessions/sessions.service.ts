@@ -195,6 +195,7 @@ import type { LimitWait } from '../db/schema';
 import { SecretsService } from '../secrets/secrets.service';
 import { sessionSecretTools } from './session-secret-tools';
 import {
+  maskEverything,
   NO_MASKING,
   StreamMasker,
   type SecretMasker,
@@ -7314,7 +7315,13 @@ export function maskEvent<E extends SessionEventInput>(
       return mask({ ...event, content });
     }
   }
-  return mask(event);
+  const masked = mask(event);
+  if ('input' in event && 'input' in masked) {
+    // A tool's own fields, whatever they are called (`id`, `state`, …).
+    const input = maskEverything(event.input, mask);
+    return input === masked.input ? masked : { ...masked, input };
+  }
+  return masked;
 }
 
 /** Whether a key of the {@link StreamMasker} is a setup script's output. */

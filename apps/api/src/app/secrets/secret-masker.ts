@@ -225,6 +225,35 @@ export function secretMasker(strings: string[]): SecretMasker {
   return masker(visit, maskString, lines[0]?.length ?? 0, withoutPartialEnd);
 }
 
+/**
+ * Masks every string of a JSON value, object keys and the fields a masker
+ * leaves alone ({@link isStructuralKey}) included: for data that is not the
+ * app's, like a tool's input. Returns the same value when nothing changed.
+ */
+export function maskEverything(value: unknown, mask: SecretMasker): unknown {
+  if (typeof value === 'string') {
+    return mask.text(value);
+  }
+  if (Array.isArray(value)) {
+    const next = value.map((item: unknown) => maskEverything(item, mask));
+    return next.some((item, index) => item !== value[index]) ? next : value;
+  }
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value);
+    const next = entries.map(([key, item]): [string, unknown] => [
+      mask.text(key),
+      maskEverything(item, mask),
+    ]);
+    return next.some(
+      ([key, item], index) =>
+        key !== entries[index][0] || item !== entries[index][1],
+    )
+      ? Object.fromEntries(next)
+      : value;
+  }
+  return value;
+}
+
 /** Length of the longest real prefix of `secret` that `text` ends with. */
 function partialEnd(text: string, secret: string): number {
   for (

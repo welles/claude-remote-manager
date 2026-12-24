@@ -330,7 +330,8 @@ export class SecretsService {
   /**
    * Like {@link masker}, for rewriting what is stored of a session: also
    * finds values inside JSON kept as a string (Codex's tool arguments),
-   * where quotes, backslashes and line breaks are escaped, up to twice.
+   * where quotes, backslashes and line breaks are escaped, up to twice, and
+   * the UTF-8 bytes of values in files read as Latin-1.
    */
   scrubber(sessionId: string): SecretMasker {
     const escaped = (text: string) => JSON.stringify(text).slice(1, -1);
@@ -339,6 +340,7 @@ export class SecretsService {
         text,
         escaped(text),
         escaped(escaped(text)),
+        Buffer.from(text, 'utf8').toString('latin1'),
       ]),
     );
   }

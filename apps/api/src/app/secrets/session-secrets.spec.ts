@@ -318,6 +318,31 @@ describe('secrets in sessions', () => {
     expect(result.content).not.toContain(SECRET.slice(0, 5));
   });
 
+  it('masks a received secret in every field of a tool input', async () => {
+    const { session } = await granted();
+    harness.runner.last.emit({
+      type: 'assistant',
+      message: {
+        id: 'm1',
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'tool-1',
+            name: 'Bash',
+            input: { id: SECRET, nested: { state: SECRET } },
+          },
+        ],
+      },
+      parent_tool_use_id: null,
+    } as never);
+    await flush();
+    const call = harness
+      .eventsOfType(session.id, 'tool.call')
+      .find((event) => event.toolUseId === 'tool-1');
+    expect(call?.input).toEqual({ id: '***', nested: { state: '***' } });
+  });
+
   it('masks a received secret in the error of a failed process', async () => {
     const { session } = await granted();
     harness.runner.last.crash(new Error(`crashed with ${SECRET}`));
