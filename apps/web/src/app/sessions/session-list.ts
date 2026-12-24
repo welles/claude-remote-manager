@@ -25,6 +25,7 @@ import {
   type SessionDto,
 } from '@claude-remote-manager/shared-types';
 import { LimitsIndicator } from '../limits/limits-indicator';
+import { NgTemplateOutlet } from '@angular/common';
 import { AppDatePipe } from '../ui/dates';
 import { AppIcon } from '../ui/icon';
 import { AppPageBar } from '../ui/page-bar';
@@ -39,6 +40,7 @@ import { ModelsStore, modelLabel } from './models-store';
 import { EnginesStore, engineOf } from '../engines/engines-store';
 import { loadSessionList, saveSessionList } from './session-list-cache';
 import { directoriesInUse, directoryNames } from './session-directories';
+import { DeleteSessionsDialog } from './delete-sessions-dialog';
 import { SessionSearch } from './session-search';
 import { SessionSocket } from './session-socket';
 import { SessionsApi } from './sessions-api';
@@ -102,9 +104,11 @@ function directoryLabel(directory: SessionDirectoryDto): string {
     AppDatePipe,
     AppIcon,
     AppPageBar,
+    DeleteSessionsDialog,
     LimitsIndicator,
     MatButtonModule,
     MatProgressBarModule,
+    NgTemplateOutlet,
     RouterLink,
     SessionSearch,
     StatusDot,
@@ -148,6 +152,13 @@ export class SessionList implements OnInit {
     [...this.sessionMap().values()].sort((a, b) =>
       b.updatedAt.localeCompare(a.updatedAt),
     ),
+  );
+  /** Archived sessions are being selected (to delete them). */
+  protected readonly selecting = signal(false);
+  private readonly selection = signal<ReadonlySet<string>>(new Set());
+  /** The selected sessions that are still in the list. */
+  protected readonly selected = computed(() =>
+    this.sessions().filter((session) => this.selection().has(session.id)),
   );
   /** Groups are h2 on the page, h3 below "Archived sessions" or the pane's h2. */
   protected readonly headingLevel = computed(() =>
@@ -360,10 +371,39 @@ export class SessionList implements OnInit {
     }
   }
 
+  /** Starts or ends selecting, with nothing selected. */
+  protected select(selecting: boolean): void {
+    this.selecting.set(selecting);
+    this.selection.set(new Set());
+  }
+
+  protected isSelected(session: SessionDto): boolean {
+    return this.selection().has(session.id);
+  }
+
+  protected toggle(session: SessionDto): void {
+    this.selection.update((selection) => {
+      const next = new Set(selection);
+      if (!next.delete(session.id)) {
+        next.add(session.id);
+      }
+      return next;
+    });
+  }
+
+  /** Selects all sessions, or none if all are. */
+  protected toggleAll(): void {
+    const all = this.selected().length === this.sessions().length;
+    this.selection.set(
+      new Set(all ? [] : this.sessions().map((session) => session.id)),
+    );
+  }
+
   private switchTo(archived: boolean): void {
     if (archived === this.archived()) {
       return;
     }
+    this.select(false);
     this.archived.set(archived);
     // Loads still running are for the other list: their lists and frames
     // do not count.
@@ -374,7 +414,7 @@ export class SessionList implements OnInit {
     this.load();
   }
 
-  private drop(id: string): void {
+  protected drop(id: string): void {
     for (const touched of this.inFlight) {
       touched.set(id, null);
     }

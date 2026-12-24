@@ -807,6 +807,20 @@ describe('SessionManagementService', () => {
       ).toEqual({ n: 1 });
     });
 
+    it('refuses a session that is no longer archived with onlyArchived', async () => {
+      const session = await idleSession();
+      await management.archive(session.id, {});
+      management.unarchive(session.id);
+      const request = { confirm: true, onlyArchived: true, acceptLoss: true };
+      await expect(management.delete(session.id, request)).rejects.toThrow(
+        'not archived any more',
+      );
+      expect(harness.sessions.get(session.id)).toBeDefined();
+      await management.archive(session.id, {});
+      await management.delete(session.id, request);
+      expect(harness.sessions.get(session.id)).toBeUndefined();
+    });
+
     it('deletes an archived session whose clones were cleaned up', async () => {
       const session = await idleSession();
       await management.archive(session.id, {

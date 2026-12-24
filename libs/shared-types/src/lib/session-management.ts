@@ -247,4 +247,9 @@ export interface DeleteSessionRequest {
   acceptLoss?: boolean;
   /** As in {@link CleanupRequest}, for all that are not kept elsewhere. */
   acceptSecretLoss?: string[];
+  /**
+   * Refuse when the session is not archived (any more): for deleting
+   * several archived sessions, one of which may have been unarchived since.
+   */
+  onlyArchived?: boolean;
 }

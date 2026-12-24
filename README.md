@@ -40,7 +40,8 @@ of their own, opened as links or embedded (see [Previews](#previews-of-dev-serve
 Claude names each session with `set_session_title` once it knows what it is about and keeps
 the title up to date, unless the user chose one. Sessions are renamed, archived, searched (titles, repositories, branches and the
 conversation), cleaned up (push, merge into a local project, discard or keep their clones) and
-deleted; leftover directories of the workspace are found and removed; usage and theoretical
+deleted (archived ones also several at once); local projects no session uses can be deleted;
+leftover directories of the workspace are found and removed; usage and theoretical
 API cost are charted per day, week and month (see [Managing sessions](#managing-sessions)).
 
 ## Workspace layout
@@ -520,6 +521,7 @@ REST: `GET /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions`,
 `POST /api/sessions/:id/pull-requests/refresh`, `GET /api/repositories`,
 `GET /api/repositories/:id`, `POST /api/repositories`, `PATCH /api/repositories/:id`,
 `POST /api/repositories/:id/fetch`, `POST /api/repositories/:id/github`,
+`GET /api/repositories/:id/deletion`, `POST /api/repositories/:id/delete`,
 `GET /api/repositories/:id/branches`, `GET /api/github/status`, `GET /api/github/repositories`,
 `GET`/`POST`/`DELETE /api/github/login`, `GET`/`POST /api/ssh-key`, `POST /api/ssh-key/github`,
 `GET /api/settings`,
@@ -982,17 +984,34 @@ session processes (see [Authentication](#authentication)).
   `deleted_sessions` to the title and repositories the session had, and the pull requests on
   GitHub. Claude Code's prompt history (`history.jsonl`, typed in the CLI) is not touched;
   SDK sessions do not write to it.
+- **Delete several** (in "Archived sessions": "Select", then "Delete … selected…", or "Delete
+  all…"): the dialog reads the deletion preview of each session (four at a time). Sessions with
+  unsaved work or secrets, or whose directories cannot be read, are listed with what would be
+  lost and kept, unless the owner accepts losing it. The app then deletes one session after
+  another with the route above, with `onlyArchived: true` (409 for a session unarchived
+  meanwhile). It shows the progress, can be stopped after the current session and goes on when
+  the dialog is closed or another page is opened, but not when the app is closed; a toast sums
+  up what was deleted, kept and failed. The usage of all of them stays in the statistics.
+- **Delete a local project** (the trash button on the Repositories page;
+  `GET /api/repositories/:id/deletion`, `POST /api/repositories/:id/delete` with
+  `confirm: true`): removes its record and its mirror `repos/local/<name>`, the only copy of its
+  code here. Only local projects without remote, and only while no session refers to it:
+  archived sessions and ones whose clones were removed count too; the dialog links them, delete
+  them first. Refused as well while the project is updated or put on GitHub. The record goes
+  first (the database refuses it while a session refers to it); if removing the mirror fails,
+  the project is listed again with the error. Its name stays in the statistics.
 
 ### Removing directories safely
 
 Every directory the app deletes (cleanup, delete, autoclose, rolling back a failed
-preparation, leftovers) goes through `WorkspaceEntries`
+preparation, leftovers, local projects) goes through `WorkspaceEntries`
 (`apps/api/src/app/workspaces/workspace-entries.ts`):
 
 1. **Text of the path** (`checkLexical`): absolute and normalized (no `..`, `.`, double or
    trailing slashes, no NUL), strictly inside `sessions/` or `scratch/` of the workspace, at the
    depth the kind needs (a clone is `sessions/<slug>/<owner>/<name>`, a scratch directory
-   `scratch/<slug>`), and inside the session's own `<slug>`. A path from the database is
+   `scratch/<slug>`), and inside the session's own `<slug>`; for a local project exactly
+   `repos/local/<name>`. A path from the database is
    never trusted beyond this: `../../etc`, the root itself, `sessions-evil/…`, another
    session's slug are refused before anything happens.
 2. **The disk**: from the real path of the area's root down, every segment must be a real

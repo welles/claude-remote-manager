@@ -329,6 +329,61 @@ describe('SessionList', () => {
     ).not.toBeNull();
   });
 
+  it('selects archived sessions and asks to delete the selected or all', async () => {
+    await TestBed.inject(Router).navigateByUrl('/?archived=1');
+    const fixture = await render();
+    const archivedAt = '2026-01-02T00:00:00.000Z';
+    http
+      .expectOne((request) => request.params.get('archived') === 'only')
+      .flush({
+        sessions: ['a', 'b', 'c'].map((id) =>
+          sessionDto({ id, title: id, status: 'finished', archivedAt }),
+        ),
+      });
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    const click = async (testId: string) => {
+      element.querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.click();
+      await fixture.whenStable();
+    };
+    const text = (testId: string) =>
+      element
+        .querySelector(`[data-testid="${testId}"]`)
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim();
+
+    await click('select-sessions');
+    expect(rows(fixture)).toEqual([]); // no links while selecting
+    const boxes = () => [
+      ...element.querySelectorAll<HTMLInputElement>(
+        '[data-testid="selectable-session"] input',
+      ),
+    ];
+    boxes()[1].click();
+    await fixture.whenStable();
+    expect(text('delete-selected')).toContain('Delete 1 selected');
+    await click('select-all');
+    expect(boxes().every((box) => box.checked)).toBe(true);
+    // Deleted elsewhere: not selected any more.
+    FakeWebSocket.last.receive({ type: 'session.deleted', sessionId: 'a' });
+    await fixture.whenStable();
+    expect(text('delete-selected')).toContain('Delete 2 selected');
+    await click('delete-selected');
+    for (const id of ['b', 'c']) {
+      http.expectOne(`/api/sessions/${id}/deletion`);
+    }
+    await click('leave-selection');
+    expect(rows(fixture)).toHaveLength(2);
+    await click('delete-all');
+    for (const id of ['b', 'c']) {
+      expect(
+        http
+          .match(`/api/sessions/${id}/deletion`)
+          .filter((request) => !request.cancelled),
+      ).toHaveLength(1);
+    }
+  });
+
   it('opens the archive from the end of the list and goes back', async () => {
     const fixture = await render();
     http.expectOne('/api/sessions').flush({ sessions: [sessionDto()] });

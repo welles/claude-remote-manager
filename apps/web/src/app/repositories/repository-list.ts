@@ -26,6 +26,7 @@ import type {
 } from '@claude-remote-manager/shared-types';
 import { GitHubApi } from '../github/github-api';
 import { GitHubRepositoryPicker } from '../github/github-repository-picker';
+import { DeleteProjectDialog } from './delete-project-dialog';
 import { RepositoriesApi, errorMessage } from './repositories-api';
 import { AppIcon } from '../ui/icon';
 import { AppPageBar } from '../ui/page-bar';
@@ -50,6 +51,7 @@ export const cloneSlug = (path: string) =>
     AppIcon,
     AppPageBar,
     AppDatePipe,
+    DeleteProjectDialog,
     FormsModule,
     GitHubRepositoryPicker,
     MatButtonModule,
@@ -239,6 +241,12 @@ export class RepositoryList implements OnInit {
           message: errorMessage(error, 'The fetch could not be started.'),
         }),
     });
+  }
+
+  /** Gone from the list; clones it left on disk show up as leftovers. */
+  protected projectDeleted(id: string): void {
+    this.repositories.update((list) => list.filter((entry) => entry.id !== id));
+    this.load();
   }
 
   protected editSetup(repository: RepositoryDto): void {

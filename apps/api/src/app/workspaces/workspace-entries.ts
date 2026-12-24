@@ -14,11 +14,12 @@ import {
  * Where a directory to remove may lie, relative to the workspace:
  * - `sessions`: `<sessionsDir>/<slug>` (depth 1), `<slug>/<owner>` (2) or
  *   `<slug>/<owner>/<name>` (3, a session clone);
- * - `scratch`: `<scratchDir>/<slug>` (depth 1).
- * `slug`, when given, must be the first path segment.
+ * - `scratch`: `<scratchDir>/<slug>` (depth 1);
+ * - `repos`: `<reposDir>/<owner>/<name>` (depth 2, a mirror).
+ * `slug` (the owner of a mirror), when given, must be the first path segment.
  */
 export interface WorkspaceRule {
-  area: 'sessions' | 'scratch';
+  area: 'sessions' | 'scratch' | 'repos';
   depths: readonly number[];
   slug?: string | null;
 }
@@ -36,6 +37,22 @@ export const scratchRule = (slug: string | null): WorkspaceRule => ({
   depths: [1],
   slug,
 });
+
+/**
+ * Rule for the mirror of a local project (`<reposDir>/local/<name>`); the
+ * mirrors of other owners never match.
+ */
+export const LOCAL_PROJECT_RULE: WorkspaceRule = {
+  area: 'repos',
+  depths: [2],
+  slug: 'local',
+};
+
+const AREA_NAMES: Record<WorkspaceRule['area'], string> = {
+  sessions: 'session directory',
+  scratch: 'scratch directory',
+  repos: 'repository',
+};
 
 /** A path was refused before anything was deleted. */
 export class UnsafePathError extends Error {
@@ -113,12 +130,16 @@ export function checkLexical(
   }
   if (!rule.depths.includes(parts.length)) {
     throw new UnsafePathError(
-      `${path} is not a ${rule.area === 'scratch' ? 'scratch directory' : 'session directory'} of the workspace`,
+      `${path} is not a ${AREA_NAMES[rule.area]} of the workspace`,
     );
   }
   if (rule.slug !== undefined) {
     if (!rule.slug || parts[0] !== rule.slug) {
-      throw new UnsafePathError(`${path} does not belong to this session`);
+      throw new UnsafePathError(
+        rule.area === 'repos'
+          ? `${path} is not a local project`
+          : `${path} does not belong to this session`,
+      );
     }
   }
   return parts;
@@ -132,7 +153,7 @@ export function isInside(inner: string, outer: string): boolean {
 
 /**
  * Inspects and removes directories of the workspace (session clones,
- * scratch directories, orphaned leftovers) without ever touching anything
+ * scratch directories, orphaned leftovers, local projects) without ever touching anything
  * outside the one directory meant.
  *
  * Before anything is deleted the path must pass {@link checkLexical}, and
@@ -163,10 +184,11 @@ export class WorkspaceEntries {
    * be touched.
    */
   async verify(path: string, rule: WorkspaceRule): Promise<boolean> {
-    const root =
-      rule.area === 'scratch'
-        ? this.config.scratchDir
-        : this.config.sessionsDir;
+    const root = {
+      sessions: this.config.sessionsDir,
+      scratch: this.config.scratchDir,
+      repos: this.config.reposDir,
+    }[rule.area];
     const parts = checkLexical(root, path, rule);
     let current: string;
     try {

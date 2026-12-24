@@ -5,6 +5,7 @@ import type {
   ConnectGitHubRequest,
   CreateRepositoryRequest,
   RepositoryBranchesResponse,
+  RepositoryDeletionPreview,
   RepositoryDto,
   RepositoryListResponse,
 } from '@claude-remote-manager/shared-types';
@@ -48,6 +49,16 @@ export class RepositoriesApi {
     request: ConnectGitHubRequest,
   ): Observable<RepositoryDto> {
     return this.http.post<RepositoryDto>(`${path(id)}/github`, request);
+  }
+
+  /** Whether a local project can be deleted, and what goes with it. */
+  deletionPreview(id: string): Observable<RepositoryDeletionPreview> {
+    return this.http.get<RepositoryDeletionPreview>(`${path(id)}/deletion`);
+  }
+
+  /** Deletes a local project for good. */
+  delete(id: string): Observable<void> {
+    return this.http.post<void>(`${path(id)}/delete`, { confirm: true });
   }
 
   branches(id: string): Observable<RepositoryBranchesResponse> {

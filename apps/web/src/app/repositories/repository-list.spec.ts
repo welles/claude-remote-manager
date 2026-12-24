@@ -7,6 +7,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import type {
   GitHubStatusDto,
+  RepositoryDeletionPreview,
   RepositoryDto,
 } from '@claude-remote-manager/shared-types';
 import { words } from '../testing/text';
@@ -410,6 +411,82 @@ describe('RepositoryList', () => {
       expect(words(element)).toContain(
         'bob/tool is not accessible to your GitHub account',
       );
+    });
+  });
+
+  describe('deleting a local project', () => {
+    const project = repository({
+      id: 'p1',
+      owner: 'local',
+      name: 'tool',
+      fullName: 'local/tool',
+      cloneUrl: null,
+      local: true,
+      clones: [],
+    });
+    const open = async (preview: Partial<RepositoryDeletionPreview>) => {
+      const fixture = TestBed.createComponent(RepositoryList);
+      fixture.detectChanges();
+      http
+        .expectOne('/api/repositories')
+        .flush({ repositories: [repository(), project], strayDirectories: [] });
+      await fixture.whenStable();
+      const element = fixture.nativeElement as HTMLElement;
+      const all = (testId: string) => [
+        ...element.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`),
+      ];
+      // Only local projects offer it.
+      expect(all('delete-project')).toHaveLength(1);
+      all('delete-project')[0].click();
+      http.expectOne('/api/repositories/p1/deletion').flush({
+        repositoryId: 'p1',
+        blocked: null,
+        sessions: [],
+        branches: ['main', 'next'],
+        bytes: 2048,
+        ...preview,
+      });
+      await fixture.whenStable();
+      return { fixture, element, all };
+    };
+
+    it('deletes it after the loss was accepted', async () => {
+      const { fixture, element, all } = await open({});
+      expect(words(all('delete-project-branches')[0])).toBe('main next');
+      const confirm = all('delete-project-confirm')[0] as HTMLButtonElement;
+      expect(confirm.disabled).toBe(true);
+      element
+        .querySelector<HTMLElement>(
+          '[data-testid="delete-project-accept"] input',
+        )
+        ?.click();
+      await fixture.whenStable();
+      confirm.click();
+      const request = http.expectOne('/api/repositories/p1/delete');
+      expect(request.request.body).toEqual({ confirm: true });
+      request.flush(null);
+      http
+        .expectOne('/api/repositories')
+        .flush({ repositories: [repository()], strayDirectories: [] });
+      await fixture.whenStable();
+      expect(all('repository')).toHaveLength(1);
+      expect(TestBed.inject(Toasts).all()).toMatchObject([
+        { title: 'local/tool deleted' },
+      ]);
+    });
+
+    it('lists the sessions to delete first', async () => {
+      const { all } = await open({
+        blocked: '1 session uses the project',
+        sessions: [{ id: 's9', title: 'Old work', archived: true }],
+      });
+      expect(words(all('delete-project-sessions')[0])).toBe(
+        'Old work (archived)',
+      );
+      expect(all('delete-project-accept')).toEqual([]);
+      expect(
+        (all('delete-project-confirm')[0] as HTMLButtonElement).disabled,
+      ).toBe(true);
     });
   });
 });

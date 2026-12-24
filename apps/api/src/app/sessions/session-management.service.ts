@@ -301,7 +301,8 @@ export class SessionManagementService {
    * files, its events and search entries. Its usage stays in the
    * statistics, with title and repositories. Only for ended or archived
    * sessions, after `confirm`; directories with work that would be lost
-   * need `acceptLoss` too.
+   * need `acceptLoss` too. `onlyArchived` refuses sessions that are not
+   * archived (any more).
    */
   async delete(sessionId: string, request: unknown): Promise<void> {
     const body = requireObject(request);
@@ -313,6 +314,9 @@ export class SessionManagementService {
     const acceptLoss = body['acceptLoss'] === true;
     await this.locks.run(sessionId, async () => {
       const record = this.require(sessionId);
+      if (body['onlyArchived'] === true && !record.archivedAt) {
+        throw new ConflictException('The session is not archived any more');
+      }
       const blocked = this.deletionBlocked(record);
       if (blocked) {
         throw new ConflictException(blocked);

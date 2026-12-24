@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { DATABASE, type AppDatabase } from '../db/database';
 import {
   repositories,
@@ -109,6 +109,45 @@ export class RepositoryRepository {
       .where(eq(repositories.id, id))
       .run();
     return this.require(id);
+  }
+
+  /**
+   * Removes the repository's record. The database refuses it while a
+   * session (its directories, pull requests) refers to the repository.
+   */
+  delete(id: string): void {
+    this.db.delete(repositories).where(eq(repositories.id, id)).run();
+  }
+
+  /** Puts back a record as it was before {@link delete}. */
+  restore(record: RepositoryRecord): void {
+    this.db.insert(repositories).values(record).run();
+  }
+
+  /**
+   * Sessions with a directory of the repository in any state, also removed
+   * ones; newest change first.
+   */
+  sessionsOf(
+    id: string,
+  ): { id: string; title: string | null; archived: boolean }[] {
+    return this.db
+      .selectDistinct({
+        id: sessions.id,
+        title: sessions.title,
+        archivedAt: sessions.archivedAt,
+        updatedAt: sessions.updatedAt,
+      })
+      .from(sessionDirectories)
+      .innerJoin(sessions, eq(sessions.id, sessionDirectories.sessionId))
+      .where(eq(sessionDirectories.repositoryId, id))
+      .orderBy(desc(sessions.updatedAt))
+      .all()
+      .map((row) => ({
+        id: row.id,
+        title: row.title,
+        archived: row.archivedAt !== null,
+      }));
   }
 
   /**

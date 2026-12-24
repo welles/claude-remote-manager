@@ -26,6 +26,7 @@ import { RepositoryCredentials } from '../repositories/repository-credentials';
 import { SettingsService } from '../settings/settings.service';
 import { TEST_IDENTITY } from '../workspaces/testing/workspace-harness';
 import { SetupScriptRunner } from '../workspaces/setup-script-runner';
+import { WorkspaceEntries } from '../workspaces/workspace-entries';
 import { DENIED_STOP_MESSAGE } from './permission-requests';
 import { SessionEventRepository } from './session-event.repository';
 import { SlashCommandsService } from './slash-commands.service';
@@ -102,6 +103,7 @@ describe('SessionsService', () => {
       settings,
       new RepositoryCredentials(github.service),
       github.service,
+      new WorkspaceEntries(config),
     );
     const created = new SessionsService(
       config,
