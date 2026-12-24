@@ -1043,7 +1043,9 @@ export class PrAutomationService implements OnModuleInit, OnModuleDestroy {
     const told = changed
       ? `Autoclose of the session is ${state} now.`
       : `Nothing changed: autoclose of the session is ${state} already.`;
-    return autoclose &&
+    // Already on, it may be about to end the session (merge CI running).
+    return changed &&
+      autoclose &&
       !session.pullRequests.some((pull) => pull.state === 'open')
       ? `${told} No pull request of the session is open: it ends only after one created from now on is merged or closed.`
       : told;

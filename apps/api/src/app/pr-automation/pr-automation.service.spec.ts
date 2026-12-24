@@ -2326,8 +2326,9 @@ describe('PrAutomationService', () => {
       expect(on.text).toContain('Autoclose of the session is on now');
       expect(on.text).toContain('No pull request of the session is open');
       expect(harness.service.get(created.id).autoclose).toBe(true);
-      expect((await call({ autoclose: true })).text).toContain(
-        'Nothing changed',
+      // Already on, it may be about to end the session: no hint.
+      expect((await call({ autoclose: true })).text).toBe(
+        'Nothing changed: autoclose of the session is on already.',
       );
 
       // The other switches are a pull request's.
