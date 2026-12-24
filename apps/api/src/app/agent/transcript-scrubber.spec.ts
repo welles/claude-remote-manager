@@ -84,6 +84,8 @@ describe('scrubbing transcripts', () => {
     const result = put(`projects/-a/${ID}/tool-results/r.txt`, `a ${SECRET}`);
     const image = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('x')]);
     const binary = put(`projects/-a/${ID}/tool-results/i.png`, image);
+    const task = put(`tasks/${ID}/1.json`, `{"description":"${SECRET}"}`);
+    const env = put(`session-env/${ID}/hook.sh`, `export A=${SECRET}\n`);
     const foreign = put('projects/-a/other.jsonl', `"${SECRET}"\n`);
 
     await scrubClaude();
@@ -110,6 +112,8 @@ describe('scrubbing transcripts', () => {
     expect(statSync(main).mode & 0o777).toBe(0o600);
     expect(readFileSync(agent, 'utf8')).toBe('{"message":{"content":"***"}}\n');
     expect(readFileSync(result, 'utf8')).toBe('a ***');
+    expect(readFileSync(task, 'utf8')).toBe('{"description":"***"}');
+    expect(readFileSync(env, 'utf8')).toBe('export A=***\n');
     expect(readFileSync(binary)).toEqual(image);
     expect(readFileSync(foreign, 'utf8')).toContain(SECRET);
     expect(readdirSync(dirname(main)).sort()).toEqual(

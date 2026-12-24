@@ -195,6 +195,19 @@ export class SecretsPage implements OnInit {
     this.deleteBusy.set(false);
     this.deleteError.set(null);
     this.deleteDialog().open();
+    // Its sessions may have been archived or continued since the list loaded.
+    this.api.get(secret.id).subscribe({
+      next: (current) => {
+        this.secrets.update((list) =>
+          list.map((entry) => (entry.id === current.id ? current : entry)),
+        );
+        if (this.deleting()?.id === current.id) {
+          this.deleting.set(current);
+        }
+      },
+      // The server checks again when deleting.
+      error: () => undefined,
+    });
   }
 
   protected closeDelete(): void {

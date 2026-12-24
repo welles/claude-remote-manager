@@ -158,14 +158,20 @@ describe('SecretsPage', () => {
 
   it('names the sessions that block deleting', async () => {
     const { fixture, element } = await render([
+      secret({ sessions: [{ id: 'y', title: 'Two', archived: false }] }),
+    ]);
+    click(element, 'secret-delete');
+    await settle(fixture);
+    expect(deleteDialog()?.textContent).toContain('Two');
+    // Read again: archived meanwhile, and another session received it.
+    http.expectOne({ method: 'GET', url: '/api/secrets/s1' }).flush(
       secret({
         sessions: [
           { id: 'x', title: 'One', archived: false },
           { id: 'y', title: 'Two', archived: true },
         ],
       }),
-    ]);
-    click(element, 'secret-delete');
+    );
     await settle(fixture);
     expect(deleteDialog()?.textContent).toContain('One');
     expect(deleteDialog()?.textContent).not.toContain('Two');
@@ -177,6 +183,9 @@ describe('SecretsPage', () => {
       secret({ sessions: [{ id: 'x', title: 'One', archived: true }] }),
     ]);
     click(element, 'secret-delete');
+    http
+      .expectOne({ method: 'GET', url: '/api/secrets/s1' })
+      .flush('', { status: 500, statusText: 'Error' });
     await settle(fixture);
     expect(deleteDialog()?.textContent).toContain('An archived session');
     expect(confirmButton().disabled).toBe(false);

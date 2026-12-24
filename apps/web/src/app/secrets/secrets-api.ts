@@ -18,6 +18,10 @@ export class SecretsApi {
     return this.http.get<SecretListResponse>('/api/secrets');
   }
 
+  get(id: string): Observable<SecretDto> {
+    return this.http.get<SecretDto>(path(id));
+  }
+
   create(request: SaveSecretRequest): Observable<SecretDto> {
     return this.http.post<SecretDto>('/api/secrets', request);
   }

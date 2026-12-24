@@ -127,14 +127,20 @@ export class SdkTranscriptReader implements TranscriptReader {
 
   /**
    * The transcript in every project folder, and what Claude Code keeps next
-   * to it (`<id>/`: transcripts of subagents, long tool results).
+   * to it (`<id>/`: transcripts of subagents, long tool results), its task
+   * list and session environment. Not `file-history`: copies of files.
    */
   async scrub(sdkSessionId: string, mask: SecretMasker): Promise<void> {
-    const projects = join(this.configDir(), 'projects');
+    const configDir = this.configDir();
+    const projects = join(configDir, 'projects');
     const files = await conversationFiles(projects, 1, (path) =>
       path.endsWith(`/${sdkSessionId}.jsonl`),
     );
-    for (const folder of await projectFolders(projects)) {
+    for (const folder of [
+      ...(await projectFolders(projects)),
+      join(configDir, 'tasks'),
+      join(configDir, 'session-env'),
+    ]) {
       files.push(
         ...(await conversationFiles(
           join(folder, sdkSessionId),
