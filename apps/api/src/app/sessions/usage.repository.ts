@@ -53,6 +53,19 @@ export class UsageRepository {
     }
   }
 
+  /**
+   * Every engine session ID a turn of the session ended under: the engine
+   * can name a new one, and the session keeps only the last.
+   */
+  engineSessionIds(sessionId: string): string[] {
+    return this.db
+      .selectDistinct({ id: usageRecords.sdkSessionId })
+      .from(usageRecords)
+      .where(eq(usageRecords.sessionId, sessionId))
+      .all()
+      .flatMap(({ id }) => (id ? [id] : []));
+  }
+
   /** Summed usage of one session. */
   totalsForSession(sessionId: string): UsageTotals {
     return (

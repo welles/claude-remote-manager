@@ -101,6 +101,8 @@ export class SecretsPage implements OnInit {
       : null;
   });
   protected readonly deleting = signal<SecretDto | null>(null);
+  /** The sessions could not be read again: the server decides. */
+  protected readonly sessionsUnsure = signal(false);
   /** Sessions that keep the secret from being deleted. */
   protected readonly activeSessions = computed(() =>
     (this.deleting()?.sessions ?? []).filter((session) => !session.archived),
@@ -194,6 +196,7 @@ export class SecretsPage implements OnInit {
     this.deleting.set(secret);
     this.deleteBusy.set(false);
     this.deleteError.set(null);
+    this.sessionsUnsure.set(false);
     this.deleteDialog().open();
     // Its sessions may have been archived or continued since the list loaded.
     this.api.get(secret.id).subscribe({
@@ -205,8 +208,11 @@ export class SecretsPage implements OnInit {
           this.deleting.set(current);
         }
       },
-      // The server checks again when deleting.
-      error: () => undefined,
+      error: () => {
+        if (this.deleting()?.id === secret.id) {
+          this.sessionsUnsure.set(true);
+        }
+      },
     });
   }
 

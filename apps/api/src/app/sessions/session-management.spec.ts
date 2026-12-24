@@ -409,6 +409,27 @@ describe('SessionManagementService', () => {
       expect(history).not.toContain(VALUE);
     });
 
+    it('removes the value from transcripts under earlier engine IDs too', async () => {
+      const { session, secretId } = await withGrant();
+      new UsageRepository(harness.db).record(session.id, 'earlier-id', {
+        haiku: {
+          inputTokens: 1,
+          outputTokens: 1,
+          cacheCreationInputTokens: 0,
+          cacheReadInputTokens: 0,
+          costUsd: 0,
+        },
+      });
+      harness.transcripts.transcripts.set('earlier-id', [
+        { type: 'user', uuid: 'u0', message: { content: VALUE } } as never,
+      ]);
+      await management.archive(session.id, {});
+      await management.deleteSecret(secretId);
+      expect(
+        JSON.stringify(harness.transcripts.transcripts.get('earlier-id')),
+      ).not.toContain(VALUE);
+    });
+
     it('masks a history whose reading began before the deletion', async () => {
       const { session, secretId } = await withGrant();
       await management.archive(session.id, {});
