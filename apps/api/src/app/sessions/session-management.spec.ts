@@ -379,7 +379,8 @@ describe('SessionManagementService', () => {
     it('removes the value from everything kept of archived sessions', async () => {
       const { session, secretId, engineId } = await withGrant();
       await management.archive(session.id, {});
-      const { updatedAt } = harness.sessions.require(session.id);
+      const updatedAt = new Date('2026-01-01T00:00:00Z');
+      harness.sessions.update(session.id, {}, updatedAt);
       const masked = jest.fn();
       harness.service.historyMasked = masked;
       await management.deleteSecret(secretId);
@@ -398,14 +399,60 @@ describe('SessionManagementService', () => {
         title: 'Try ***',
         lastError: 'failed with ***',
       });
-      expect(
-        harness.sessions.require(session.id).updatedAt.getTime(),
-      ).toBeGreaterThanOrEqual(updatedAt.getTime());
+      expect(harness.sessions.require(session.id).updatedAt.getTime()).toBe(
+        updatedAt.getTime(),
+      );
       // Hidden without the secret, too.
       const { events } = await harness.service.historyEvents(session.id);
       const history = JSON.stringify(events);
       expect(history).toContain('Use ***');
       expect(history).not.toContain(VALUE);
+    });
+
+    it('masks a history whose reading began before the deletion', async () => {
+      const { session, secretId } = await withGrant();
+      await management.archive(session.id, {});
+      const read = harness.transcripts.read.bind(harness.transcripts);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      jest
+        .spyOn(harness.transcripts, 'read')
+        .mockImplementationOnce(async (id, cwd) => {
+          const entries = await read(id, cwd);
+          await held;
+          return entries;
+        });
+      const history = harness.service.historyEvents(session.id);
+      const deleted = management.deleteSecret(secretId);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(harness.secrets.byId(secretId)).toBeDefined();
+      release();
+      const events = JSON.stringify((await history).events);
+      expect(events).toContain('Use ***');
+      expect(events).not.toContain(VALUE);
+      await deleted;
+      expect(harness.secrets.list()).toEqual([]);
+    });
+
+    it('is refused when a session was archived while it waited', async () => {
+      const { session, secretId } = await withGrant();
+      await management.archive(session.id, {});
+      const other = await endedSession();
+      let second: Promise<void> | undefined;
+      harness.transcripts.onScrub = async () => {
+        harness.transcripts.onScrub = () => undefined;
+        // Waits for the lock with a plan that lacks the other session.
+        second = management.deleteSecret(secretId);
+        second.catch(() => undefined);
+        harness.secrets.grant(other.id, secretId, false);
+        harness.service.setArchived(other.id, new Date());
+      };
+      await expect(management.deleteSecret(secretId)).rejects.toThrow(
+        'meanwhile',
+      );
+      await expect(second).rejects.toThrow('used meanwhile; try again');
+      await management.deleteSecret(secretId);
+      expect(harness.secrets.list()).toEqual([]);
     });
 
     it('keeps the secret when a transcript cannot be rewritten', async () => {

@@ -861,7 +861,7 @@ shown files are not masked.
 
 A secret cannot be deleted while a session that received it is not archived (409). For archived
 ones the value is first replaced by `***` for good, as nothing masks it afterwards: in the engine's
-files (Claude Code: `projects/*/<id>.jsonl` and `<id>/` with subagents and long tool results;
+files (Claude Code: `projects/*/<id>.jsonl` and `<id>/` with subagents and long tool results, `tasks/<id>`, `session-env/<id>`;
 Codex: the thread's rollouts, also `.zst`) and in what the app stores (events, search index, title,
 last error, message contexts). The session's other secrets are replaced there too, as one may
 contain another; a session unarchived later goes on with the masked transcript. Files are replaced

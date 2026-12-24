@@ -148,6 +148,7 @@ import {
 } from '../common/validation';
 import { TranscriptReader } from '../agent/transcript-reader';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
+import { KeyedMutex } from '../git/keyed-mutex';
 import { LimitsService } from '../limits/limits.service';
 import { AgentEngines } from '../agent/agent-engines';
 import { AccountsService } from '../accounts/accounts.service';
@@ -700,6 +701,11 @@ interface CiWait {
 export class SessionsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SessionsService.name);
   private readonly live = new Map<string, LiveSession>();
+  /**
+   * Reading a session's history and removing secrets from it exclude each
+   * other: what was read before is masked while the secret still exists.
+   */
+  private readonly historyGate = new KeyedMutex();
   /** Sessions whose messages wait, see {@link holdMessagesWhile}. */
   private readonly messageHolds = new Map<string, Promise<void>>();
   /**
@@ -1719,22 +1725,22 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         'The session is still in use; archive it, or try again in a moment',
       );
     }
-    // A history being read is read to its end, not from half-new files.
-    await live?.historyLoaded?.catch(() => undefined);
     // Claude Code uses the app's ID until it names another one.
     const ids =
       record.engine === 'claude-code'
         ? [record.id, record.sdkSessionId]
         : [record.sdkSessionId];
-    for (const id of new Set(ids)) {
-      if (id) {
-        await this.transcriptsFor(record).scrub(id, mask);
+    await this.historyGate.run(sessionId, async () => {
+      for (const id of new Set(ids)) {
+        if (id) {
+          await this.transcriptsFor(record).scrub(id, mask);
+        }
       }
-    }
-    this.maskKept(sessionId, mask);
-    this.contexts?.rewrite(sessionId, mask);
+    });
     const { lastError, pendingMessage, updatedAt } =
       this.requireRecord(sessionId);
+    this.maskKept(sessionId, mask);
+    this.contexts?.rewrite(sessionId, mask);
     this.sessions.update(
       sessionId,
       {
@@ -2593,7 +2599,18 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
    * Builds the log of a session from its transcript and stored events.
    * Returns whether the transcript could be read (or there is none yet).
    */
-  private async loadHistory(
+  private loadHistory(
+    live: LiveSession,
+    record: SessionRecord,
+  ): Promise<boolean> {
+    // The record was read before the gate, so it is masked before it, too.
+    const pendingMessage = this.maskFor(live)(record.pendingMessage);
+    return this.historyGate.run(live.id, () =>
+      this.readHistory(live, { ...record, pendingMessage }),
+    );
+  }
+
+  private async readHistory(
     live: LiveSession,
     record: SessionRecord,
   ): Promise<boolean> {

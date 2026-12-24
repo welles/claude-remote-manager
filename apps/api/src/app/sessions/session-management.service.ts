@@ -276,6 +276,10 @@ export class SessionManagementService {
     // Held to the end, so none is unarchived in between.
     await this.withLocks([...sessionIds].sort(), async () => {
       const plan = store.planRemoval(secretId);
+      if (plan.sessionIds.some((id) => !sessionIds.includes(id))) {
+        // Archived while this waited: not locked.
+        throw new ConflictException('The secret was used meanwhile; try again');
+      }
       for (const sessionId of plan.sessionIds) {
         try {
           await this.sessions.scrubSecrets(
