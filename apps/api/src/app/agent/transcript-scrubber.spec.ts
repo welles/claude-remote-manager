@@ -121,6 +121,66 @@ describe('scrubbing transcripts', () => {
     );
   });
 
+  it('masks fields of tools whatever they are called, and keys', async () => {
+    const file = put(
+      `projects/-a/${ID}.jsonl`,
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [
+            {
+              type: 'tool_use',
+              id: 't1',
+              input: { id: SECRET, state: SECRET, a: { clientId: SECRET } },
+            },
+            {
+              type: 'tool_result',
+              tool_use_id: 't1',
+              content: [{ type: 'text', text: SECRET }],
+            },
+          ],
+        },
+        toolUseResult: { status: SECRET, [SECRET]: 1 },
+      }),
+    );
+    await scrubClaude();
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
+      type: 'assistant',
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 't1',
+            input: { id: '***', state: '***', a: { clientId: '***' } },
+          },
+          {
+            type: 'tool_result',
+            tool_use_id: 't1',
+            content: [{ type: 'text', text: '***' }],
+          },
+        ],
+      },
+      toolUseResult: { status: '***', '***': 1 },
+    });
+  });
+
+  it('replaces values in files that are not text, and leaves odd files alone', async () => {
+    const at = `projects/-a/${ID}/tool-results`;
+    const mixed = put(
+      `${at}/mixed.txt`,
+      Buffer.concat([Buffer.from([0xff, 0x00]), Buffer.from(`${SECRET}é`)]),
+    );
+    const fake = put(`${at}/fake.zst`, `not zstd ${SECRET}`);
+    const outside = put('outside.txt', SECRET);
+    symlinkSync(outside, join(dir, at, 'link'));
+    await scrubClaude();
+    expect(readFileSync(mixed)).toEqual(
+      Buffer.concat([Buffer.from([0xff, 0x00]), Buffer.from('***é')]),
+    );
+    expect(readFileSync(fake, 'utf8')).toBe('not zstd ***');
+    expect(readFileSync(outside, 'utf8')).toBe(SECRET);
+  });
+
   it('has nothing to do without transcripts and refuses links', async () => {
     await scrubClaude();
     const outside = put('outside.jsonl', `"${SECRET}"`);
@@ -160,7 +220,7 @@ describe('scrubbing transcripts', () => {
         db,
         new SecretCipher(join(dir, 'secrets.key'), undefined),
       );
-      const value = 'pa"ss\\word\nline two';
+      const value = 'pä"ss\\word\nline two';
       const { id } = service.create({ name: 'A', value });
       db.insert(sessions)
         .values({ id: ID, status: 'finished', updatedAt: new Date() })
@@ -171,7 +231,14 @@ describe('scrubbing transcripts', () => {
         `projects/-a/${ID}.jsonl`,
         `${JSON.stringify({ payload: { arguments: args } })}\n`,
       );
+      const binary = put(
+        `projects/-a/${ID}/tool-results/b`,
+        Buffer.concat([Buffer.from([0xff]), Buffer.from(value)]),
+      );
       await scrubClaude(service.scrubber(ID));
+      expect(readFileSync(binary)).toEqual(
+        Buffer.concat([Buffer.from([0xff]), Buffer.from('***')]),
+      );
       const entry = JSON.parse(readFileSync(file, 'utf8')) as {
         payload: { arguments: string };
       };

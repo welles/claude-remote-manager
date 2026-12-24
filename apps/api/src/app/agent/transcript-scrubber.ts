@@ -13,26 +13,33 @@ import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { zstdCompress, zstdDecompress } from 'node:zlib';
-import type { SecretMasker } from '../secrets/secret-masker';
+import { maskEverything, type SecretMasker } from '../secrets/secret-masker';
 
 /** Lines handled before other work of the server gets its turn. */
 const LINE_BATCH = 200;
 
 /**
- * What the engines need to find their way in a transcript, next to the
- * fields a masker leaves alone anyway: kept as it is in an entry and in its
- * `message` (Claude Code) or `payload` (Codex).
+ * What the engines need to find their way in a transcript, written by them:
+ * kept as it is in an entry, in its `message` (Claude Code) or `payload`
+ * (Codex) and in the blocks of a `content`. Everything else is masked,
+ * whatever its name: tools choose the fields of their inputs and results.
  */
 const KEPT_FIELDS = [
+  'type',
+  'subtype',
+  'id',
   'uuid',
   'parentUuid',
   'logicalParentUuid',
+  'sessionId',
   'timestamp',
   'version',
   'cwd',
   'role',
   'model',
+  'status',
   'call_id',
+  'tool_use_id',
 ];
 
 type Json = Record<string, unknown>;
@@ -40,60 +47,41 @@ type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** `masked` with the {@link KEPT_FIELDS} of `original`. */
-function withKeptFields(original: Json, masked: Json): Json {
-  const result = { ...masked };
-  for (const field of KEPT_FIELDS) {
-    if (field in original) {
-      result[field] = original[field];
+/** An object of the engine's format: see {@link KEPT_FIELDS}. */
+function scrubEngineObject(original: Json, mask: SecretMasker): Json {
+  const entries = Object.entries(original);
+  const next = entries.map(([key, value]): [string, unknown] => {
+    if (KEPT_FIELDS.includes(key)) {
+      return [key, value];
     }
-  }
-  return result;
-}
-
-/**
- * Empties thinking that was masked: it is signed, so a changed text could
- * be refused when the session is resumed, an omitted one is not.
- */
-function withoutChangedThinking(original: unknown, masked: unknown): unknown {
-  if (!Array.isArray(original) || !Array.isArray(masked)) {
-    return masked;
-  }
-  return masked.map((block: unknown, index) => {
-    const before: unknown = original[index];
-    return isObject(block) &&
-      isObject(before) &&
-      block['type'] === 'thinking' &&
-      block['thinking'] !== before['thinking']
-      ? { ...block, thinking: '' }
-      : block;
+    if ((key === 'message' || key === 'payload') && isObject(value)) {
+      return [key, scrubEngineObject(value, mask)];
+    }
+    if (key === 'content' && Array.isArray(value)) {
+      return [key, scrubBlocks(value, mask)];
+    }
+    const masked = maskEverything(value, mask);
+    // Thinking is signed: a changed text could be refused when the session
+    // is resumed, an omitted one is not.
+    return key === 'thinking' && masked !== value
+      ? [key, '']
+      : [mask.text(key), masked];
   });
+  return next.some(
+    ([key, value], index) =>
+      key !== entries[index][0] || value !== entries[index][1],
+  )
+    ? Object.fromEntries(next)
+    : original;
 }
 
-function scrubEntry(entry: unknown, mask: SecretMasker): unknown {
-  const masked = mask(entry);
-  if (masked === entry || !isObject(entry) || !isObject(masked)) {
-    return masked;
-  }
-  const result = withKeptFields(entry, masked);
-  for (const part of ['message', 'payload']) {
-    const before = entry[part];
-    const after = masked[part];
-    if (isObject(before) && isObject(after)) {
-      result[part] = {
-        ...withKeptFields(before, after),
-        ...('content' in after
-          ? {
-              content: withoutChangedThinking(
-                before['content'],
-                after['content'],
-              ),
-            }
-          : {}),
-      };
-    }
-  }
-  return result;
+function scrubBlocks(blocks: unknown[], mask: SecretMasker): unknown[] {
+  const next = blocks.map((block) =>
+    isObject(block)
+      ? scrubEngineObject(block, mask)
+      : maskEverything(block, mask),
+  );
+  return next.some((block, index) => block !== blocks[index]) ? next : blocks;
 }
 
 /** Masks the entries of a JSONL transcript; other lines stay byte for byte. */
@@ -117,7 +105,9 @@ export async function scrubJsonLines(
       lines[index] = mask.withoutPartialEnd(mask.text(line));
       continue;
     }
-    const scrubbed = scrubEntry(entry, mask);
+    const scrubbed = isObject(entry)
+      ? scrubEngineObject(entry, mask)
+      : maskEverything(entry, mask);
     if (scrubbed !== entry) {
       lines[index] = JSON.stringify(scrubbed);
     }
@@ -129,20 +119,22 @@ export async function scrubJsonLines(
  * Masks a file of an engine's conversation (`.jsonl`, also compressed as
  * `.jsonl.zst`; anything else as text). Written to a new file that then
  * replaces the old one, with its mode and times (Claude Code removes old
- * transcripts by them). Files that are not UTF-8 text stay as they are.
+ * transcripts by them). In files that are not UTF-8 text the bytes of the
+ * values are replaced (see `SecretsService.scrubber`), the rest stays.
  */
 export async function scrubFile(
   path: string,
   mask: SecretMasker,
 ): Promise<void> {
-  const compressed = path.endsWith('.zst');
+  const compressed = path.endsWith('.jsonl.zst');
   const stored = await readFile(path);
   const content = compressed ? await promisify(zstdDecompress)(stored) : stored;
-  const text = content.toString('utf8');
   const lines = /\.jsonl(\.zst)?$/.test(path);
-  if (!lines && !Buffer.from(text, 'utf8').equals(content)) {
-    return;
-  }
+  const utf8 = content.toString('utf8');
+  // Latin-1 keeps every byte as one character.
+  const encoding =
+    lines || Buffer.from(utf8, 'utf8').equals(content) ? 'utf8' : 'latin1';
+  const text = encoding === 'utf8' ? utf8 : content.toString(encoding);
   const scrubbed = lines ? await scrubJsonLines(text, mask) : mask.text(text);
   if (scrubbed === text) {
     return;
@@ -150,7 +142,7 @@ export async function scrubFile(
   const info = await stat(path);
   const next = `${path}.${randomUUID()}.tmp`;
   try {
-    const bytes = Buffer.from(scrubbed, 'utf8');
+    const bytes = Buffer.from(scrubbed, encoding);
     await writeFile(
       next,
       compressed ? await promisify(zstdCompress)(bytes) : bytes,
@@ -167,13 +159,15 @@ export async function scrubFile(
 
 /**
  * The regular files below a directory (up to `depth` directories down)
- * whose path `matches`; none if it does not exist. Links are not followed:
- * one that matches is an error, as what it points to would stay unmasked.
+ * whose path `matches` (default: all); none if it does not exist. Links are
+ * not followed: one that `matches` is an error, as a conversation it points
+ * to would stay unmasked; without `matches` they are left out, as what they
+ * point to is not the engine's.
  */
 export async function conversationFiles(
   dir: string,
   depth: number,
-  matches: (path: string) => boolean = () => true,
+  matches?: (path: string) => boolean,
 ): Promise<string[]> {
   let entries;
   try {
@@ -191,8 +185,8 @@ export async function conversationFiles(
       if (depth > 0) {
         files.push(...(await conversationFiles(path, depth - 1, matches)));
       }
-    } else if (matches(path)) {
-      if (entry.isSymbolicLink()) {
+    } else if (!matches || matches(path)) {
+      if (matches && entry.isSymbolicLink()) {
         throw new Error(`${path} is a link`);
       }
       if (entry.isFile()) {
