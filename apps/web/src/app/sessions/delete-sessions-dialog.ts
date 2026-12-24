@@ -1,7 +1,9 @@
 import {
   Component,
   DestroyRef,
+  Injectable,
   computed,
+  effect,
   inject,
   output,
   signal,
@@ -59,6 +61,18 @@ const count = (n: number) => `${n} ${n === 1 ? 'session' : 'sessions'}`;
 /** The session is gone already: as good as deleted. */
 const isGone = (error: unknown) =>
   error instanceof HttpErrorResponse && error.status === 404;
+
+/**
+ * The running deletion. It outlives the dialog that started it: one opened
+ * after coming back to the archive shows it instead of starting another.
+ */
+@Injectable({ providedIn: 'root' })
+export class SessionDeletionRun {
+  readonly deleting = signal(false);
+  readonly stopping = signal(false);
+  readonly done = signal(0);
+  readonly total = signal(0);
+}
 
 /**
  * Deletes several archived sessions for good. Reads first what each would
@@ -233,6 +247,8 @@ export class DeleteSessionsDialog {
   private readonly toasts = inject(Toasts);
   private readonly dialog = viewChild.required(AppDialog);
   private destroyed = false;
+  /** This dialog started the running deletion. */
+  private started = false;
   private checking: Subscription | null = null;
 
   /** Emitted for each session once it is deleted. */
@@ -270,12 +286,22 @@ export class DeleteSessionsDialog {
     this.acceptLoss() ? this.deletable() : this.safe(),
   );
 
-  protected readonly deleting = signal(false);
-  protected readonly stopping = signal(false);
-  protected readonly done = signal(0);
-  protected readonly total = signal(0);
+  private readonly run = inject(SessionDeletionRun);
+  protected readonly deleting = this.run.deleting;
+  protected readonly stopping = this.run.stopping;
+  protected readonly done = this.run.done;
+  protected readonly total = this.run.total;
+  /** Shows a deletion another dialog started: closes when it is over. */
+  private readonly watching = signal(false);
 
   constructor() {
+    effect(() => {
+      if (this.watching() && !this.deleting()) {
+        this.watching.set(false);
+        this.close();
+        this.finished.emit();
+      }
+    });
     inject(DestroyRef).onDestroy(() => {
       this.destroyed = true;
       this.checking?.unsubscribe();
@@ -287,6 +313,7 @@ export class DeleteSessionsDialog {
     this.open.set(true);
     this.dialog().open();
     if (this.deleting()) {
+      this.watching.set(!this.started);
       return;
     }
     this.sessions.set(
@@ -342,6 +369,7 @@ export class DeleteSessionsDialog {
     this.done.set(0);
     this.stopping.set(false);
     this.deleting.set(true);
+    this.started = true;
     from(entries)
       .pipe(
         // Checked before each one: a stop lets the running one finish.
@@ -384,6 +412,7 @@ export class DeleteSessionsDialog {
         complete: () => {
           const open = entries.length - deleted - failures.length;
           this.deleting.set(false);
+          this.started = false;
           if (!this.destroyed) {
             this.close();
             this.finished.emit();
@@ -413,6 +442,7 @@ export class DeleteSessionsDialog {
 
   protected onClosed(): void {
     this.open.set(false);
+    this.watching.set(false);
     this.checking?.unsubscribe();
     this.checking = null;
   }

@@ -45,6 +45,7 @@ import {
 import { SettingsService } from '../settings/settings.service';
 import {
   LOCAL_PROJECT_RULE,
+  UnsafePathError,
   WorkspaceEntries,
 } from '../workspaces/workspace-entries';
 import {
@@ -587,7 +588,13 @@ export class RepositoriesService implements OnModuleInit {
       // Set aside first: from the moment the record is gone, a new project
       // may take the name and path.
       const aside = this.asidePath(id);
-      const exists = await this.entries.verify(localPath, LOCAL_PROJECT_RULE);
+      const exists = await this.entries
+        .verify(localPath, LOCAL_PROJECT_RULE)
+        .catch((error: unknown) => {
+          throw error instanceof UnsafePathError
+            ? new ConflictException(error.message)
+            : error;
+        });
       if (exists) {
         await rename(localPath, aside);
       }
