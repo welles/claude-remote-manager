@@ -101,6 +101,10 @@ export class SecretsPage implements OnInit {
       : null;
   });
   protected readonly deleting = signal<SecretDto | null>(null);
+  /** Sessions that keep the secret from being deleted. */
+  protected readonly activeSessions = computed(() =>
+    (this.deleting()?.sessions ?? []).filter((session) => !session.archived),
+  );
   protected readonly deleteBusy = signal(false);
   protected readonly deleteError = signal<string | null>(null);
 
@@ -167,9 +171,7 @@ export class SecretsPage implements OnInit {
     this.saving.set(true);
     this.saveError.set(null);
     const call =
-      id && !wasNew
-        ? this.api.update(id, request)
-        : this.api.create(request);
+      id && !wasNew ? this.api.update(id, request) : this.api.create(request);
     call.subscribe({
       next: (secret) => {
         this.saving.set(false);
@@ -220,7 +222,9 @@ export class SecretsPage implements OnInit {
       },
       error: (error: unknown) => {
         this.deleteBusy.set(false);
-        this.deleteError.set(errorMessage(error, 'The secret was not deleted.'));
+        this.deleteError.set(
+          errorMessage(error, 'The secret was not deleted.'),
+        );
       },
     });
   }

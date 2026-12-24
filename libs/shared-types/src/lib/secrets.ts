@@ -42,7 +42,10 @@ export interface SecretDto {
   description: string | null;
   /** Length of the value in characters. */
   length: number;
-  /** Sessions that received it (archived ones too): it cannot be deleted. */
+  /**
+   * Sessions that received it: it can be deleted once all are archived
+   * (its value is then removed from their history).
+   */
   sessions: SecretSessionDto[];
   createdAt: string;
   updatedAt: string;

@@ -1676,22 +1676,74 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   private maskEarlier(sessionId: string): void {
     const mask = this.maskFor({ id: sessionId });
     try {
-      const live = this.live.get(sessionId);
-      live?.log.rewrite((event) => maskEvent(mask, event), mask.text);
-      live?.stream.rebase(mask);
-      this.storedEvents.rewrite(sessionId, (event) => maskEvent(mask, event));
-      this.historyMasked?.(sessionId, mask.text);
-      // The title may be the start of the first message.
-      const title = this.sessions.get(sessionId)?.title;
-      if (title && mask.text(title) !== title) {
-        this.sessions.update(sessionId, { title: mask.text(title) });
-      }
+      this.maskKept(sessionId, mask);
     } catch (error) {
       // The secret is stored; the call that waits for it goes on.
       this.logger.warn(
         `Could not mask the earlier events of ${sessionId}: ${String(error)}`,
       );
     }
+  }
+
+  /** Masks the session's log, stored events, search entries and title. */
+  private maskKept(sessionId: string, mask: SecretMasker): void {
+    const live = this.live.get(sessionId);
+    live?.log.rewrite((event) => maskEvent(mask, event), mask.text);
+    live?.stream.rebase(mask);
+    this.storedEvents.rewrite(sessionId, (event) => maskEvent(mask, event));
+    this.historyMasked?.(sessionId, mask.text);
+    // The title may be the start of the first message.
+    const record = this.sessions.get(sessionId);
+    if (record?.title && mask.text(record.title) !== record.title) {
+      this.sessions.update(sessionId, { title: mask.text(record.title) });
+    }
+  }
+
+  /**
+   * Replaces what `mask` masks in everything kept of an archived session's
+   * conversation, for good: the engine's own transcript and what the app
+   * stores. After that the values are not needed for masking any more.
+   * Rejects when something could not be rewritten.
+   */
+  async scrubSecrets(sessionId: string, mask: SecretMasker): Promise<void> {
+    const record = this.requireRecord(sessionId);
+    const live = this.live.get(sessionId);
+    if (
+      !record.archivedAt ||
+      live?.run ||
+      live?.starting ||
+      // Its last process may still write to the transcript.
+      this.exits.has(sessionId)
+    ) {
+      throw new ConflictException(
+        'The session is still in use; archive it, or try again in a moment',
+      );
+    }
+    // A history being read is read to its end, not from half-new files.
+    await live?.historyLoaded?.catch(() => undefined);
+    // Claude Code uses the app's ID until it names another one.
+    const ids =
+      record.engine === 'claude-code'
+        ? [record.id, record.sdkSessionId]
+        : [record.sdkSessionId];
+    for (const id of new Set(ids)) {
+      if (id) {
+        await this.transcriptsFor(record).scrub(id, mask);
+      }
+    }
+    this.maskKept(sessionId, mask);
+    this.contexts?.rewrite(sessionId, mask);
+    const { lastError, pendingMessage, updatedAt } =
+      this.requireRecord(sessionId);
+    this.sessions.update(
+      sessionId,
+      {
+        lastError: lastError === null ? null : mask.text(lastError),
+        pendingMessage: mask(pendingMessage),
+      },
+      updatedAt,
+    );
+    this.publishUpdate(sessionId);
   }
 
   /** The value of a secret the agent handed over, for the user. */

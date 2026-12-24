@@ -89,6 +89,8 @@ Instructions for Claude sessions working on this repository. What the app is and
 - Since 2026-12-23: secrets of a single session (`request_secret`: the owner enters a value;
   `hand_over_secret`: Claude gives the owner a file's content to copy), lost with the session
   after a warning, or kept as app-wide secrets.
+- Since 2026-12-24: a secret can be deleted once every session that received it is archived; its value
+  is first replaced by `***` for good in their transcripts and stored events.
 - Deferred by the owner: **Rewind** (undo a turn with its file changes).
 - Open: previews of dev servers are built but off (no preview domain yet; a
   wildcard two labels below the app's domain needs Cloudflare's Advanced Certificate, or a

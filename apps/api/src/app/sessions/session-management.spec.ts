@@ -333,6 +333,130 @@ describe('SessionManagementService', () => {
     });
   });
 
+  describe('deleting an app-wide secret', () => {
+    const VALUE = 'sk_live_abcdef123';
+    /** An ended session that received API_TOKEN and has it in its history. */
+    const withGrant = async () => {
+      const session = await endedSession();
+      const secret =
+        harness.secrets.byName('API_TOKEN') ??
+        harness.secrets.create({ name: 'API_TOKEN', value: VALUE });
+      harness.secrets.grant(session.id, secret.id, true);
+      const engineId = 'engine-session';
+      harness.transcripts.transcripts.set(engineId, [
+        {
+          type: 'user',
+          uuid: 'u1',
+          session_id: engineId,
+          parent_tool_use_id: null,
+          message: { role: 'user', content: `Use ${VALUE}` },
+        } as never,
+      ]);
+      harness.sessions.update(session.id, {
+        sdkSessionId: engineId,
+        title: `Try ${VALUE}`,
+        lastError: `failed with ${VALUE}`,
+      });
+      new SessionEventRepository(harness.db).add(
+        session.id,
+        { type: 'notice', level: 'info', text: `Saw ${VALUE}` },
+        { uuid: null, userId: null },
+      );
+      return { session, secretId: secret.id, engineId };
+    };
+
+    it('is refused while a session that received it is not archived', async () => {
+      const { secretId, engineId } = await withGrant();
+      await expect(management.deleteSecret(secretId)).rejects.toThrow(
+        'archive or delete it first',
+      );
+      expect(harness.secrets.byId(secretId)).toBeDefined();
+      expect(
+        JSON.stringify(harness.transcripts.transcripts.get(engineId)),
+      ).toContain(VALUE);
+    });
+
+    it('removes the value from everything kept of archived sessions', async () => {
+      const { session, secretId, engineId } = await withGrant();
+      await management.archive(session.id, {});
+      const { updatedAt } = harness.sessions.require(session.id);
+      const masked = jest.fn();
+      harness.service.historyMasked = masked;
+      await management.deleteSecret(secretId);
+
+      expect(harness.secrets.list()).toEqual([]);
+      expect(masked).toHaveBeenCalledWith(session.id, expect.any(Function));
+      expect(
+        JSON.stringify(harness.transcripts.transcripts.get(engineId)),
+      ).toContain('Use ***');
+      const stored = JSON.stringify(
+        new SessionEventRepository(harness.db).list(session.id),
+      );
+      expect(stored).toContain('Saw ***');
+      expect(stored).not.toContain(VALUE);
+      expect(harness.sessions.require(session.id)).toMatchObject({
+        title: 'Try ***',
+        lastError: 'failed with ***',
+      });
+      expect(
+        harness.sessions.require(session.id).updatedAt.getTime(),
+      ).toBeGreaterThanOrEqual(updatedAt.getTime());
+      // Hidden without the secret, too.
+      const { events } = await harness.service.historyEvents(session.id);
+      const history = JSON.stringify(events);
+      expect(history).toContain('Use ***');
+      expect(history).not.toContain(VALUE);
+    });
+
+    it('keeps the secret when a transcript cannot be rewritten', async () => {
+      const { session, secretId } = await withGrant();
+      await management.archive(session.id, {});
+      harness.transcripts.scrubFailing = true;
+      await expect(management.deleteSecret(secretId)).rejects.toThrow(
+        /The secret was kept.*read-only/,
+      );
+      expect(harness.secrets.get(secretId).sessions).toHaveLength(1);
+      harness.transcripts.scrubFailing = false;
+      await management.deleteSecret(secretId);
+      expect(harness.secrets.list()).toEqual([]);
+    });
+
+    it('unarchives a session only after the deletion', async () => {
+      const { session, secretId } = await withGrant();
+      await management.archive(session.id, {});
+      let unarchived: Promise<SessionDto> | undefined;
+      harness.transcripts.onScrub = () => {
+        unarchived ??= management.unarchive(session.id);
+      };
+      await management.deleteSecret(secretId);
+      expect(harness.secrets.list()).toEqual([]);
+      expect((await unarchived)?.archivedAt).toBeNull();
+    });
+
+    it('is refused when another session received it or it changed meanwhile', async () => {
+      const { session, secretId } = await withGrant();
+      await management.archive(session.id, {});
+      const other = await endedSession();
+      harness.transcripts.onScrub = () =>
+        harness.secrets.grant(other.id, secretId, false);
+      await expect(management.deleteSecret(secretId)).rejects.toThrow(
+        'archive or delete it first',
+      );
+      await management.archive(other.id, {});
+      harness.transcripts.onScrub = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        harness.secrets.update(secretId, {
+          name: 'API_TOKEN',
+          value: 'another-value',
+        });
+      };
+      await expect(management.deleteSecret(secretId)).rejects.toThrow(
+        'changed or was used meanwhile',
+      );
+      expect(harness.secrets.byId(secretId)).toBeDefined();
+    });
+  });
+
   describe("the session's own secrets", () => {
     const VALUE = 'only-in-this-session';
     const withSecret = async () => {
@@ -408,7 +532,7 @@ describe('SessionManagementService', () => {
       const session = await withSecret();
       const archived = await management.archive(session.id, {});
       expect(archived.session.secrets).toHaveLength(1);
-      management.unarchive(session.id);
+      await management.unarchive(session.id);
 
       // Accepted, but the clone is kept for its work: nothing is removed.
       await writeFile(join(session.cwd, 'draft.txt'), 'not committed');
@@ -486,7 +610,7 @@ describe('SessionManagementService', () => {
         'archived already',
       );
 
-      expect(management.unarchive(session.id).archivedAt).toBeNull();
+      expect((await management.unarchive(session.id)).archivedAt).toBeNull();
       expect(harness.service.list().map((entry) => entry.id)).toContain(
         session.id,
       );
@@ -496,7 +620,7 @@ describe('SessionManagementService', () => {
       const session = await idleSession();
       await management.archive(session.id, {});
       expect(existsSync(session.cwd)).toBe(true);
-      management.unarchive(session.id);
+      await management.unarchive(session.id);
       await harness.service.send(session.id, { text: 'continue' });
       expect(harness.service.get(session.id).status).toBe('running');
       await waitFor(() => harness.runner.runs.length === 2);

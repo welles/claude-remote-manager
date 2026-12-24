@@ -264,7 +264,8 @@ export const secrets = sqliteTable('secrets', {
 
 /**
  * Secrets a session received: masked in its events, and the secret cannot
- * be deleted while the session exists. `forSession`: the user allowed it
+ * be deleted while the session is not archived (deleting it removes the
+ * value from the history of archived ones). `forSession`: the user allowed it
  * for the rest of the session (asked no more).
  */
 export const sessionSecrets = sqliteTable(

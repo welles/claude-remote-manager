@@ -1,13 +1,19 @@
+import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Injectable, Logger } from '@nestjs/common';
 import type { AgentHistoryEntry } from './agent-events';
 import { claudeHistory } from './claude-events';
+import type { SecretMasker } from '../secrets/secret-masker';
 import {
   withCompactedMessages,
   type TranscriptMessage,
 } from './compacted-transcript';
 import { loadAgentSdk } from './sdk-agent-runner';
+import { conversationFiles, scrubFile } from './transcript-scrubber';
+
+/** Directories below a session's own one (`subagents`, `tool-results`, …). */
+const SESSION_DIRECTORY_DEPTH = 8;
 
 /** Reads the conversation of a Claude Code session from its transcript. */
 export abstract class TranscriptReader {
@@ -49,6 +55,13 @@ export abstract class TranscriptReader {
    * already, so its reader has none).
    */
   remove?(engineSessionId: string): Promise<void>;
+
+  /**
+   * Replaces what `mask` masks in the engine's own files of a conversation,
+   * for good. Only while no process has the session open. Rejects when a
+   * file could not be rewritten; again changes nothing more.
+   */
+  abstract scrub(engineSessionId: string, mask: SecretMasker): Promise<void>;
 }
 
 @Injectable()
@@ -85,8 +98,7 @@ export class SdkTranscriptReader implements TranscriptReader {
         await loadAgentSdk(),
         messages,
         sdkSessionId,
-        // As the SDK reads it (all accounts share the main directory's).
-        process.env['CLAUDE_CONFIG_DIR'] || join(homedir(), '.claude'),
+        this.configDir(),
       );
     } catch (error) {
       this.logger.warn(
@@ -113,6 +125,33 @@ export class SdkTranscriptReader implements TranscriptReader {
     return info ? `${info.fileSize ?? '?'}@${info.lastModified}` : null;
   }
 
+  /**
+   * The transcript in every project folder, and what Claude Code keeps next
+   * to it (`<id>/`: transcripts of subagents, long tool results).
+   */
+  async scrub(sdkSessionId: string, mask: SecretMasker): Promise<void> {
+    const projects = join(this.configDir(), 'projects');
+    const files = await conversationFiles(projects, 1, (path) =>
+      path.endsWith(`/${sdkSessionId}.jsonl`),
+    );
+    for (const folder of await projectFolders(projects)) {
+      files.push(
+        ...(await conversationFiles(
+          join(folder, sdkSessionId),
+          SESSION_DIRECTORY_DEPTH,
+        )),
+      );
+    }
+    for (const file of files) {
+      await scrubFile(file, mask);
+    }
+  }
+
+  /** As the SDK reads it (all accounts share the main directory's). */
+  private configDir(): string {
+    return process.env['CLAUDE_CONFIG_DIR'] || join(homedir(), '.claude');
+  }
+
   private async info(sdkSessionId: string, cwd?: string) {
     const sdk = await loadAgentSdk();
     return sdk.getSessionInfo(sdkSessionId, cwd ? { dir: cwd } : undefined);
@@ -124,5 +163,20 @@ export class SdkTranscriptReader implements TranscriptReader {
       (await this.info(sdkSessionId, cwd)) ??
       (anywhere ? await this.info(sdkSessionId) : undefined)
     );
+  }
+}
+
+/** The project folders of Claude Code's transcripts. */
+async function projectFolders(projects: string): Promise<string[]> {
+  try {
+    const entries = await readdir(projects, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => join(projects, entry.name));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return [];
+    }
+    throw error;
   }
 }

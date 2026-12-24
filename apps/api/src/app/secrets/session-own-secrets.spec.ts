@@ -478,7 +478,7 @@ describe('secrets of a session', () => {
       harness.service.keepSecret(session.id, id, { name: 'AGAIN' }),
     ).toThrow('already');
 
-    harness.secrets.remove(row?.id as string);
+    harness.secrets.remove(harness.secrets.planRemoval(row?.id as string));
     expect(harness.secrets.own.atRisk(session.id)).toHaveLength(1);
   });
 

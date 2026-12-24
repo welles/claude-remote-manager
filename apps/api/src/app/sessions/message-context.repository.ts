@@ -3,6 +3,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { MessageReference } from '@claude-remote-manager/shared-types';
 import { DATABASE, type AppDatabase } from '../db/database';
 import { messageContexts } from '../db/schema';
+import type { SecretMasker } from '../secrets/secret-masker';
 
 /** What the app gave Claude with one user message (see the table). */
 export interface MessageContextRecord {
@@ -64,6 +65,28 @@ export class MessageContextRepository {
           context: row.context,
         }
       : null;
+  }
+
+  /** Replaces the texts of a session's contexts and references. */
+  rewrite(sessionId: string, mask: SecretMasker): void {
+    const rows = this.db
+      .select()
+      .from(messageContexts)
+      .where(eq(messageContexts.sessionId, sessionId))
+      .all();
+    for (const row of rows) {
+      const references = JSON.stringify(
+        mask(JSON.parse(row.references) as MessageReference[]),
+      );
+      const context = row.context === null ? null : mask.text(row.context);
+      if (references !== row.references || context !== row.context) {
+        this.db
+          .update(messageContexts)
+          .set({ references, context })
+          .where(eq(messageContexts.messageId, row.messageId))
+          .run();
+      }
+    }
   }
 
   /** Summaries of a session's messages, by message ID. */
