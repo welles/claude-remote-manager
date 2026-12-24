@@ -358,6 +358,35 @@ describe('PermissionCard', () => {
     expect(element.textContent).not.toContain('"pull_request"');
   });
 
+  it('names no pull request when Claude switches only autoclose', async () => {
+    const element = await render(
+      permissionRequest({
+        toolName: 'mcp__crm__set_pr_automation',
+        title: null,
+        displayName: null,
+        input: { autoclose: true },
+        pullRequestAutomation: {
+          repository: 'acme/app',
+          pullRequest: null,
+          title: null,
+          autofix: null,
+          automerge: null,
+          reviewLoop: null,
+          autoclose: true,
+        },
+      }),
+    );
+    expect(element.textContent).toContain('Switch autoclose of the session');
+    const automation = element.querySelector(
+      '[data-testid="pull-request-automation"]',
+    );
+    expect(automation?.textContent).not.toContain('Pull request');
+    expect(
+      automation?.querySelector('[data-testid="automation-autoclose"]')
+        ?.textContent,
+    ).toContain('turn on');
+  });
+
   it('collects answers to Claude’s questions', async () => {
     const element = await render(
       permissionRequest({

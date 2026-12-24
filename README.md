@@ -2332,7 +2332,8 @@ all open pull requests of the session, also without autofix
 
 Claude switches them too, with the tool `set_pr_automation` (repository, pull request,
 `autofix`, `automerge`, `review_loop`, `autoclose`; omitted switches stay): autofix, automerge
-and the review loop of the session's own open pull requests, autoclose of the session (whichever pull request is named), as the switches do (`PrAutomationService.setAutomationByClaude`); switches already
+and the review loop of the session's own open pull requests, autoclose of the session (whichever pull request is named; alone also
+without one, so before the first exists: `setAutocloseByClaude`), as the switches do (`PrAutomationService.setAutomationByClaude`); switches already
 as asked are left alone. It asks as the permission mode says (the dialog shows the pull
 request and each switch it sets), and the session's history notes each change. It only turns
 switches off during an Autofix run (from its message to the end of the turn it started,

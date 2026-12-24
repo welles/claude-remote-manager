@@ -2311,6 +2311,39 @@ describe('PrAutomationService', () => {
       expect(record(pull)).toMatchObject({ autofix: false, automerge: false });
     });
 
+    it('lets Claude switch autoclose before the first pull request', async () => {
+      const created = await harness.service.create({
+        prompt: 'Work',
+        repositories: [{ repositoryId }],
+      });
+      await harness.prepared(created.id);
+      const tool = harness.support.setPrAutomationTool(created.id);
+      const call = (input: Record<string, unknown>) =>
+        tool.handler(input, { toolUseId: null });
+
+      const on = await call({ autoclose: true });
+      expect(on.isError).toBeFalsy();
+      expect(on.text).toContain('Autoclose of the session is on now');
+      expect(on.text).toContain('No pull request of the session is open');
+      expect(harness.service.get(created.id).autoclose).toBe(true);
+      expect((await call({ autoclose: true })).text).toContain(
+        'Nothing changed',
+      );
+
+      // The other switches are a pull request's.
+      for (const input of [{}, { autoclose: false, automerge: true }]) {
+        const refused = await call(input);
+        expect(refused.isError).toBe(true);
+        expect(refused.text).toContain('Name the pull request');
+      }
+      expect(harness.service.get(created.id).autoclose).toBe(true);
+
+      expect((await call({ autoclose: false })).text).toBe(
+        'Autoclose of the session is off now.',
+      );
+      expect(harness.service.get(created.id).autoclose).toBe(false);
+    });
+
     it('shows the switches of set_pr_automation in the approval', async () => {
       const { pull } = await sessionWithPullRequest();
       const run = harness.runner.last;
@@ -2374,6 +2407,12 @@ describe('PrAutomationService', () => {
         { toolUseId: null },
       );
       expect(autoclose.isError).toBe(true);
+      const unnamed = await tool.handler(
+        { autoclose: true },
+        { toolUseId: null },
+      );
+      expect(unnamed.isError).toBe(true);
+      expect(unnamed.text).toContain('can only be turned off');
       expect(harness.service.get(session.id).autoclose).toBe(false);
 
       const loop = await tool.handler(

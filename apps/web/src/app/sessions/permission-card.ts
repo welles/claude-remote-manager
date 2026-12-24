@@ -14,6 +14,7 @@ import {
   type PlanApprovalMode,
   type RepositoryAdditionCall,
   type UserQuestion,
+  switchesOnlyAutoclose,
 } from '@claude-remote-manager/shared-types';
 import { FileDiffCard } from '../diffs/file-diff-card';
 import { MarkdownPipe } from './markdown.pipe';
@@ -97,6 +98,7 @@ export class PermissionCard {
     reviewLoop: 'review loop',
     autoclose: 'autoclose (session)',
   } as const;
+  protected readonly switchesOnlyAutoclose = switchesOnlyAutoclose;
   protected readonly summary = computed(() => requestSummary(this.request()));
   protected readonly diffLabel = computed(() => {
     const diff = this.request().diff;

@@ -1,4 +1,7 @@
-import type { PermissionRequestEvent } from '@claude-remote-manager/shared-types';
+import {
+  switchesOnlyAutoclose,
+  type PermissionRequestEvent,
+} from '@claude-remote-manager/shared-types';
 
 /** One labelled piece of what Claude wants to do. */
 export interface SummaryField {
@@ -122,7 +125,9 @@ export function requestSummary(
       } else if (request.pullRequestMerge) {
         action = 'Merge a pull request';
       } else if (request.pullRequestAutomation) {
-        action = 'Switch the automation of a pull request';
+        action = switchesOnlyAutoclose(request.pullRequestAutomation)
+          ? 'Switch autoclose of the session'
+          : 'Switch the automation of a pull request';
       } else if (request.secretRead) {
         action = 'Read a secret';
       } else if (request.secretRequest) {

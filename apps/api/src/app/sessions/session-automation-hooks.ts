@@ -133,4 +133,12 @@ export class SessionAutomationHooks {
         switches: PullRequestAutomationSwitches,
       ) => string)
     | null = null;
+
+  /**
+   * The tool `set_pr_automation` without a pull request: switches autoclose
+   * of the session, also before its first pull request. Returns what Claude
+   * is told; throws when it is refused.
+   */
+  setAutoclose: ((sessionId: string, autoclose: boolean) => string) | null =
+    null;
 }

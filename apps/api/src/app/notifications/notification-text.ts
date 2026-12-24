@@ -1,8 +1,9 @@
-import type {
-  ApprovalAction,
-  PermissionRequestEvent,
-  PullRequestDto,
-  SessionDto,
+import {
+  switchesOnlyAutoclose,
+  type ApprovalAction,
+  type PermissionRequestEvent,
+  type PullRequestDto,
+  type SessionDto,
 } from '@claude-remote-manager/shared-types';
 import { shorten, shortenMiddle } from './notification';
 
@@ -119,6 +120,12 @@ export function approvalSummary(
   }
   if (request.pullRequestAutomation) {
     const automation = request.pullRequestAutomation;
+    if (switchesOnlyAutoclose(automation)) {
+      return {
+        action: 'Switch autoclose of the session',
+        detail: automation.autoclose ? 'on' : 'off',
+      };
+    }
     return {
       action: 'Switch the automation of a pull request',
       detail: shorten(
