@@ -116,10 +116,15 @@
         data-testid="project-name"
       />
       <mat-hint
-        >New local repository without remote; later sessions can work on it
-        too</mat-hint
+        >{{ projectGitHub() ? 'New GitHub repository with a README; later
+        sessions can work on it too' : 'New local repository without remote;
+        later sessions can work on it too' }}</mat-hint
       >
     </mat-form-field>
+    <app-github-project-fields
+      [(target)]="projectGitHub"
+      [disabled]="creating()"
+    />
     } @if (mode() === 'scratch') {
     <p class="m-0 text-on-surface-variant">
       The session gets an empty directory of its own, without git.

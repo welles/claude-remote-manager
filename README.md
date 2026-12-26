@@ -1844,8 +1844,8 @@ its branches and tags, and points the existing session clones' `origin` there (s
 ### How a session gets its directories
 
 1. `POST /api/sessions` with `repositories: [{ repositoryId, baseBranch? }, …]` (the first is
-   the main repository), `newProject: { name }` (creates the local project and makes it the
-   main repository), or `scratch: true`. The request is validated and a slug is chosen:
+   the main repository), `newProject: { name, github? }` (creates the project, local or
+   [on GitHub](#local-projects-on-github), and makes it the main repository), or `scratch: true`. The request is validated and a slug is chosen:
    the date (in the time zone `TZ` names, else UTC) plus 6 random characters (`crypto.randomInt`), e.g. `2026-11-20-k3x9q2`,
    unique among sessions and directories. Nothing of the title or prompt goes into it, so the
    branch pushed to the remote and the directory names reveal nothing of the task.
@@ -1876,7 +1876,7 @@ configuration). Two ways in:
 
 - **By the user**: "Add repository" in the session details (Repositories and pull requests),
   with the choices of the new-session form: a repository (registered, a local project or any
-  from GitHub, in one field), one by clone URL, a new local project (new ones are
+  from GitHub, in one field), one by clone URL, a new project, local or on GitHub (new ones are
   registered first, through the same routes and validation as in the form), and the base
   branch. `POST /api/sessions/:id/repositories` with `{ repositoryId, baseBranch? }`.
 - **By Claude**: the tool `add_repository` (`repository` as `owner/name`, or `url`; optional
@@ -2262,6 +2262,15 @@ project's branches and tags there, or attaches an existing empty repository the 
 access. It creates the repository as the owner, in their personal account
 (`POST /user/repos`) or in one of their organizations (`POST /orgs/{org}/repos`); the form
 offers both.
+
+A new project can also start on GitHub: with "Create a repository on GitHub" (new-session form,
+"Add repository" of a session, Repositories page) the owner picks their account or an
+organization and the visibility (default: private). `newProject` of `POST /api/sessions` and
+`projectName` of `POST /api/repositories` take it as `github: { owner, private? }`. GitHub
+creates the repository with a README (`auto_init`), so it has a default branch; the app
+registers it like any GitHub repository (`<owner>/<project>`, no local project) and clones it.
+If GitHub refuses, nothing is registered and no session starts. If only the clone fails, the
+repository stays registered with the error and is cloned on next use.
 
 ## PR automation
 

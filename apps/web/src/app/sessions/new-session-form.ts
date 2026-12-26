@@ -27,6 +27,7 @@ import {
   type AccountDto,
   type AgentEngineId,
   type CreateSessionRequest,
+  type NewGitHubRepository,
   type RepositoryBranchesResponse,
   type RepositoryDto,
   type SessionDto,
@@ -45,6 +46,10 @@ import {
   RepositoriesApi,
   errorMessage,
 } from '../repositories/repositories-api';
+import {
+  GitHubProjectFields,
+  githubTargetComplete,
+} from '../repositories/github-project-fields';
 import { RepositoryField } from '../repositories/repository-field';
 import { ModelsStore } from './models-store';
 import { AccountsStore } from '../accounts/accounts-store';
@@ -148,6 +153,7 @@ export interface SessionPrefill {
   imports: [
     DraftImages,
     FormsModule,
+    GitHubProjectFields,
     MatButtonModule,
     AppIcon,
     MarkdownEditor,
@@ -279,6 +285,8 @@ export class NewSessionForm implements OnInit {
   protected permissionMode: SessionPermissionMode =
     initialPermissionMode(DEFAULT_ENGINE);
   protected projectName = '';
+  /** The new project's repository on GitHub; `null`: a local project. */
+  protected readonly projectGitHub = signal<NewGitHubRepository | null>(null);
   protected readonly mode = signal<SessionMode>('repository');
   protected readonly choices = signal<RepositoryChoice[]>([emptyChoice()]);
   protected readonly creating = signal(false);
@@ -553,7 +561,10 @@ export class NewSessionForm implements OnInit {
       case 'scratch':
         return true;
       case 'project':
-        return PROJECT_NAME_PATTERN.test(this.projectName.trim());
+        return (
+          PROJECT_NAME_PATTERN.test(this.projectName.trim()) &&
+          githubTargetComplete(this.projectGitHub())
+        );
       default:
         return (this.choices()[0]?.repositoryId ?? '') !== '';
     }
@@ -569,6 +580,7 @@ export class NewSessionForm implements OnInit {
         repositoryId: choice.repositoryId,
         ...(choice.baseBranch ? { baseBranch: choice.baseBranch } : {}),
       }));
+    const github = this.projectGitHub();
     const references = this.draftReferences.requests(this.prompt.trim());
     const request: CreateSessionRequest = {
       prompt: this.prompt.trim(),
@@ -581,7 +593,12 @@ export class NewSessionForm implements OnInit {
       permissionMode: this.permissionMode,
       ...(repositories.length > 0 ? { repositories } : {}),
       ...(this.mode() === 'project'
-        ? { newProject: { name: this.projectName.trim() } }
+        ? {
+            newProject: {
+              name: this.projectName.trim(),
+              ...(github ? { github } : {}),
+            },
+          }
         : {}),
       ...(this.mode() === 'scratch' ? { scratch: true } : {}),
       ...(this.accountId ? { accountId: this.accountId } : {}),
@@ -600,6 +617,7 @@ export class NewSessionForm implements OnInit {
         this.referenceOptions.set(new Map());
         this.images.clear();
         this.projectName = '';
+        this.projectGitHub.set(null);
         this.created.emit(session);
       },
       error: (error: unknown) => {

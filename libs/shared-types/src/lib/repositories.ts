@@ -1,3 +1,5 @@
+import type { NewGitHubRepository } from './github';
+
 /**
  * Repositories registered in the app. Each one has a mirror: a bare
  * repository under `<workspace>/repos/<owner>/<name>` that is cloned once
@@ -78,7 +80,7 @@ export interface RepositoryListResponse {
 
 /**
  * Body of `POST /api/repositories`: a GitHub repository, a clone URL (both
- * cloned in the background) or the name of a new local project.
+ * cloned in the background) or the name of a new project.
  */
 export type CreateRepositoryRequest =
   | {
@@ -98,8 +100,12 @@ export type CreateRepositoryRequest =
       setupScript?: string | null;
     }
   | {
-      /** New local project `local/<projectName>` without remote. */
+      /**
+       * New project: `local/<projectName>` without remote, or with `github`
+       * a new repository `<github.owner>/<projectName>` there.
+       */
       projectName: string;
+      github?: NewGitHubRepository;
       setupScript?: string | null;
     };
 

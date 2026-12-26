@@ -21,12 +21,17 @@ import type {
   ConnectGitHubRequest,
   CreateRepositoryRequest,
   GitHubAccountDto,
+  NewGitHubRepository,
   RepositoryDto,
   SessionCloneDto,
 } from '@claude-remote-manager/shared-types';
 import { GitHubApi } from '../github/github-api';
 import { GitHubRepositoryPicker } from '../github/github-repository-picker';
 import { DeleteProjectDialog } from './delete-project-dialog';
+import {
+  GitHubProjectFields,
+  githubTargetComplete,
+} from './github-project-fields';
 import { RepositoriesApi, errorMessage } from './repositories-api';
 import { AppIcon } from '../ui/icon';
 import { AppPageBar } from '../ui/page-bar';
@@ -42,7 +47,7 @@ export const cloneSlug = (path: string) =>
 /**
  * Registered repositories and local projects with their default branch and
  * session clones; orphaned clones are marked. Repositories are added by
- * clone URL, local projects by name; each has an editable setup script.
+ * clone URL, new projects by name (local or on GitHub); each has an editable setup script.
  */
 @Component({
   selector: 'app-repository-list',
@@ -53,6 +58,7 @@ export const cloneSlug = (path: string) =>
     AppDatePipe,
     DeleteProjectDialog,
     FormsModule,
+    GitHubProjectFields,
     GitHubRepositoryPicker,
     MatButtonModule,
     MatCardModule,
@@ -82,6 +88,9 @@ export class RepositoryList implements OnInit {
 
   protected cloneUrl = '';
   protected projectName = '';
+  /** The new project's repository on GitHub; `null`: a local project. */
+  protected readonly projectGitHub = signal<NewGitHubRepository | null>(null);
+  protected readonly targetComplete = githubTargetComplete;
   protected readonly adding = signal(false);
   protected readonly addError = signal<string | null>(null);
 
@@ -119,8 +128,12 @@ export class RepositoryList implements OnInit {
 
   protected addProject(): void {
     const projectName = this.projectName.trim();
-    if (projectName) {
-      this.register({ projectName }, () => (this.projectName = ''));
+    const github = this.projectGitHub();
+    if (projectName && githubTargetComplete(github)) {
+      this.register({ projectName, ...(github ? { github } : {}) }, () => {
+        this.projectName = '';
+        this.projectGitHub.set(null);
+      });
     }
   }
 

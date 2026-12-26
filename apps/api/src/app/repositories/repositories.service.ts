@@ -41,6 +41,7 @@ import {
   GitHubService,
   githubCloneUrl,
   githubFullName,
+  type CreatedRepository,
 } from '../github/github.service';
 import { SettingsService } from '../settings/settings.service';
 import {
@@ -208,7 +209,8 @@ export class RepositoriesService implements OnModuleInit {
 
   /**
    * Registers a repository by clone URL and starts cloning its mirror, or
-   * creates a local project; both in the background.
+   * creates a local project; both in the background. A new project on
+   * GitHub is created and cloned before this returns.
    */
   async register(request: CreateRepositoryRequest): Promise<RepositoryDto> {
     const body = requireObject(request);
@@ -217,6 +219,14 @@ export class RepositoriesService implements OnModuleInit {
       return this.registerFromGitHub(body['githubRepositoryId'], setupScript);
     }
     if ('projectName' in body) {
+      if (body['github'] !== undefined && body['github'] !== null) {
+        const { id } = await this.createGitHubProject(
+          requireString(body, 'projectName'),
+          body['github'],
+          setupScript,
+        );
+        return this.get(id);
+      }
       const record = this.createProject(
         requireString(body, 'projectName'),
         setupScript,
@@ -456,7 +466,7 @@ export class RepositoriesService implements OnModuleInit {
     this.github.requireConfigured();
     const target =
       body['mode'] === 'create'
-        ? await this.createGitHubRepository(record, body)
+        ? await this.createGitHubRepository(record.name, body)
         : body['mode'] === 'attach'
           ? await this.attachableRepository(body['githubRepositoryId'])
           : null;
@@ -521,13 +531,8 @@ export class RepositoriesService implements OnModuleInit {
     name: string,
     setupScript: string | null = null,
   ): RepositoryRecord {
-    const trimmed = name.trim();
     this.settings.requireGitIdentity();
-    if (!NAME_PATTERN.test(trimmed)) {
-      throw new BadRequestException(
-        'The project name may contain letters, digits, ".", "_" and "-" (at most 100 characters)',
-      );
-    }
+    const trimmed = this.projectName(name);
     this.requireFreeName(LOCAL_OWNER, trimmed);
     return this.repositories.create({
       id: randomUUID(),
@@ -537,6 +542,48 @@ export class RepositoriesService implements OnModuleInit {
       localPath: join(this.config.reposDir, LOCAL_OWNER, trimmed),
       setupScript,
     });
+  }
+
+  /**
+   * Creates a repository `<github.owner>/<name>` on GitHub for a new
+   * project (`value`: {@link NewGitHubRepository}), registers and clones
+   * it. GitHub makes the first commit (a README), so nothing has to be
+   * pushed. Once the repository exists this does not fail any more: a
+   * failed clone is recorded as `lastError` and tried again on next use.
+   */
+  async createGitHubProject(
+    name: string,
+    value: unknown,
+    setupScript: string | null = null,
+  ): Promise<RepositoryRecord> {
+    const github = requireObject(value, 'github');
+    const trimmed = this.projectName(name);
+    this.github.requireConfigured();
+    const created = await this.createGitHubRepository(
+      trimmed,
+      { owner: github['owner'], private: github['private'] },
+      true,
+    );
+    const { id } = this.repositories.create({
+      id: randomUUID(),
+      owner: created.owner,
+      name: created.name,
+      cloneUrl: githubCloneUrl(created.owner, created.name),
+      localPath: join(this.config.reposDir, created.owner, created.name),
+      setupScript,
+      githubRepositoryId: created.id,
+      defaultBranch: created.defaultBranch,
+    });
+    await this.retryNewRepository(async () => {
+      if (!(await this.update(id)).defaultBranch) {
+        throw new Error('it has no branch yet');
+      }
+    }).catch((error: unknown) =>
+      this.logger.warn(
+        `Cloning the new ${created.owner}/${created.name} failed: ${errorText(error)}`,
+      ),
+    );
+    return this.require(id);
   }
 
   /** Whether a local project can be deleted, and what goes with it. */
@@ -745,13 +792,25 @@ export class RepositoriesService implements OnModuleInit {
 
   // -------------------------------------------------------------------------
 
+  /** The trimmed name of a new project; throws if it is not valid. */
+  private projectName(name: string): string {
+    const trimmed = name.trim();
+    if (!NAME_PATTERN.test(trimmed)) {
+      throw new BadRequestException(
+        'The project name may contain letters, digits, ".", "_" and "-" (at most 100 characters)',
+      );
+    }
+    return trimmed;
+  }
+
   private async createGitHubRepository(
-    record: RepositoryRecord,
+    projectName: string,
     body: Record<string, unknown>,
-  ): Promise<{ id: number; owner: string; name: string }> {
+    autoInit = false,
+  ): Promise<CreatedRepository> {
     const owner = requireString(body, 'owner', { maxLength: 100 }).trim();
     const name =
-      optionalString(body, 'name', { maxLength: 100 })?.trim() || record.name;
+      optionalString(body, 'name', { maxLength: 100 })?.trim() || projectName;
     const description =
       optionalString(body, 'description', { maxLength: 350 })?.trim() || null;
     const isPrivate = body['private'];
@@ -777,6 +836,7 @@ export class RepositoriesService implements OnModuleInit {
       name,
       private: isPrivate !== false,
       description,
+      autoInit,
     });
     this.logger.log(
       `Created GitHub repository ${created.owner}/${created.name}`,
@@ -809,7 +869,7 @@ export class RepositoriesService implements OnModuleInit {
     return { id: found.id, owner: found.owner, name: found.name };
   }
 
-  /** A new repository may need a moment before GitHub takes pushes. */
+  /** A new repository may need a moment before GitHub serves it. */
   private async retryNewRepository<T>(operation: () => Promise<T>): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       try {

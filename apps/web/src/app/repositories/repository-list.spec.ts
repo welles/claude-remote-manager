@@ -55,6 +55,7 @@ const repository = (overrides: Partial<RepositoryDto> = {}): RepositoryDto => ({
 interface ListInternals {
   cloneUrl: string;
   projectName: string;
+  projectGitHub: { (): unknown; set(value: unknown): void };
   addProject(): void;
   setupDraft: string;
   add(): void;
@@ -265,6 +266,31 @@ describe('RepositoryList', () => {
       }),
     );
     expect(list.projectName).toBe('');
+    vi.advanceTimersByTime(ACTIVITY_POLL_MS);
+    http.expectOne('/api/repositories').flush({
+      repositories: [],
+      strayDirectories: [],
+    });
+  });
+
+  it('creates projects in a new GitHub repository', async () => {
+    const { list } = await render([]);
+    list.projectName = 'my-tool';
+    // The account is not known yet.
+    list.projectGitHub.set({ owner: '' });
+    list.addProject();
+    list.projectGitHub.set({ owner: 'acme', private: false });
+    list.addProject();
+    const request = http.expectOne({
+      method: 'POST',
+      url: '/api/repositories',
+    });
+    expect(request.request.body).toEqual({
+      projectName: 'my-tool',
+      github: { owner: 'acme', private: false },
+    });
+    request.flush(repository({ id: 'p1', fullName: 'acme/my-tool' }));
+    expect(list.projectGitHub()).toBeNull();
     vi.advanceTimersByTime(ACTIVITY_POLL_MS);
     http.expectOne('/api/repositories').flush({
       repositories: [],

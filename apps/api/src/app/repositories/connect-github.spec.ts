@@ -4,7 +4,7 @@ import { ConflictException } from '@nestjs/common';
 import { commitFile, git } from '../git/testing/git-fixtures';
 import { WorkspaceHarness } from '../workspaces/testing/workspace-harness';
 
-describe('local project to GitHub', () => {
+describe('projects on GitHub', () => {
   let harness: WorkspaceHarness;
 
   beforeEach(async () => {
@@ -155,5 +155,120 @@ describe('local project to GitHub', () => {
     await expect(
       harness.repositories.connectGitHub(id, { mode: 'other' } as never),
     ).rejects.toThrow('mode must be');
+  });
+
+  describe('new project on GitHub', () => {
+    /** The remote with the first commit GitHub makes (`auto_init`). */
+    const initializedRemote = async (owner: string, name: string) => {
+      const bare = await fakeRemote(owner, name);
+      const work = join(harness.dir, 'work', owner, name);
+      await mkdir(work, { recursive: true });
+      await git(work, 'init', '--quiet', '-b', 'main');
+      await commitFile(work, 'README.md', `# ${name}`);
+      await git(work, 'push', '--quiet', bare, 'main');
+      await git(bare, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+      return bare;
+    };
+
+    it('starts a session in a new repository of an organization', async () => {
+      harness.github.addOrganization('acme');
+      await initializedRemote('acme', 'tool');
+      const session = await harness.service.create({
+        prompt: 'Start',
+        newProject: { name: 'tool', github: { owner: 'acme' } },
+      });
+      await harness.prepared(session.id);
+
+      const [request] = harness.github.requestsTo(
+        'POST',
+        /^\/orgs\/acme\/repos$/,
+      );
+      expect(request.body).toEqual({
+        name: 'tool',
+        private: true,
+        auto_init: true,
+      });
+      const dto = harness.service.get(session.id);
+      expect(dto.cwd).toContain('/acme/tool');
+      expect(await git(dto.cwd, 'config', 'remote.origin.url')).toBe(
+        'https://github.com/acme/tool.git',
+      );
+      expect(await git(dto.cwd, 'ls-files')).toBe('README.md');
+      const { repositories } = await harness.repositories.list();
+      expect(repositories).toEqual([
+        expect.objectContaining({
+          fullName: 'acme/tool',
+          local: false,
+          defaultBranch: 'main',
+          lastError: null,
+        }),
+      ]);
+    });
+
+    it("registers a public one in the owner's account", async () => {
+      await initializedRemote('alice', 'site');
+      const created = await harness.repositories.register({
+        projectName: ' site ',
+        github: { owner: 'alice', private: false },
+        setupScript: 'npm ci',
+      });
+      expect(created).toMatchObject({
+        fullName: 'alice/site',
+        setupScript: 'npm ci',
+        defaultBranch: 'main',
+        lastError: null,
+      });
+      expect(created.clonedAt).not.toBeNull();
+      expect(harness.github.repositories).toEqual([
+        expect.objectContaining({ name: 'site', private: false }),
+      ]);
+    });
+
+    it('registers nothing when the repository cannot be created', async () => {
+      harness.github.addRepository('alice', 'taken');
+      const create = (name: string, github: unknown) =>
+        harness.service.create({
+          prompt: 'Start',
+          newProject: { name, github } as never,
+        });
+      await expect(create('taken', { owner: 'alice' })).rejects.toThrow(
+        'name already exists on this account',
+      );
+      await expect(create('tool', { owner: 'bob' })).rejects.toThrow(
+        'bob is neither your GitHub account nor one of your organizations',
+      );
+      await expect(create('../x', { owner: 'alice' })).rejects.toThrow(
+        'project name',
+      );
+      await expect(create('tool', 'alice')).rejects.toThrow(
+        'github must be a JSON object',
+      );
+      await expect(create('tool', {})).rejects.toThrow('owner');
+      expect(harness.repositoryRecords.list()).toEqual([]);
+      expect(harness.github.requestsTo('POST', /repos$/)).toHaveLength(1);
+    });
+
+    it('waits for the first commit, and keeps the repository when the clone fails', async () => {
+      const update = jest
+        .spyOn(harness.git, 'updateMirror')
+        .mockResolvedValueOnce({ defaultBranch: null, created: true })
+        .mockResolvedValueOnce({ defaultBranch: 'main', created: false });
+      const late = await harness.repositories.register({
+        projectName: 'late',
+        github: { owner: 'alice' },
+      });
+      expect(late.defaultBranch).toBe('main');
+      expect(update).toHaveBeenCalledTimes(2);
+
+      update.mockRejectedValue(new Error('offline'));
+      const failed = await harness.repositories.register({
+        projectName: 'failed',
+        github: { owner: 'alice' },
+      });
+      expect(failed).toMatchObject({
+        fullName: 'alice/failed',
+        lastError: 'offline',
+      });
+    }, 20_000);
   });
 });

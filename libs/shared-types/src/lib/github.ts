@@ -10,6 +10,17 @@ export interface GitHubAccountDto {
   type: 'User' | 'Organization';
 }
 
+/**
+ * The GitHub repository to create for a new project, named like it. It
+ * starts with a README, so it has a default branch to clone.
+ */
+export interface NewGitHubRepository {
+  /** The owner's login or one of their organizations. */
+  owner: string;
+  /** Default: private. */
+  private?: boolean;
+}
+
 /** Response of `GET /api/github/status`. */
 export interface GitHubStatusDto {
   /** GitHub is on (it is off only in tests and some development setups). */
