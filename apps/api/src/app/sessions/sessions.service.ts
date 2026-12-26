@@ -1192,13 +1192,19 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
 
     this.attachmentStore(attachmentIds).check(attachmentIds);
     const plan = await this.workspaces.plan(request);
+    // Stays when the session fails from here on: trying again must choose it.
+    const created = plan.createdOnGitHub
+      ? `. ${plan.createdOnGitHub} was created on GitHub and is registered; choose it as the repository`
+      : '';
     const message = { id: randomUUID(), text: prompt };
     // Resolved now, so the chips show at once; sent with the message later.
     const context = await this.prepareContext(referenceRequests);
     if (this.accounts && accountId && !this.accounts.isUsable(accountId)) {
       // Removed while the directories were planned.
       if (requestedAccount !== undefined) {
-        throw new ConflictException('The account was removed meanwhile');
+        throw new ConflictException(
+          `The account was removed meanwhile${created}`,
+        );
       }
       accountId = this.accounts.forNewSession(undefined, provider);
     }
@@ -1225,7 +1231,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         )
       ) {
         throw new ConflictException(
-          'A session or project with this name was created at the same time; try again',
+          `A session or project with this name was created at the same time; try again${created}`,
         );
       }
       throw error;

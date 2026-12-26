@@ -120,6 +120,10 @@ export function filesystemWarning(
 @Injectable()
 export class RepositoriesService implements OnModuleInit {
   private readonly logger = new Logger(RepositoriesService.name);
+  /** Back-off step while GitHub does not serve a new repository yet. */
+  newRepositoryRetryMs = 1000;
+  /** How long a request waits for the clone of a new GitHub repository. */
+  newRepositoryWaitMs = 15_000;
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -564,17 +568,23 @@ export class RepositoriesService implements OnModuleInit {
       { owner: github['owner'], private: github['private'] },
       true,
     );
-    const { id } = this.repositories.create({
-      id: randomUUID(),
-      owner: created.owner,
-      name: created.name,
-      cloneUrl: githubCloneUrl(created.owner, created.name),
-      localPath: join(this.config.reposDir, created.owner, created.name),
-      setupScript,
-      githubRepositoryId: created.id,
-      defaultBranch: created.defaultBranch,
-    });
-    await this.retryNewRepository(async () => {
+    // Registered by its clone URL while GitHub created it?
+    const existing = this.repositories.findByName(created.owner, created.name);
+    const { id } = existing
+      ? this.repositories.update(existing.id, {
+          githubRepositoryId: created.id,
+        })
+      : this.repositories.create({
+          id: randomUUID(),
+          owner: created.owner,
+          name: created.name,
+          cloneUrl: githubCloneUrl(created.owner, created.name),
+          localPath: join(this.config.reposDir, created.owner, created.name),
+          setupScript,
+          githubRepositoryId: created.id,
+          defaultBranch: created.defaultBranch,
+        });
+    const cloned = this.retryNewRepository(async () => {
       if (!(await this.update(id)).defaultBranch) {
         throw new Error('it has no branch yet');
       }
@@ -583,6 +593,15 @@ export class RepositoriesService implements OnModuleInit {
         `Cloning the new ${created.owner}/${created.name} failed: ${errorText(error)}`,
       ),
     );
+    // A hanging clone goes on in the background, not in the request.
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      cloned,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, this.newRepositoryWaitMs);
+      }),
+    ]);
+    clearTimeout(timer);
     return this.require(id);
   }
 
@@ -879,7 +898,7 @@ export class RepositoriesService implements OnModuleInit {
           throw error;
         }
         await new Promise((resolve) =>
-          setTimeout(resolve, 1000 * (attempt + 1)),
+          setTimeout(resolve, this.newRepositoryRetryMs * (attempt + 1)),
         );
       }
     }
