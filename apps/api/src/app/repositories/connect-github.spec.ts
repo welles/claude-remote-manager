@@ -249,6 +249,7 @@ describe('projects on GitHub', () => {
     });
 
     it('waits for the first commit, and keeps the repository when the clone fails', async () => {
+      harness.repositories.newRepositoryRetryMs = 1;
       const update = jest
         .spyOn(harness.git, 'updateMirror')
         .mockResolvedValueOnce({ defaultBranch: null, created: true })
@@ -269,6 +270,66 @@ describe('projects on GitHub', () => {
         fullName: 'alice/failed',
         lastError: 'offline',
       });
-    }, 20_000);
+    });
+
+    it('does not hold the request while the clone hangs', async () => {
+      harness.repositories.newRepositoryWaitMs = 10;
+      let finish = (): void => undefined;
+      jest.spyOn(harness.git, 'updateMirror').mockReturnValue(
+        new Promise((resolve) => {
+          finish = () => resolve({ defaultBranch: 'main', created: true });
+        }),
+      );
+      const created = await harness.repositories.register({
+        projectName: 'slow',
+        github: { owner: 'alice' },
+      });
+      expect(created).toMatchObject({
+        fullName: 'alice/slow',
+        clonedAt: null,
+      });
+      finish();
+    });
+
+    it('uses the registration made while GitHub created the repository', async () => {
+      const create = harness.github.service.createRepository.bind(
+        harness.github.service,
+      );
+      jest
+        .spyOn(harness.git, 'updateMirror')
+        .mockResolvedValue({ defaultBranch: 'main', created: true });
+      jest
+        .spyOn(harness.github.service, 'createRepository')
+        .mockImplementation(async (input) => {
+          const created = await create(input);
+          await harness.repositories.register({
+            cloneUrl: 'https://github.com/alice/both.git',
+          });
+          return created;
+        });
+      const created = await harness.repositories.register({
+        projectName: 'both',
+        github: { owner: 'alice' },
+      });
+      expect(created.github?.repositoryId).toBe(
+        harness.github.repositories[0].id,
+      );
+      expect(harness.repositoryRecords.list()).toHaveLength(1);
+    });
+
+    it('names the created repository when the session fails after it', async () => {
+      await initializedRemote('alice', 'tool');
+      jest.spyOn(harness.sessions, 'create').mockImplementation(() => {
+        throw Object.assign(new Error('taken'), { code: 'SQLITE_CONSTRAINT' });
+      });
+      await expect(
+        harness.service.create({
+          prompt: 'Start',
+          newProject: { name: 'tool', github: { owner: 'alice' } },
+        }),
+      ).rejects.toThrow(
+        'alice/tool was created on GitHub and is registered; choose it as the repository',
+      );
+    });
   });
 });

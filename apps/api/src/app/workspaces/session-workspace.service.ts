@@ -48,6 +48,8 @@ const SLUG_ATTEMPTS = 10;
 /** Directories of a new session, checked and with a unique slug. */
 export interface WorkspacePlan {
   slug: string;
+  /** The new project's repository `owner/name`, if it was created on GitHub. */
+  createdOnGitHub?: string;
   directories: NewSessionDirectory[];
 }
 
@@ -255,8 +257,12 @@ export class SessionWorkspaceService {
         baseBranch: null,
       });
     }
+    const main = repositories[0].record;
     return {
       slug,
+      ...(project !== null && project.github !== null
+        ? { createdOnGitHub: `${main.owner}/${main.name}` }
+        : {}),
       directories: repositories.map(({ record, baseBranch }) => ({
         path: this.clonePath(record, slug),
         kind: 'clone',
