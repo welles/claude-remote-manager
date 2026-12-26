@@ -60,7 +60,7 @@
       class="flex-[1_1_260px]"
       subscriptSizing="dynamic"
     >
-      <mat-label>New local project</mat-label>
+      <mat-label>New project</mat-label>
       <input
         matInput
         name="projectName"
@@ -71,16 +71,24 @@
         spellcheck="false"
         data-testid="project-name"
       />
-      <mat-hint>A repository without remote; sessions clone it</mat-hint>
+      <mat-hint
+        >{{ projectGitHub() ? 'A new GitHub repository with a README' : 'A
+        repository without remote; sessions clone it' }}</mat-hint
+      >
     </mat-form-field>
     <button
       matButton
       type="submit"
-      [disabled]="!projectName.trim() || adding()"
+      [disabled]="!projectName.trim() || !targetComplete(projectGitHub()) || adding()"
       data-testid="add-project"
     >
       Create
     </button>
+    <app-github-project-fields
+      class="basis-full"
+      [(target)]="projectGitHub"
+      [disabled]="adding()"
+    />
   </form>
 </section>
 @if (addError(); as error) {

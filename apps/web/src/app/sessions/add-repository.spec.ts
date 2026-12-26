@@ -161,6 +161,34 @@ describe('adding repositories in the session details', () => {
       ).toEqual({ repositoryId: 'r9' });
     });
 
+    it('creates a new project on GitHub first', async () => {
+      const { fixture } = await render();
+      await click(fixture, 'add-repository');
+      http.expectOne('/api/repositories').flush({ repositories: [] });
+      await fixture.whenStable();
+      await click(fixture, 'add-source-project');
+      const component = fixture.componentInstance as unknown as {
+        projectName: string;
+        projectGitHub: { (): unknown; set(value: unknown): void };
+        register(): void;
+      };
+      component.projectName = 'tools';
+      component.projectGitHub.set({ owner: '' });
+      component.register();
+      component.projectGitHub.set({ owner: 'acme', private: true });
+      component.register();
+      const register = http.expectOne('/api/repositories');
+      expect(register.request.body).toEqual({
+        projectName: 'tools',
+        github: { owner: 'acme', private: true },
+      });
+      register.flush(repository({ id: 'r9', fullName: 'acme/tools' }));
+      http
+        .expectOne('/api/repositories/r9/branches')
+        .flush({ defaultBranch: 'main', branches: ['main'] });
+      expect(component.projectGitHub()).toBeNull();
+    });
+
     it('shows why the server refused', async () => {
       const { fixture, element } = await render();
       await click(fixture, 'add-repository');

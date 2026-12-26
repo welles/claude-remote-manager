@@ -187,12 +187,12 @@ export class SessionWorkspaceService {
   /**
    * Validates the workspace part of a session request and picks a slug
    * that no session or directory uses yet. Its only side effect: a
-   * requested new project is registered.
+   * requested new project is registered (and created on GitHub if asked).
    */
   async plan(request: CreateSessionRequest): Promise<WorkspacePlan> {
     const body = requireObject(request);
     const selections = this.parseRepositories(body['repositories']);
-    const projectName = this.parseProject(body['newProject']);
+    const project = this.parseProject(body['newProject']);
     const scratch = body['scratch'];
     if (
       scratch !== undefined &&
@@ -201,12 +201,12 @@ export class SessionWorkspaceService {
     ) {
       throw new BadRequestException('scratch must be a boolean');
     }
-    if (scratch && (projectName !== null || selections.length > 0)) {
+    if (scratch && (project !== null || selections.length > 0)) {
       throw new BadRequestException(
         'A scratch session has no repositories or project',
       );
     }
-    if (!scratch && projectName === null && selections.length === 0) {
+    if (!scratch && project === null && selections.length === 0) {
       throw new BadRequestException(
         'Choose a main repository, a new project or a scratch directory',
       );
@@ -243,9 +243,15 @@ export class SessionWorkspaceService {
         ],
       };
     }
-    if (projectName !== null) {
+    if (project !== null) {
       repositories.unshift({
-        record: this.repositories.createProject(projectName),
+        record:
+          project.github === null
+            ? this.repositories.createProject(project.name)
+            : await this.repositories.createGitHubProject(
+                project.name,
+                project.github,
+              ),
         baseBranch: null,
       });
     }
@@ -818,11 +824,18 @@ export class SessionWorkspaceService {
     });
   }
 
-  private parseProject(value: unknown): string | null {
+  /** `github` is checked where the repository is created. */
+  private parseProject(
+    value: unknown,
+  ): { name: string; github: unknown } | null {
     if (value === undefined || value === null) {
       return null;
     }
-    return requireString(requireObject(value, 'newProject'), 'name').trim();
+    const project = requireObject(value, 'newProject');
+    return {
+      name: requireString(project, 'name').trim(),
+      github: project['github'] ?? null,
+    };
   }
 
   /** `<sessions>/<slug>/<owner>/<name>`: one directory per session. */

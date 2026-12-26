@@ -1053,7 +1053,8 @@ export class GitHubService implements OnApplicationBootstrap {
   }
 
   /**
-   * Creates an empty repository as the owner: `POST /user/repos` in their
+   * Creates a repository as the owner, empty or (`autoInit`) with a README
+   * as its first commit: `POST /user/repos` in their
    * own account, `POST /orgs/{org}/repos` in one of their organizations.
    */
   async createRepository(input: {
@@ -1061,6 +1062,7 @@ export class GitHubService implements OnApplicationBootstrap {
     name: string;
     private: boolean;
     description: string | null;
+    autoInit?: boolean;
   }): Promise<CreatedRepository> {
     const token = await this.token();
     const { login } = await this.accounts();
@@ -1075,7 +1077,7 @@ export class GitHubService implements OnApplicationBootstrap {
         name: input.name,
         private: input.private,
         ...(input.description ? { description: input.description } : {}),
-        auto_init: false,
+        auto_init: input.autoInit ?? false,
       },
     });
     this.listingCache = null;

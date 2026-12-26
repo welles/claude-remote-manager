@@ -1,4 +1,5 @@
 import type { AgentEngineId } from './engines';
+import type { NewGitHubRepository } from './github';
 import type { MessageReferenceRequest } from './github-references';
 import type { PendingRequestSummary } from './pending-requests';
 import type { MergeQueueDto, PullRequestAutomationDto } from './pr-automation';
@@ -606,10 +607,11 @@ export interface CreateSessionRequest {
    */
   repositories?: SessionRepositoryRequest[];
   /**
-   * Create the local project `local/<name>` (a repository without remote)
-   * and make it the main repository.
+   * Create the local project `local/<name>` (a repository without remote),
+   * or with `github` a new repository `<github.owner>/<name>` there, and
+   * make it the main repository.
    */
-  newProject?: { name: string };
+  newProject?: { name: string; github?: NewGitHubRepository };
   /** Work in an empty scratch directory without repository. */
   scratch?: boolean;
   /** The agent engine; without it the default one (`DEFAULT_ENGINE`). */

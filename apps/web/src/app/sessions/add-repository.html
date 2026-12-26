@@ -118,6 +118,7 @@
       Create
     </button>
   </div>
+  <app-github-project-fields [(target)]="projectGitHub" [disabled]="busy()" />
   } @default {
   <div class="flex flex-wrap items-center gap-2">
     <app-repository-field

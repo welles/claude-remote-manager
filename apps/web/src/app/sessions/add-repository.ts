@@ -15,6 +15,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import type {
   CreateRepositoryRequest,
+  NewGitHubRepository,
   RepositoryBranchesResponse,
   RepositoryDto,
   SessionDto,
@@ -24,6 +25,10 @@ import {
   RepositoriesApi,
   errorMessage,
 } from '../repositories/repositories-api';
+import {
+  GitHubProjectFields,
+  githubTargetComplete,
+} from '../repositories/github-project-fields';
 import { RepositoryField } from '../repositories/repository-field';
 import { AppIcon } from '../ui/icon';
 import { SessionsApi } from './sessions-api';
@@ -38,7 +43,7 @@ export type AdditionSource = 'registered' | 'url' | 'project';
 /**
  * "Add repository" in the session details: the same choices as the
  * new-session form (a registered repository or local project, one from
- * GitHub, one by clone URL, a new local project)
+ * GitHub, one by clone URL, a new project, local or on GitHub)
  * and the base branch. Repositories from GitHub, by URL and new projects
  * are registered first through the same routes as there. The session then
  * prepares the clone in the background (its progress is in the history).
@@ -49,6 +54,7 @@ export type AdditionSource = 'registered' | 'url' | 'project';
   imports: [
     AppIcon,
     FormsModule,
+    GitHubProjectFields,
     MatButtonModule,
     MatFormFieldModule,
     MatInputModule,
@@ -82,6 +88,8 @@ export class AddRepository {
   );
   protected cloneUrl = '';
   protected projectName = '';
+  /** The new project's repository on GitHub; `null`: a local project. */
+  protected readonly projectGitHub = signal<NewGitHubRepository | null>(null);
   protected readonly busy = signal(false);
   /** The field registers a repository from GitHub (its choice follows). */
   protected readonly fieldBusy = signal(false);
@@ -126,7 +134,8 @@ export class AddRepository {
   }
 
   protected readonly projectValid = () =>
-    PROJECT_NAME_PATTERN.test(this.projectName.trim());
+    PROJECT_NAME_PATTERN.test(this.projectName.trim()) &&
+    githubTargetComplete(this.projectGitHub());
 
   protected show(): void {
     this.open.set(true);
@@ -189,15 +198,19 @@ export class AddRepository {
     return known ? `Default (${known})` : 'Default branch';
   }
 
-  /** Registers a repository by URL or a new local project, then chooses it. */
+  /** Registers a repository by URL or a new project, then chooses it. */
   protected register(): void {
+    const github = this.projectGitHub();
     const request: CreateRepositoryRequest | null =
       this.source() === 'url'
         ? this.cloneUrl.trim()
           ? { cloneUrl: this.cloneUrl.trim() }
           : null
         : this.projectValid()
-          ? { projectName: this.projectName.trim() }
+          ? {
+              projectName: this.projectName.trim(),
+              ...(github ? { github } : {}),
+            }
           : null;
     if (!request || this.busy()) {
       return;
@@ -209,6 +222,7 @@ export class AddRepository {
         this.busy.set(false);
         this.cloneUrl = '';
         this.projectName = '';
+        this.projectGitHub.set(null);
         this.registered(repository);
       },
       error: (error: unknown) => {

@@ -5,11 +5,13 @@ import {
   HttpTestingController,
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
+import type { WritableSignal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import type {
   AccountDto,
   AgentEngineId,
+  NewGitHubRepository,
   RepositoryDto,
   SessionDto,
 } from '@claude-remote-manager/shared-types';
@@ -52,6 +54,7 @@ interface FormInternals {
   accountId: string;
   permissionMode: string;
   projectName: string;
+  projectGitHub: WritableSignal<NewGitHubRepository | null>;
   mode(): 'repository' | 'project' | 'scratch';
   choices(): RepositoryChoice[];
   setMode(mode: 'repository' | 'project' | 'scratch'): void;
@@ -290,6 +293,40 @@ describe('NewSessionForm', () => {
     request.flush(sessionDto({ id: 'new', status: 'preparing' }));
     expect(created.map((session) => session.id)).toEqual(['new']);
     expect(form.prompt).toBe('');
+  });
+
+  it('starts a new project in a new GitHub repository of an organization', async () => {
+    const { form, fixture, element } = await render([]);
+    form.prompt = 'Build a tool';
+    form.setMode('project');
+    form.projectName = 'new-tool';
+    fixture.detectChanges();
+    element
+      .querySelector<HTMLInputElement>('[data-testid="github-project"] input')
+      ?.click();
+    fixture.detectChanges();
+    // Not as a local project by accident while the accounts are loading.
+    expect(form.canStart()).toBe(false);
+    http.expectOne('/api/github/status').flush({
+      configured: true,
+      problem: null,
+      error: null,
+      accounts: [
+        { login: 'alice', type: 'User' },
+        { login: 'acme', type: 'Organization' },
+      ],
+    });
+    expect(form.projectGitHub()).toEqual({ owner: 'alice', private: true });
+    expect(form.canStart()).toBe(true);
+    form.projectGitHub.set({ owner: 'acme', private: true });
+    form.create();
+    const request = http.expectOne({ method: 'POST', url: '/api/sessions' });
+    expect(request.request.body.newProject).toEqual({
+      name: 'new-tool',
+      github: { owner: 'acme', private: true },
+    });
+    request.flush(sessionDto({ id: 'new', status: 'preparing' }));
+    expect(form.projectGitHub()).toBeNull();
   });
 
   it('starts a new project, optionally with repositories', async () => {
