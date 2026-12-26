@@ -552,8 +552,8 @@ export class RepositoriesService implements OnModuleInit {
    * Creates a repository `<github.owner>/<name>` on GitHub for a new
    * project (`value`: {@link NewGitHubRepository}), registers and clones
    * it. GitHub makes the first commit (a README), so nothing has to be
-   * pushed. Once the repository exists this does not fail any more: a
-   * failed clone is recorded as `lastError` and tried again on next use.
+   * pushed. Once the repository exists this fails only if its name was
+   * registered with another remote meanwhile: a failed clone is recorded as `lastError` and tried again on next use.
    */
   async createGitHubProject(
     name: string,
@@ -570,9 +570,20 @@ export class RepositoriesService implements OnModuleInit {
     );
     // Registered by its clone URL while GitHub created it?
     const existing = this.repositories.findByName(created.owner, created.name);
+    const fullName = `${created.owner}/${created.name}`;
+    if (
+      existing &&
+      githubFullName(existing.cloneUrl)?.toLowerCase() !==
+        fullName.toLowerCase()
+    ) {
+      throw new ConflictException(
+        `${fullName} was created on GitHub, but the name was registered meanwhile with ${existing.cloneUrl ?? 'no remote'}`,
+      );
+    }
     const { id } = existing
       ? this.repositories.update(existing.id, {
           githubRepositoryId: created.id,
+          ...(setupScript !== null ? { setupScript } : {}),
         })
       : this.repositories.create({
           id: randomUUID(),

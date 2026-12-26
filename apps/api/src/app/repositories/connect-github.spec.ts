@@ -291,7 +291,8 @@ describe('projects on GitHub', () => {
       finish();
     });
 
-    it('uses the registration made while GitHub created the repository', async () => {
+    /** Registers `cloneUrl` while GitHub creates the repository. */
+    const registerMeanwhile = (cloneUrl: string) => {
       const create = harness.github.service.createRepository.bind(
         harness.github.service,
       );
@@ -302,19 +303,38 @@ describe('projects on GitHub', () => {
         .spyOn(harness.github.service, 'createRepository')
         .mockImplementation(async (input) => {
           const created = await create(input);
-          await harness.repositories.register({
-            cloneUrl: 'https://github.com/alice/both.git',
-          });
+          await harness.repositories.register({ cloneUrl });
           return created;
         });
+    };
+
+    it('uses the registration made while GitHub created the repository', async () => {
+      registerMeanwhile('https://github.com/alice/both.git');
       const created = await harness.repositories.register({
         projectName: 'both',
         github: { owner: 'alice' },
+        setupScript: 'npm ci',
       });
+      expect(created.setupScript).toBe('npm ci');
       expect(created.github?.repositoryId).toBe(
         harness.github.repositories[0].id,
       );
       expect(harness.repositoryRecords.list()).toHaveLength(1);
+    });
+
+    it('refuses a registration with another remote made meanwhile', async () => {
+      registerMeanwhile('https://gitlab.example/alice/both.git');
+      await expect(
+        harness.repositories.register({
+          projectName: 'both',
+          github: { owner: 'alice' },
+        }),
+      ).rejects.toThrow(
+        'alice/both was created on GitHub, but the name was registered meanwhile with https://gitlab.example/alice/both.git',
+      );
+      expect(harness.repositoryRecords.list()).toEqual([
+        expect.objectContaining({ githubRepositoryId: null }),
+      ]);
     });
 
     it('names the created repository when the session fails after it', async () => {
