@@ -124,7 +124,7 @@ export class RemoteControlService implements OnModuleDestroy {
           account.provider === 'claude' && account.loggedIn !== false,
       );
     const lists = await Promise.allSettled(
-      accounts.map((account) => this.rows(account.id)),
+      accounts.map((account) => this.cachedList(account.id).rows),
     );
     lists.forEach((list, index) => {
       const account = accounts[index];
@@ -258,18 +258,19 @@ export class RemoteControlService implements OnModuleDestroy {
   }
 
   /** The account's Remote Control sessions, connected or not. */
-  private rows(accountId: string, fresh = false): Promise<JsonObject[]> {
+  private cachedList(accountId: string, fresh = false): CachedList {
     const cached = this.lists.get(accountId);
     if (cached && !fresh && Date.now() - cached.at < LIST_CACHE_MS) {
-      return cached.rows;
+      return cached;
     }
     const rows = this.client
       .sessions(accountId)
       .then((list) => list.filter(isRemoteControl));
     // Failures are kept as long: no request per question then either.
     rows.catch(() => undefined);
-    this.lists.set(accountId, { at: Date.now(), rows });
-    return rows;
+    const list = { at: Date.now(), rows };
+    this.lists.set(accountId, list);
+    return list;
   }
 
   private async requireRow(
@@ -279,8 +280,8 @@ export class RemoteControlService implements OnModuleDestroy {
     const find = (rows: JsonObject[]) =>
       rows.find((row) => row['id'] === sessionId);
     const row =
-      find(await this.rows(accountId)) ??
-      find(await this.rows(accountId, true));
+      find(await this.cachedList(accountId).rows) ??
+      find(await this.cachedList(accountId, true).rows);
     // Turned off while the list was loading.
     if (!this.settings().enabled) {
       throw new ConflictException(TURNED_OFF);
@@ -379,19 +380,20 @@ export class RemoteControlService implements OnModuleDestroy {
       const [accountId, sessionId] = key.split('/');
       try {
         const session = await started;
-        if (!this.sessions.has(key)) {
-          continue; // turned off or left meanwhile
+        if (!this.sessions.has(key) || session.ended) {
+          continue; // turned off or left meanwhile, or given up
         }
-        const rows = await this.rows(accountId);
-        const readAt = this.lists.get(accountId)?.at;
-        if (readAt === undefined || session.ended) {
+        const list = this.cachedList(accountId);
+        const row = (await list.rows).find(
+          (candidate) => candidate['id'] === sessionId,
+        );
+        if (session.ended) {
           continue;
         }
-        const row = rows.find((candidate) => candidate['id'] === sessionId);
         if (row) {
-          session.update(row, readAt);
+          session.update(row, list.at);
         } else {
-          session.gone(readAt);
+          session.gone(list.at);
         }
       } catch (error) {
         this.logger.debug(

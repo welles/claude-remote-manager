@@ -118,6 +118,12 @@ export class RemoteSessionView implements OnInit {
   /** The `remote.subscribe` frame waiting for its answer. */
   private request: string | null = null;
   private stickToBottom = true;
+  /**
+   * The message last tried: it may have arrived although sending it failed
+   * (e.g. a lost answer), so trying again keeps its ID.
+   */
+  private attempt: { sessionId: string; id: string; text: string } | null =
+    null;
 
   constructor() {
     effect(() => {
@@ -322,16 +328,23 @@ export class RemoteSessionView implements OnInit {
 
   protected send(message: ComposedMessage): void {
     const id = this.sessionId();
+    if (this.attempt?.sessionId !== id || this.attempt.text !== message.text) {
+      this.attempt = { sessionId: id, id: newId(), text: message.text };
+    }
+    const attempt = this.attempt;
     this.sending.set(true);
     this.sendError.set(null);
     this.stickToBottom = true;
     this.api
-      .send(this.accountId(), id, { id: newId(), text: message.text })
+      .send(this.accountId(), id, { id: attempt.id, text: message.text })
       .subscribe({
         next: () => {
           // Also when the view is gone by now, and with it what keeps the
           // draft: else the sent text would be back in the input later.
           this.drafts.set(id, '');
+          if (this.attempt === attempt) {
+            this.attempt = null;
+          }
           if (id === this.sessionId()) {
             this.sending.set(false);
             this.composer()?.clear();
