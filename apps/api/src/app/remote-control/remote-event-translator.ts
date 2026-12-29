@@ -23,6 +23,19 @@ const text = (value: unknown): string | null =>
 const count = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : 0;
 
+/** A turn's end counts also when details of it are missing. */
+function completeResult(payload: JsonObject): JsonObject {
+  const { errors } = payload;
+  return {
+    ...payload,
+    is_error: payload['is_error'] === true,
+    errors: Array.isArray(errors) ? errors.map(String) : [],
+    duration_ms: count(payload['duration_ms']),
+    num_turns: count(payload['num_turns']),
+    modelUsage: {}, // not shown
+  };
+}
+
 /**
  * Turns the events of a remote session into session events: they are the
  * Agent SDK's messages (translated as for the app's own sessions), what
@@ -78,7 +91,8 @@ export class RemoteEventTranslator {
       case 'user':
         result.events.push(...this.userText(payload));
         if (result.events.length > 0) {
-          result.status = 'running';
+          // An open approval still waits.
+          result.status = this.requests.size > 0 ? null : 'running';
         }
         break;
       case 'result':
@@ -86,7 +100,9 @@ export class RemoteEventTranslator {
         break;
     }
     for (const event of this.claude.translate(
-      payload as unknown as SDKMessage,
+      (payload['type'] === 'result'
+        ? completeResult(payload)
+        : payload) as unknown as SDKMessage,
     )) {
       this.agentEvent(event, payload, result);
     }

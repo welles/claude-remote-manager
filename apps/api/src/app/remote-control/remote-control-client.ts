@@ -46,9 +46,11 @@ export function remoteRecord(value: unknown): RemoteRecord | null {
   }
   const text = (field: string) =>
     typeof value[field] === 'string' ? (value[field] as string) : null;
+  const createdAt = text('created_at');
   return {
     sequence,
-    createdAt: text('created_at'),
+    createdAt:
+      createdAt && !Number.isNaN(Date.parse(createdAt)) ? createdAt : null,
     source: text('source'),
     payload: value['payload'],
   };
@@ -159,9 +161,15 @@ export class RemoteControlClient {
 
   private async json(accountId: string, path: string): Promise<JsonObject> {
     const response = await this.request(accountId, path);
+    let content: string;
+    try {
+      content = await response.text();
+    } catch {
+      throw unreachable();
+    }
     let body: unknown;
     try {
-      body = await response.json();
+      body = JSON.parse(content);
     } catch {
       throw unsupported();
     }
@@ -208,12 +216,16 @@ export class RemoteControlClient {
         },
       });
     } catch {
-      throw new RemoteControlError(
-        'unreachable',
-        'Anthropic’s server could not be reached.',
-      );
+      throw unreachable();
     }
   }
+}
+
+function unreachable(): RemoteControlError {
+  return new RemoteControlError(
+    'unreachable',
+    'Anthropic’s server could not be reached.',
+  );
 }
 
 function unsupported(): RemoteControlError {

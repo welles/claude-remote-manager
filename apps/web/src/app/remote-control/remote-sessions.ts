@@ -7,6 +7,7 @@ import {
   signal,
   type OnInit,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import type {
   RemoteSessionDto,
@@ -159,14 +160,16 @@ export class RemoteSessions implements OnInit {
       return;
     }
     this.loading = true;
-    const subscription = this.api.sessions().subscribe({
-      next: (response) => {
-        this.loading = false;
-        this.response.set(response);
-      },
-      // The last list stays; the shell says when the server is away.
-      error: () => (this.loading = false),
-    });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
+    this.api
+      .sessions()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (response) => {
+          this.loading = false;
+          this.response.set(response);
+        },
+        // The last list stays; the shell says when the server is away.
+        error: () => (this.loading = false),
+      });
   }
 }

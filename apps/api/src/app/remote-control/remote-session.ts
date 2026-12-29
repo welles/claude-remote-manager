@@ -31,7 +31,7 @@ const RECONNECT_DELAYS = [1000, 2000, 5000, 15_000, 30_000];
 const MAX_REFUSALS = 3;
 /** A connection that lasted this long worked: the delays start again. */
 const STABLE_MS = 30_000;
-/** A status from an event is newer than a list read this shortly after. */
+/** A list read up to this long after an event may not know of it yet. */
 const EVENT_STATUS_MS = 5000;
 /** Room for the events of one record in the numbering of the events. */
 const EVENTS_PER_RECORD = 1000;
@@ -69,7 +69,10 @@ export class RemoteSession {
   private before: string | null = null;
   /** The newest record the events contain. */
   private sequence = 0;
+  /** When an event last told the status. */
   private statusAt = 0;
+  /** When the stream last described the session itself. */
+  private describedAt = 0;
   private connection: RemoteConnection = 'reconnecting';
   private message: string | null = null;
 
@@ -104,10 +107,13 @@ export class RemoteSession {
     return () => this.listeners.delete(listener);
   }
 
-  /** The session as the API describes it now (from the list). */
-  update(row: JsonObject): void {
+  /** The session as a list requested at `readAt` describes it. */
+  update(row: JsonObject, readAt: number): void {
+    if (readAt <= this.describedAt) {
+      return; // the stream was faster
+    }
     const fresh = { ...row };
-    if (Date.now() - this.statusAt < EVENT_STATUS_MS) {
+    if (readAt < this.statusAt + EVENT_STATUS_MS) {
       fresh['worker_status'] = this.row['worker_status'];
       fresh['external_metadata'] = {
         ...metadataOf(row),
@@ -115,6 +121,11 @@ export class RemoteSession {
       };
     }
     this.change(fresh);
+  }
+
+  /** A list requested at `readAt` no longer has it (e.g. archived). */
+  gone(readAt: number): void {
+    this.update({ ...this.row, connection_status: 'disconnected' }, readAt);
   }
 
   close(message: string | null = null): void {
@@ -233,6 +244,7 @@ export class RemoteSession {
         return;
       case 'session_update':
         if (isRecord(value)) {
+          this.describedAt = Date.now();
           this.change({
             ...this.row,
             ...value,

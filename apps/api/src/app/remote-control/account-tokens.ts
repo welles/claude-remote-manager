@@ -10,6 +10,8 @@ const SESSIONS_SCOPE = 'user:sessions:claude_code';
 const EXPIRY_MARGIN_MS = 60_000;
 /** Claude Code is asked to renew an account's login at most this often. */
 export const RENEW_INTERVAL_MS = 5 * 60_000;
+/** Sooner when it could not run through, e.g. without network. */
+export const RENEW_RETRY_MS = 60_000;
 
 const LOG_IN_AGAIN = 'Log this account in again (Settings, Accounts).';
 
@@ -29,7 +31,7 @@ interface StoredLogin {
  */
 @Injectable()
 export class AccountTokens {
-  private readonly renewedAt = new Map<string, number>();
+  private readonly renewals = new Map<string, { at: number; ran: boolean }>();
   private readonly renewing = new Map<string, Promise<boolean>>();
 
   constructor(
@@ -50,11 +52,18 @@ export class AccountTokens {
     if (usable(login)) {
       return login.token;
     }
-    if (await this.renew(accountId)) {
-      const renewed = await this.read(accountId);
-      if (usable(renewed)) {
-        return renewed.token;
-      }
+    const ran = await this.renew(accountId);
+    const renewed = await this.read(accountId);
+    if (usable(renewed)) {
+      return renewed.token;
+    }
+    if (!ran && rejected === undefined) {
+      // Perhaps only the network (Anthropic has not refused it): worth
+      // trying again.
+      throw new RemoteControlError(
+        'unreachable',
+        'The login has expired and could not be renewed yet. If this stays, log this account in again (Settings, Accounts).',
+      );
     }
     throw new RemoteControlError(
       'login',
@@ -62,22 +71,27 @@ export class AccountTokens {
     );
   }
 
-  /** Has Claude Code renew the login; `false` when it tried just before. */
+  /** Has Claude Code renew the login, or did just before; whether that ran through. */
   private renew(accountId: string): Promise<boolean> {
     const running = this.renewing.get(accountId);
     if (running) {
       return running;
     }
-    const last = this.renewedAt.get(accountId) ?? 0;
-    if (Date.now() - last < RENEW_INTERVAL_MS) {
-      return Promise.resolve(false);
+    const last = this.renewals.get(accountId);
+    if (
+      last &&
+      Date.now() - last.at < (last.ran ? RENEW_INTERVAL_MS : RENEW_RETRY_MS)
+    ) {
+      return Promise.resolve(last.ran);
     }
     const renewal = this.limits
       .account(accountId)
       .readNow()
-      .finally(() => {
-        this.renewedAt.set(accountId, Date.now());
+      .catch(() => false)
+      .then((ran) => {
+        this.renewals.set(accountId, { at: Date.now(), ran });
         this.renewing.delete(accountId);
+        return ran;
       });
     this.renewing.set(accountId, renewal);
     return renewal;

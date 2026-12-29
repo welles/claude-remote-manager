@@ -15,6 +15,7 @@ import type {
   SessionEvent,
 } from '@claude-remote-manager/shared-types';
 import { WEBSOCKET_FACTORY } from '../sessions/session-socket';
+import { SessionDrafts } from '../sessions/session-drafts';
 import { MessageComposer } from '../sessions/message-composer';
 import {
   FakeWebSocket,
@@ -167,6 +168,28 @@ describe('RemoteSessionView', () => {
     request.flush(null);
     await fixture.whenStable();
     expect(composer.draft()).toBe('');
+  });
+
+  it('forgets the draft of a message sent just before leaving', async () => {
+    await receive(history([]));
+    const composer = fixture.debugElement.query(By.directive(MessageComposer))
+      .componentInstance as MessageComposer;
+    composer.draft.set('Go on');
+    await fixture.whenStable();
+    const drafts = TestBed.inject(SessionDrafts);
+    expect(drafts.get('cse_01Fake')).toBe('Go on');
+    composer.send.emit({
+      id: null,
+      text: 'Go on',
+      attachmentIds: [],
+      references: [],
+    });
+    const request = http.expectOne(
+      '/api/remote-control/accounts/main/sessions/cse_01Fake/messages',
+    );
+    fixture.destroy();
+    request.flush(null);
+    expect(drafts.get('cse_01Fake')).toBe('');
   });
 
   it('says that an approval waits, to be answered elsewhere', async () => {
