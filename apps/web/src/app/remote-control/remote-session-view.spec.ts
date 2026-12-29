@@ -156,18 +156,23 @@ describe('RemoteSessionView', () => {
       '/api/remote-control/accounts/main/sessions/cse_01Fake/messages';
     composer.draft.set('Go on');
     send();
-    http
-      .expectOne(url)
-      .flush({ message: 'Gone' }, { status: 404, statusText: 'Not Found' });
+    const failed = http.expectOne(url);
+    const { id } = failed.request.body as { id: string };
+    failed.flush({ message: 'Gone' }, { status: 404, statusText: 'Not Found' });
     await fixture.whenStable();
     expect(composer.draft()).toBe('Go on');
     expect(element.textContent).toContain('Gone');
     send();
     const request = http.expectOne(url);
-    expect(request.request.body).toMatchObject({ text: 'Go on' });
+    // It may have arrived: the same message again, not another one.
+    expect(request.request.body).toEqual({ id, text: 'Go on' });
     request.flush(null);
     await fixture.whenStable();
     expect(composer.draft()).toBe('');
+    send();
+    const next = http.expectOne(url);
+    expect((next.request.body as { id: string }).id).not.toBe(id);
+    next.flush(null);
   });
 
   it('forgets the draft of a message sent just before leaving', async () => {
