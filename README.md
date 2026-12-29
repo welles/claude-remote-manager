@@ -1393,7 +1393,8 @@ not allow it.
 - **List:** while the session list is visible, its section "Remote Control" asks
   `GET /api/remote-control/sessions` every 15 s: the connected sessions of all logged-in Claude
   accounts with their state and status line, and per account why it could not be read. The API
-  asks Anthropic at most every 10 s per account, and only when a client asks.
+  asks Anthropic at most every 10 s per account (sooner only for a session it does not know
+  yet), and only when a client asks. It reads an account's first 100 sessions.
 - **View** (`/remote/:accountId/:id`): the frame `remote.subscribe` on `/api/ws` answers with the
   newest page of the history (`remote.history`), then come `remote.event` and `remote.state`. The API
   keeps one stream to Anthropic per session looked at, whatever the number of clients,
@@ -1410,7 +1411,8 @@ not allow it.
   are refused) and neither stores nor logs it. It never uses the refresh token: these
   rotate, and a second program using them could log the account out. For an expired token it
   starts the short Claude Code process that reads the account's limits, which renews its own
-  login, at most every 5 minutes; if that does not help, the list says to log in again.
+  login, at most every 5 minutes (every minute while that process fails, e.g. without network);
+  if that does not help, the list says to log in again.
 
 ## Previews of dev servers
 

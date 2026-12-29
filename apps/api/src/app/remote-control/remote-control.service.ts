@@ -16,6 +16,7 @@ import {
   type RemoteEventsPage,
   type RemoteSessionDto,
   type RemoteSessionsResponse,
+  type SessionEvent,
 } from '@claude-remote-manager/shared-types';
 import { AccountsService } from '../accounts/accounts.service';
 import { requireObject, requireUuid } from '../common/validation';
@@ -49,6 +50,7 @@ const MAX_CURSOR_LENGTH = 2000;
 const TURNED_OFF = 'Remote Control is turned off in the settings.';
 
 interface CachedList {
+  /** When it was requested. */
   at: number;
   rows: Promise<JsonObject[]>;
 }
@@ -201,10 +203,13 @@ export class RemoteControlService implements OnModuleDestroy {
       throw new BadRequestException('before must be a cursor');
     }
     try {
+      await this.requireRow(accountId, sessionId);
       const page = await this.client.events(accountId, sessionId, before);
       return {
-        events: translateRecords(
-          page.records.sort((a, b) => a.sequence - b.sequence),
+        events: withoutOpenRequests(
+          translateRecords(
+            page.records.sort((a, b) => a.sequence - b.sequence),
+          ),
         ),
         before: page.next,
       };
@@ -276,6 +281,10 @@ export class RemoteControlService implements OnModuleDestroy {
     const row =
       find(await this.rows(accountId)) ??
       find(await this.rows(accountId, true));
+    // Turned off while the list was loading.
+    if (!this.settings().enabled) {
+      throw new ConflictException(TURNED_OFF);
+    }
     if (!row) {
       throw new NotFoundException(
         'This session is not reachable over Remote Control any more',
@@ -370,10 +379,19 @@ export class RemoteControlService implements OnModuleDestroy {
       const [accountId, sessionId] = key.split('/');
       try {
         const session = await started;
+        if (!this.sessions.has(key)) {
+          continue; // turned off or left meanwhile
+        }
         const rows = await this.rows(accountId);
+        const readAt = this.lists.get(accountId)?.at;
+        if (readAt === undefined || session.ended) {
+          continue;
+        }
         const row = rows.find((candidate) => candidate['id'] === sessionId);
         if (row) {
-          session.update(row);
+          session.update(row, readAt);
+        } else {
+          session.gone(readAt);
         }
       } catch (error) {
         this.logger.debug(
@@ -382,6 +400,22 @@ export class RemoteControlService implements OnModuleDestroy {
       }
     }
   }
+}
+
+/**
+ * Requests an older page leaves open were answered in a newer one, or the
+ * session's state says that they wait: shown as open they would stay so.
+ */
+function withoutOpenRequests(events: SessionEvent[]): SessionEvent[] {
+  const resolved = new Set(
+    events.flatMap((event) =>
+      event.type === 'permission.resolved' ? [event.requestId] : [],
+    ),
+  );
+  return events.filter(
+    (event) =>
+      event.type !== 'permission.request' || resolved.has(event.requestId),
+  );
 }
 
 function asRemoteError(error: unknown): RemoteControlError {

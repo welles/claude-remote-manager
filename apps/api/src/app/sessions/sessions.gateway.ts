@@ -33,10 +33,25 @@ import { ViewerPresence } from './viewer-presence';
 /** Path of the WebSocket endpoint (outside Nest's global `/api` prefix). */
 export const SESSIONS_WS_PATH = '/api/ws';
 
+/** A client's subscription to a remote session. */
+interface RemoteSubscription {
+  /** No longer wanted, perhaps while the history was still loading. */
+  cancelled: boolean;
+  /** Ends it, once it has begun. */
+  stop: (() => void) | null;
+}
+
+function cancelRemote(subscription: RemoteSubscription | undefined): void {
+  if (subscription) {
+    subscription.cancelled = true;
+    subscription.stop?.();
+  }
+}
+
 interface ClientState {
   subscriptions: Set<string>;
-  /** Ends the subscriptions to remote sessions, by account and session. */
-  remote: Map<string, () => void>;
+  /** Subscriptions to remote sessions, by account and session. */
+  remote: Map<string, RemoteSubscription>;
   /** Answered the last WebSocket ping (see {@link SessionsGateway.heartbeat}). */
   alive: boolean;
 }
@@ -126,8 +141,8 @@ export class SessionsGateway
     for (const sessionId of state?.subscriptions ?? []) {
       this.sessions.unsubscribe(sessionId);
     }
-    for (const stop of state?.remote.values() ?? []) {
-      stop();
+    for (const subscription of state?.remote.values() ?? []) {
+      cancelRemote(subscription);
     }
   }
 
@@ -283,23 +298,39 @@ export class SessionsGateway
           return;
         }
         const key = `${message.accountId}/${message.sessionId}`;
-        const stop = await this.remote.subscribe(
-          message.accountId,
-          message.sessionId,
-          (frame) => this.send(client, frame),
-        );
         // Subscribed again (e.g. twice in a row): only the last counts.
-        state.remote.get(key)?.();
-        if (this.clients.has(client)) {
-          state.remote.set(key, stop);
-        } else {
-          stop(); // disconnected meanwhile
+        cancelRemote(state.remote.get(key));
+        const subscription: RemoteSubscription = {
+          cancelled: false,
+          stop: null,
+        };
+        // Known before the history is there, so that leaving the session
+        // or disconnecting meanwhile ends it.
+        state.remote.set(key, subscription);
+        try {
+          subscription.stop = await this.remote.subscribe(
+            message.accountId,
+            message.sessionId,
+            (frame) => {
+              if (!subscription.cancelled) {
+                this.send(client, frame);
+              }
+            },
+          );
+        } catch (error) {
+          if (state.remote.get(key) === subscription) {
+            state.remote.delete(key);
+          }
+          throw error;
+        }
+        if (subscription.cancelled) {
+          subscription.stop();
         }
         return;
       }
       case 'remote.unsubscribe': {
         const key = `${message.accountId}/${message.sessionId}`;
-        state.remote.get(key)?.();
+        cancelRemote(state.remote.get(key));
         state.remote.delete(key);
         return;
       }

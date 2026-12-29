@@ -329,11 +329,12 @@ export class RemoteSessionView implements OnInit {
       .send(this.accountId(), id, { id: newId(), text: message.text })
       .subscribe({
         next: () => {
+          // Also when the view is gone by now, and with it what keeps the
+          // draft: else the sent text would be back in the input later.
+          this.drafts.set(id, '');
           if (id === this.sessionId()) {
             this.sending.set(false);
             this.composer()?.clear();
-          } else {
-            this.drafts.set(id, '');
           }
         },
         error: (error: unknown) => {
