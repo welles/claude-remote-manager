@@ -81,6 +81,7 @@
     />
     }
     <div class="flex items-end gap-0.5 p-[3px]">
+      @if (attachments()) {
       <button
         type="button"
         class="icon-btn"
@@ -90,6 +91,7 @@
       >
         <app-icon name="attach" /><span class="sr-only">Attach files</span>
       </button>
+      }
       <button
         type="button"
         class="icon-btn"

@@ -156,7 +156,16 @@ export function sessionAllowOffer(
 /** The `permission.request` event of a request. */
 export function describeRequest(
   requestId: string,
-  request: ToolApprovalRequest,
+  request: Omit<
+    ToolApprovalRequest,
+    | 'sessionId'
+    | 'mcpServer'
+    | 'suggestions'
+    | 'suppressAlwaysAllow'
+    | 'signal'
+    | 'onRequest'
+    | 'onResolve'
+  >,
   offer: SessionAllowOffer | null,
 ): PermissionRequestInput {
   const kind = requestKind(request.toolName);

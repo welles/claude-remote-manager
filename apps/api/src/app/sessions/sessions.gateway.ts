@@ -19,6 +19,7 @@ import {
 } from '@claude-remote-manager/shared-types';
 import { AccountsService } from '../accounts/accounts.service';
 import { ChromeBrowsersService } from '../chrome/chrome-browsers.service';
+import { RemoteControlService } from '../remote-control/remote-control.service';
 import { LimitsService } from '../limits/limits.service';
 import {
   parseClientFrame,
@@ -34,6 +35,8 @@ export const SESSIONS_WS_PATH = '/api/ws';
 
 interface ClientState {
   subscriptions: Set<string>;
+  /** Ends the subscriptions to remote sessions, by account and session. */
+  remote: Map<string, () => void>;
   /** Answered the last WebSocket ping (see {@link SessionsGateway.heartbeat}). */
   alive: boolean;
 }
@@ -58,6 +61,7 @@ export class SessionsGateway
     private readonly presence: ViewerPresence,
     @Optional() accounts?: AccountsService,
     @Optional() chrome?: ChromeBrowsersService,
+    @Optional() private readonly remote?: RemoteControlService,
   ) {
     this.heartbeatTimer = setInterval(() => this.heartbeat(), HEARTBEAT_MS);
     this.heartbeatTimer.unref?.();
@@ -99,7 +103,11 @@ export class SessionsGateway
   }
 
   handleConnection(client: WebSocket): void {
-    const state: ClientState = { subscriptions: new Set(), alive: true };
+    const state: ClientState = {
+      subscriptions: new Set(),
+      remote: new Map(),
+      alive: true,
+    };
     this.clients.set(client, state);
     client.on('pong', () => {
       state.alive = true;
@@ -117,6 +125,9 @@ export class SessionsGateway
     this.presence.remove(client);
     for (const sessionId of state?.subscriptions ?? []) {
       this.sessions.unsubscribe(sessionId);
+    }
+    for (const stop of state?.remote.values() ?? []) {
+      stop();
     }
   }
 
@@ -267,6 +278,31 @@ export class SessionsGateway
           message.messageId ?? null,
         );
         return;
+      case 'remote.subscribe': {
+        if (!this.remote) {
+          return;
+        }
+        const key = `${message.accountId}/${message.sessionId}`;
+        const stop = await this.remote.subscribe(
+          message.accountId,
+          message.sessionId,
+          (frame) => this.send(client, frame),
+        );
+        // Subscribed again (e.g. twice in a row): only the last counts.
+        state.remote.get(key)?.();
+        if (this.clients.has(client)) {
+          state.remote.set(key, stop);
+        } else {
+          stop(); // disconnected meanwhile
+        }
+        return;
+      }
+      case 'remote.unsubscribe': {
+        const key = `${message.accountId}/${message.sessionId}`;
+        state.remote.get(key)?.();
+        state.remote.delete(key);
+        return;
+      }
       case 'session.update':
         await this.sessions.update(
           message.sessionId,

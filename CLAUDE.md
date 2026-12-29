@@ -91,6 +91,9 @@ Instructions for Claude sessions working on this repository. What the app is and
   after a warning, or kept as app-wide secrets.
 - Since 2026-12-24: a secret can be deleted once every session that received it is archived; its value
   is first replaced by `***` for good in their transcripts and stored events.
+- Since 2026-12-29: Remote Control sessions of the Claude accounts (list, read along, send
+  messages; undocumented Anthropic interface, off by default, nothing stored). Later: answer
+  approvals, interrupt, notifications.
 - Deferred by the owner: **Rewind** (undo a turn with its file changes).
 - Open: previews of dev servers are built but off (no preview domain yet; a
   wildcard two labels below the app's domain needs Cloudflare's Advanced Certificate, or a

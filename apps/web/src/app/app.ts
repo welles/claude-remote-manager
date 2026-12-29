@@ -46,6 +46,7 @@ const DESTINATIONS: Destination[] = [
       url === '/' ||
       url.startsWith('/?') ||
       url.startsWith('/sessions') ||
+      url.startsWith('/remote/') ||
       url.startsWith('/new'),
     testId: 'nav-sessions',
   },

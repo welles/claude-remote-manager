@@ -18,6 +18,7 @@ import { LimitsModule } from './limits/limits.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { PrAutomationModule } from './pr-automation/pr-automation.module';
 import { ReviewsModule } from './reviews/reviews.module';
+import { RemoteControlModule } from './remote-control/remote-control.module';
 import { RepositoriesModule } from './repositories/repositories.module';
 import {
   REQUEST_GUARD_EXEMPT_ROUTES,
@@ -47,6 +48,7 @@ const webFiles = new WebFiles(existsSync(webRoot) ? webRoot : null);
     GitHubModule,
     LimitsModule,
     AccountsModule,
+    RemoteControlModule,
     RepositoriesModule,
     SessionsModule,
     NotificationsModule,

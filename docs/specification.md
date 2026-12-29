@@ -252,6 +252,18 @@ Sitzungen können mit mehreren Claude-Konten und mit ChatGPT-Konten (für OpenAI
 - **Reihenfolge der Umsetzung:** (1) Kontoverwaltung, zunächst mit Claude-Konten, aber anbieterneutral angelegt (Login in der Oberfläche, Wahl pro Sitzung, Limits pro Konto); (2) Auto-Wechsel bei Limit; (3) engine-neutraler Kern (Ereignis- und Fähigkeitenmodell, Claude Code als erster Adapter, ohne sichtbare Änderung); (4) Codex-Adapter mit ChatGPT-Konten, gleichwertig in Oberfläche und Integration; (5) Review mit beiden Engines.
 - **Umsetzung (Schritt 3, 2026-11-28), engine-neutraler Kern:** Der Kern kennt nur das eigene Modell (`agent-events.ts`: Ereignisse, Freigaben, Limits, Kontext, Modelle, Befehle, Verlauf); Claude Code ist der erste Adapter und der einzige Ort, an dem das Agent SDK vorkommt. Jede Sitzung hat eine Engine (`sessions.engine`, bisher `claude-code`), die Engines stehen mit Anbieter und Fähigkeiten in einer Registry (`GET /api/engines`). Konten gehören zu einem Anbieter: eine Sitzung nutzt nur Konten des Anbieters ihrer Engine, mit eigenem Standardkonto pro Anbieter; der Auto-Wechsel bleibt innerhalb des Anbieters.
 
+## Remote-Control-Sitzungen
+
+Claude-Code-Sitzungen, die anderswo laufen (z. B. im Terminal des PCs) und dort mit Remote Control freigegeben sind (`claude --remote-control`, `/remote-control`), lassen sich in der App mitlesen und mit Nachrichten steuern.
+
+- **Umsetzung (entschieden, 2026-12-29), Version 1:**
+  - **Liste:** Ein eigener Abschnitt „Remote Control“ über den Sitzungen der App zeigt automatisch die verbundenen Remote-Control-Sitzungen aller angemeldeten Claude-Konten, mit Zustand (braucht eine Entscheidung, läuft, bereit) und Statuszeile. Er aktualisiert sich, solange die Liste sichtbar ist.
+  - **Ansicht:** Verlauf und Live-Ausgabe wie bei eigenen Sitzungen, ältere Nachrichten auf Knopfdruck, dazu das Eingabefeld (nur Text, keine Anhänge) und ein Link zu claude.ai. Eine wartende Freigabe wird angezeigt, beantwortet wird sie am Gerät oder in der Claude-App. Dauer, Tokens und Kosten eines Zugs liefert Anthropic hier nicht, sie fehlen in der Ansicht.
+  - **Speicherung:** Die App speichert nichts von diesen Sitzungen, sie lädt den Verlauf jedes Mal von Anthropic. Suche, Statistik, Benachrichtigungen und PR-Automatik gelten für sie nicht.
+  - **Anmeldung:** Die App liest das Zugriffstoken eines Kontos aus dessen Claude-Code-Anmeldung, nur wenn sie es braucht, und schickt es nur an `api.anthropic.com`; es kommt weder in die Datenbank noch ins Log. Ein abgelaufenes Token erneuert sie nicht selbst (das Refresh-Token wechselt bei jeder Benutzung, ein zweiter Benutzer könnte das Konto abmelden), sondern startet dafür kurz Claude Code mit dem Konto. Klappt das nicht, steht das beim Konto im Abschnitt.
+  - **Schalter:** Einstellungen → Remote Control, **anfangs aus**. Die Schnittstelle ist von Anthropic nicht dokumentiert: Sie kann sich jederzeit ändern, und ob die Nutzungsbedingungen das erlauben, ist nicht geprüft.
+- **Später:** Freigaben und Fragen in der App beantworten, einen Zug unterbrechen, Benachrichtigungen für diese Sitzungen.
+
 ## Dateien zeigen
 
 Claude kann dem Nutzer von sich aus eine Datei zeigen, etwa einen erzeugten Screenshot, ein Bild, einen Bericht oder eine HTML-Seite. Gemeint ist ausdrücklich kein allgemeiner Dateibrowser, sondern dass Claude eine bestimmte Datei gezielt vorlegt.

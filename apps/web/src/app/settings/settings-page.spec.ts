@@ -99,6 +99,7 @@ describe('SettingsPage', () => {
     flushEngines(http);
     http.expectOne('/api/accounts').flush(mainAccountList());
     http.expectOne('/api/accounts/switching').flush({ threshold: 95 });
+    http.expectOne('/api/remote-control/settings').flush({ enabled: false });
     http.expectOne('/api/limits').flush({ accounts: [] });
     http.expectOne('/api/models').flush({
       models: [],
@@ -394,6 +395,7 @@ describe('SettingsPage review settings', () => {
     flushEngines(http);
     http.expectOne('/api/accounts').flush(mainAccountList());
     http.expectOne('/api/accounts/switching').flush({ threshold: 95 });
+    http.expectOne('/api/remote-control/settings').flush({ enabled: false });
     http.expectOne('/api/limits').flush({ accounts: [] });
     http.expectOne('/api/models').flush({
       models: [

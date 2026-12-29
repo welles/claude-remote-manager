@@ -131,6 +131,8 @@ export class MessageComposer {
   readonly agent = input('Claude');
   /** The engine has slash commands of its own: `/` lists them. */
   readonly slashCommands = input(true);
+  /** Images and files can be sent with a message. */
+  readonly attachments = input(true);
   /**
    * GitHub repositories of the session, the main one first: `#` searches
    * them; `#12` refers to the one that has it (or the first, see
@@ -599,6 +601,9 @@ export class MessageComposer {
   }
 
   protected onPaste(event: ClipboardEvent): void {
+    if (!this.attachments()) {
+      return;
+    }
     const files = attachedFiles(event.clipboardData?.items ?? null);
     if (files.length > 0) {
       event.preventDefault();
@@ -607,6 +612,7 @@ export class MessageComposer {
   }
 
   protected onDragOver(event: DragEvent): void {
+    // Without attachments too: else the browser would open the file.
     if (event.dataTransfer?.types.includes('Files')) {
       event.preventDefault();
     }
@@ -616,7 +622,9 @@ export class MessageComposer {
     const files = attachedFiles(event.dataTransfer?.files ?? null);
     if (files.length > 0) {
       event.preventDefault();
-      this.images.add(files);
+      if (this.attachments()) {
+        this.images.add(files);
+      }
     }
   }
 
