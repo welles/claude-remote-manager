@@ -28,6 +28,13 @@ export const appRoutes: Route[] = [
       import('./files/session-files-page').then((m) => m.SessionFilesPage),
   },
   {
+    path: 'remote/:accountId/:id',
+    loadComponent: () =>
+      import('./remote-control/remote-session-view').then(
+        (m) => m.RemoteSessionView,
+      ),
+  },
+  {
     path: 'repositories',
     loadComponent: () =>
       import('./repositories/repository-list').then((m) => m.RepositoryList),

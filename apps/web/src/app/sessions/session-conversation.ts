@@ -92,6 +92,8 @@ export class SessionConversation {
   /** How many approval requests wait (shown in the dock, not here). */
   readonly pendingRequests = input(0);
   readonly resumable = input(true);
+  /** The turns' duration, tokens and cost are known (not of remote sessions). */
+  readonly showUsage = input(true);
 
   readonly openFile = output<ShownFileDto>();
   readonly embed = output<PreviewDto>();

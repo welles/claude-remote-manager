@@ -37,6 +37,8 @@ before automerge may merge, and
 autoclose (a switch of the session) ends it and removes its clones once none of its pull
 requests is open any more (see [PR automation](#pr-automation)). Dev servers Claude starts become previews on host names
 of their own, opened as links or embedded (see [Previews](#previews-of-dev-servers)).
+Claude Code sessions running elsewhere under Remote Control can be read along and sent messages,
+if turned on (see [Remote Control sessions](#remote-control-sessions)).
 Claude names each session with `set_session_title` once it knows what it is about and keeps
 the title up to date, unless the user chose one. Sessions are renamed, archived, searched (titles, repositories, branches and the
 conversation), cleaned up (push, merge into a local project, discard or keep their clones) and
@@ -1378,6 +1380,37 @@ it.
 - **Secrets:** `list_secrets`, `read_secret`, `request_secret` and `hand_over_secret` work the same (see [Secrets](#secrets)).
 - **Reviews:** `CodexRunner.review` runs the independent reviewer with Codex (see
   [Independent review](#independent-review)).
+
+## Remote Control sessions
+
+Claude Code sessions that run elsewhere under Remote Control (`claude --remote-control` or
+`/remote-control` in a terminal) can be read along and sent messages
+(`apps/api/src/app/remote-control`, `apps/web/src/app/remote-control`). **Off by default**
+(Settings → Remote Control, stored in `app_settings`): the app uses the interface of the Claude
+apps, which Anthropic does not document. It may change at any time, and Anthropic's terms may
+not allow it.
+
+- **List:** while the session list is visible, its section "Remote Control" asks
+  `GET /api/remote-control/sessions` every 15 s: the connected sessions of all logged-in Claude
+  accounts with their state and status line, and per account why it could not be read. The API
+  asks Anthropic at most every 10 s per account, and only when a client asks.
+- **View** (`/remote/:accountId/:id`): the frame `remote.subscribe` on `/api/ws` answers with the
+  newest page of the history (`remote.history`), then come `remote.event` and `remote.state`. The API
+  keeps one stream to Anthropic per session looked at, whatever the number of clients,
+  reconnects it, and closes it 30 s after the last client left. Earlier pages:
+  `GET /api/remote-control/accounts/:accountId/sessions/:id/events?before=…`. The messages are
+  translated by the same code as those of the app's own Claude Code sessions.
+- **Messages:** `POST …/sessions/:id/messages` (`id`, `text`), text only, and only to Remote
+  Control sessions, not to other sessions of the account. A waiting approval is shown but answered
+  on the session's machine or in the Claude app (the view links there).
+- **Not stored:** the database holds nothing but the switch, so search, usage, notifications and
+  PR automation do not cover these sessions.
+- **Logins:** the API reads the account's access token from Claude Code's `.credentials.json` each
+  time it needs one, sends it only to `https://api.anthropic.com` (fixed in the code, redirects
+  are refused) and neither stores nor logs it. It never uses the refresh token: these
+  rotate, and a second program using them could log the account out. For an expired token it
+  starts the short Claude Code process that reads the account's limits, which renews its own
+  login, at most every 5 minutes; if that does not help, the list says to log in again.
 
 ## Previews of dev servers
 

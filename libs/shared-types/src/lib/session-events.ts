@@ -10,6 +10,13 @@ import type { ChromeBrowsersChangedMessage } from './chrome';
 import type { AgentEngineId } from './engines';
 import type { AccountLimits } from './limits';
 import type { PreviewDto, PreviewStopper } from './previews';
+import type {
+  RemoteEventMessage,
+  RemoteHistoryMessage,
+  RemoteStateMessage,
+  RemoteSubscribeMessage,
+  RemoteUnsubscribeMessage,
+} from './remote-control';
 import type { RepositoryAdditionCall } from './repository-additions';
 import type { SecretReadCall } from './secrets';
 import type {
@@ -773,6 +780,9 @@ export type ServerMessage =
   | AccountLimitsMessage
   | AccountsChangedMessage
   | ChromeBrowsersChangedMessage
+  | RemoteHistoryMessage
+  | RemoteEventMessage
+  | RemoteStateMessage
   | ErrorMessage
   | AckMessage;
 
@@ -967,7 +977,9 @@ export type ClientMessage =
   | PermissionResponseMessage
   | UnqueueMessage
   | SendQueuedNowMessage
-  | UpdateSessionMessage;
+  | UpdateSessionMessage
+  | RemoteSubscribeMessage
+  | RemoteUnsubscribeMessage;
 
 // ---------------------------------------------------------------------------
 // REST payloads about approval requests

@@ -18,6 +18,7 @@ export * from './lib/pending-requests';
 export * from './lib/permissions';
 export * from './lib/pr-automation';
 export * from './lib/previews';
+export * from './lib/remote-control';
 export * from './lib/repositories';
 export * from './lib/repository-additions';
 export * from './lib/reviews';

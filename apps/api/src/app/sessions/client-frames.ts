@@ -165,6 +165,15 @@ export function parseClientFrame(raw: unknown): ClientMessage {
         sessionId: requireUuid(frame, 'sessionId'),
         ...base,
       };
+    case 'remote.subscribe':
+    case 'remote.unsubscribe':
+      // The IDs are checked by the remote control service.
+      return {
+        type,
+        accountId: requireString(frame, 'accountId'),
+        sessionId: requireString(frame, 'sessionId'),
+        ...base,
+      };
     default:
       throw new BadRequestException(`Unknown frame type ${type}`);
   }

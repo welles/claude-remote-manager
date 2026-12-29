@@ -24,6 +24,7 @@ import {
   type SessionDirectoryDto,
   type SessionDto,
 } from '@claude-remote-manager/shared-types';
+import { RemoteSessions } from '../remote-control/remote-sessions';
 import { LimitsIndicator } from '../limits/limits-indicator';
 import { NgTemplateOutlet } from '@angular/common';
 import { AppDatePipe } from '../ui/dates';
@@ -109,6 +110,7 @@ function directoryLabel(directory: SessionDirectoryDto): string {
     MatButtonModule,
     MatProgressBarModule,
     NgTemplateOutlet,
+    RemoteSessions,
     RouterLink,
     SessionSearch,
     StatusDot,

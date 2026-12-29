@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import {
   BadRequestException,
   ConflictException,
@@ -666,6 +667,17 @@ export class AccountsService implements OnModuleInit, OnModuleDestroy {
     const row = this.row(accountId);
     return row && row.provider === 'claude'
       ? this.directories.stateFile(row.directory)
+      : null;
+  }
+
+  /**
+   * The file with a Claude account's claude.ai login (Claude Code writes
+   * it), `null` as for {@link claudeStateFile}. Only for reading.
+   */
+  claudeCredentialsFile(accountId: string): string | null {
+    const row = this.row(accountId);
+    return row && row.provider === 'claude'
+      ? join(this.directories.path(row.directory), '.credentials.json')
       : null;
   }
 

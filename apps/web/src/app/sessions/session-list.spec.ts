@@ -7,6 +7,8 @@ import {
 } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
+import { EMPTY } from 'rxjs';
+import { RemoteControlApi } from '../remote-control/remote-control-api';
 import { SessionList } from './session-list';
 import { SESSION_LIST_KEY, saveSessionList } from './session-list-cache';
 import { WEBSOCKET_FACTORY } from './session-socket';
@@ -26,6 +28,8 @@ describe('SessionList', () => {
         provideHttpClientTesting(),
         provideRouter([]),
         { provide: WEBSOCKET_FACTORY, useValue: fakeWebSocketFactory },
+        // Its section has tests of its own.
+        { provide: RemoteControlApi, useValue: { sessions: () => EMPTY } },
       ],
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);

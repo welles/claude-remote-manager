@@ -297,9 +297,10 @@
   class="flex items-center gap-2 type-label-small font-medium text-on-surface-variant before:h-px before:flex-1 before:bg-outline-variant after:h-px after:flex-1 after:bg-outline-variant"
 >
   <span
-    >@if (item.interrupted) { Interrupted · } {{ item.durationMs / 1000 |
-    number: '1.1-1' }} s · {{ formatTokens(totalTokens(item.usage)) }} tokens ·
-    {{ formatCost(item.usage.costUsd) }}@if (item.at) { ·
+    >@if (item.interrupted) { Interrupted@if (showUsage() || item.at) { · } }@if
+    (showUsage()) { {{ item.durationMs / 1000 | number: '1.1-1' }} s · {{
+    formatTokens(totalTokens(item.usage)) }} tokens · {{
+    formatCost(item.usage.costUsd) }}@if (item.at) { · } }@if (item.at) {
     <time
       data-testid="turn-time"
       [attr.datetime]="item.at"

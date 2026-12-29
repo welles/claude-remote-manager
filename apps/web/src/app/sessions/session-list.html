@@ -91,7 +91,13 @@
   </button>
   }
 </div>
-} } @if (staleSince(); as since) {
+} } @if (!archived()) {
+<app-remote-sessions
+  [activeId]="activeId()"
+  [headingLevel]="headingLevel()"
+  [now]="now()"
+/>
+} @if (staleSince(); as since) {
 <p
   class="m-0 flex items-center gap-2 rounded-sm bg-surface-container py-0.5 pr-1 pl-3 type-body-small text-on-surface-variant [--app-icon-size:16px]"
   role="status"

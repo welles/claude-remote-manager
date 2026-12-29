@@ -20,6 +20,7 @@ import { SshKeySettings } from './ssh-key-settings';
 import { errorMessage } from '../repositories/repositories-api';
 import { NotificationSettings } from './notification-settings';
 import { ReviewSettings } from '../reviews/review-settings';
+import { RemoteControlSettingsCard } from '../remote-control/remote-control-settings';
 import { AccountSettings } from '../accounts/account-settings';
 import { SettingsApi } from './settings-api';
 import { RouterLink } from '@angular/router';
@@ -62,6 +63,7 @@ export function displayVersion(health: HealthResponse): string {
     MatCardModule,
     MatProgressBarModule,
     NotificationSettings,
+    RemoteControlSettingsCard,
     ReviewSettings,
   ],
   templateUrl: './settings-page.html',

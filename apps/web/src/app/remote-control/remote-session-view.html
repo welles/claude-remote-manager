@@ -1,0 +1,124 @@
+<!-- As the view of the app's own sessions, without what needs a clone: the
+     list on the left from 1100 px, the conversation, the dock below. -->
+<div
+  class="grid grid-cols-[minmax(0,1fr)] items-start [--list-column:min(var(--list-width,320px),30vw)] lg:grid-cols-[var(--list-column)_minmax(0,1fr)]"
+  [style.--list-width.px]="listWidth.value()"
+>
+  @if (wideList()) {
+  <aside
+    class="sticky top-[var(--app-top-inset,0px)] z-4 h-[calc(100dvh-var(--app-top-inset,0px))] border-r border-outline-variant"
+    aria-label="All sessions"
+  >
+    <div class="h-full overflow-y-auto overscroll-contain">
+      <app-session-list [pane]="true" [activeId]="sessionId()" />
+    </div>
+    <app-pane-resizer
+      edge="end"
+      [width]="listWidth"
+      label="Width of the session list"
+    />
+  </aside>
+  }
+  <div
+    class="flex min-h-[calc(100dvh-var(--app-top-inset,0px))] min-w-0 flex-col px-(--app-gutter)"
+  >
+    <app-page-bar
+      back="/"
+      backLabel="Back to the sessions"
+      [heading]="session()?.title || 'Remote session'"
+      [subtitle]="subtitle()"
+    >
+      @if (session(); as s) {
+      <a
+        class="icon-btn"
+        [href]="s.url"
+        target="_blank"
+        rel="noopener"
+        aria-label="Open on claude.ai"
+        title="Open on claude.ai"
+        data-testid="open-claude"
+        ><app-icon name="external"
+      /></a>
+      }
+    </app-page-bar>
+
+    @if (session(); as s) {
+    <p
+      class="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 pt-2 type-body-small text-on-surface-variant"
+      data-testid="remote-facts"
+    >
+      <span [class]="kindClass[kind[s.state]]" data-testid="remote-state"
+        >{{ label[s.state] }}</span
+      >
+      <span>Remote Control</span>
+      @if (s.model) {<span>{{ readableModelName(s.model) }}</span>} @if
+      (s.context?.usedTokens ? s.context : null; as context) {
+      <span
+        >{{ formatTokens(context.usedTokens) }} of {{
+        formatTokens(context.maxTokens) }} tokens</span
+      >
+      }
+    </p>
+    } @if (before() && loaded()) {
+    <button
+      matButton
+      type="button"
+      class="mt-2 self-center"
+      [disabled]="loadingOlder()"
+      (click)="loadOlder()"
+      data-testid="load-older"
+    >
+      {{ loadingOlder() ? 'Loading…' : 'Show earlier messages' }}
+    </button>
+    } @if (failure(); as text) {
+    <app-banner class="mt-3" kind="error" role="alert" data-testid="failure">
+      {{ text }}
+      <div banner-actions>
+        <button matButton type="button" (click)="subscribe()">Try again</button>
+      </div>
+    </app-banner>
+    }
+
+    <app-session-conversation
+      [items]="items()"
+      [loading]="!loaded() && !failure()"
+      [running]="session()?.state === 'running'"
+      [showUsage]="false"
+    />
+
+    <footer
+      class="sticky bottom-0 z-2 -mx-(--app-gutter) flex flex-col gap-1.5 border-t border-outline-variant bg-surface px-(--app-gutter) pt-2 pb-[calc(8px+env(safe-area-inset-bottom))] *:mx-auto *:box-border *:w-full *:max-w-[880px]"
+    >
+      @if (session(); as s) { @if (s.state === 'needs-you') {
+      <app-banner kind="attention" data-testid="needs-you">
+        Waits for your decision{{ s.pendingAction ? ': ' + s.pendingAction : ''
+        }}. Answer it on its machine or in the Claude app.
+        <div banner-actions>
+          <a matButton [href]="s.url" target="_blank" rel="noopener"
+            >Open on claude.ai</a
+          >
+        </div>
+      </app-banner>
+      } @else if (s.state === 'offline') {
+      <app-banner data-testid="remote-offline">
+        The session's machine is not connected.
+      </app-banner>
+      } } @if (connection() === 'reconnecting' && loaded() && connected()) {
+      <p class="hint-text" role="status" data-testid="reconnecting">
+        Connecting to the session…
+      </p>
+      } @if (sendError(); as text) {
+      <p class="m-0 text-error wrap-anywhere" role="alert">{{ text }}</p>
+      }
+      <app-message-composer
+        [(draft)]="draft"
+        label="Message"
+        [disabled]="!connected() || !loaded() || !!failure() || sending() || session()?.state === 'offline'"
+        [suggestion]="session()?.state === 'ready' ? suggestion() : null"
+        [slashCommands]="false"
+        [attachments]="false"
+        (send)="send($event)"
+      />
+    </footer>
+  </div>
+</div>
